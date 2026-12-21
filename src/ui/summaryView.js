@@ -1,0 +1,228 @@
+import { MAX_EXTRACT_SLOTS, SUPPORT_UNIT_TYPES } from '../logic/constants.js';
+import { formatItemStats } from '../logic/items.js';
+import { esc } from './dom.js';
+
+export function renderSummaryView(container, app, actions) {
+  const sum = app.summary;
+  const isExpeditionBattle = sum.mode === 'map_enemy' || sum.mode === 'map_castle';
+  const isExtraction = sum.type === 'extraction';
+  const isPvp = sum.type === 'pvp';
+  const extractFull =
+    isExpeditionBattle && app.expedition && app.expedition.extractSlots.length >= MAX_EXTRACT_SLOTS;
+
+  const continueLabel = isExtraction
+    ? 'Вернуться в таверну'
+    : isPvp
+      ? 'Вернуться в таверну'
+      : sum.victory
+        ? 'Вернуться на карту'
+        : 'В таверну (без добычи)';
+
+  const pendingLoot = sum.droppedItems ? sum.droppedItems.filter((d) => !d.decision).length : 0;
+
+  const postBonus = sum.castlePostBonus;
+  const postCreaturesText =
+    postBonus && postBonus.creatures
+      ? Object.entries(postBonus.creatures)
+          .filter(([, count]) => count > 0)
+          .map(([id, count]) => `${SUPPORT_UNIT_TYPES[id]?.name || id} +${count}`)
+          .join(', ')
+      : '';
+
+  container.innerHTML = `
+    <div class="summary-screen">
+      <div class="summary-card">
+        <div class="summary-header">
+          <div>
+            <h2 class="summary-title ${sum.victory ? 'gold' : 'crimson'}">${esc(sum.title)}</h2>
+            <div class="muted tabular" style="margin-top:4px;font-size:13px;">
+              ${
+                isExtraction
+                  ? `Вынесено предметов: ${sum.extractedItems?.length || 0} · Мета-золото: +${sum.goldReward || 0} · Боёв: ${sum.battlesWon || 0} · Замков: ${sum.castlesCaptured || 0}`
+                  : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
+              }
+            </div>
+          </div>
+          <div class="mono" style="font-size:13px;color:${sum.victory ? '#77d497' : '#ef8a84'};font-weight:700;">
+            ${isExtraction ? 'УСПЕШНЫЙ ВЫХОД' : sum.victory ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}
+          </div>
+        </div>
+
+        ${
+          sum.rows && sum.rows.length > 0
+            ? `
+              <div>
+                <h3 class="panel-title" style="margin-bottom:8px;">Вклад героев в бой</h3>
+                <div class="summary-table-wrap">
+                  <table class="summary-table tabular">
+                    <thead>
+                      <tr>
+                        <th>Герой</th>
+                        <th>Урон</th>
+                        <th>Поглощено</th>
+                        <th>Лечение</th>
+                        <th>Магия</th>
+                        <th>Дебафы</th>
+                        <th>Урон ауры</th>
+                        <th>Баз. XP бафа</th>
+                        <th>Доля XP (25%)</th>
+                        <th>Итого XP</th>
+                        <th>Уровень</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${sum.rows
+                        .map(
+                          (r) => `
+                            <tr>
+                              <td><strong>${esc(r.name)}</strong> <span class="muted">(${esc(r.roleName)})</span></td>
+                              <td>${r.damageDealt}</td>
+                              <td>${r.damageAbsorbed}</td>
+                              <td class="${r.healingDone > 0 ? 'emerald' : 'muted'}">${r.healingDone}</td>
+                              <td class="${(r.magicContrib || 0) > 0 ? 'sapphire' : 'muted'}">${r.magicContrib || 0}</td>
+                              <td class="${(r.debuffsApplied || 0) > 0 ? 'sapphire' : 'muted'}">${r.debuffsApplied || 0}</td>
+                              <td class="${(r.auraDamage || 0) > 0 ? 'gold' : 'muted'}">${r.auraDamage || 0}</td>
+                              <td class="${r.buffBaseXp > 0 ? 'sapphire' : 'muted'}">${r.buffBaseXp}</td>
+                              <td class="${r.buffXpShare > 0 ? 'sapphire' : 'muted'}">${r.buffXpShare > 0 ? `+${r.buffXpShare}` : '0'}</td>
+                              <td class="gold"><strong>+${r.totalXp}</strong></td>
+                              <td>
+                                Ур. ${r.levelAfter}
+                                ${r.levelsGained > 0 ? `<span class="emerald">(+${r.levelsGained})</span>` : ''}
+                              </td>
+                            </tr>
+                          `
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          isExtraction
+            ? `
+              ${
+                postBonus && postBonus.postedCount > 0
+                  ? `
+                    <div class="action-card">
+                      <div class="gold" style="font-weight:700;">Пост в замке (таверна)</div>
+                      <div class="soft tabular" style="font-size:12.5px;">
+                        Героев на посту: ${postBonus.postedCount} · Пассивный доход: <strong class="gold">+${postBonus.metaGold} мета-зол.</strong>
+                        ${postCreaturesText ? ` · Пополнено в резерв: <strong class="emerald">${esc(postCreaturesText)}</strong>` : ''}
+                      </div>
+                    </div>
+                  `
+                  : ''
+              }
+              ${
+                sum.returnedGarrisonNames && sum.returnedGarrisonNames.length > 0
+                  ? `
+                    <div class="action-card" style="background:rgba(91,147,214,0.08);border-color:rgba(91,147,214,0.4);">
+                      <div class="sapphire" style="font-weight:700;">Возвращены из гарнизонов</div>
+                      <div class="soft" style="font-size:12.5px;">
+                        ${esc(sum.returnedGarrisonNames.join(', '))} — опыт, уровни, перки и экипировка сохранены.
+                      </div>
+                    </div>
+                  `
+                  : ''
+              }
+              <div>
+                <h3 class="panel-title" style="margin-bottom:8px;">Перенесено в таверну</h3>
+                ${
+                  sum.extractedItems.length === 0
+                    ? `<div class="empty-state">Слоты выноса были пусты, но опыт и уровни героев успешно сохранены.</div>`
+                    : `<div class="summary-loot-grid">
+                         ${sum.extractedItems
+                           .map(
+                             (it) => `
+                               <div class="summary-loot-card">
+                                 <div class="item-name rarity-${esc(it.rarity)}">${esc(it.name)}</div>
+                                 <div class="item-meta">Ур. ${it.level} · ${esc(it.rarityName)}</div>
+                                 <div class="item-stats tabular">${esc(formatItemStats(it))}</div>
+                               </div>
+                             `
+                           )
+                           .join('')}
+                       </div>`
+                }
+              </div>
+            `
+            : sum.droppedItems && sum.droppedItems.length > 0
+              ? `
+                <div>
+                  <div class="compact-row" style="margin-bottom:8px;">
+                    <h3 class="panel-title">Выпавшая добыча</h3>
+                    ${
+                      isExpeditionBattle && app.expedition
+                        ? `<span class="muted tabular" style="font-size:12px;">
+                             Слоты выноса: <strong class="emerald">${app.expedition.extractSlots.length}/${MAX_EXTRACT_SLOTS}</strong>
+                             ${pendingLoot > 0 ? ` · Не распределено: ${pendingLoot}` : ''}
+                           </span>`
+                        : ''
+                    }
+                  </div>
+                  <div class="summary-loot-grid">
+                    ${sum.droppedItems
+                      .map((entry, idx) => {
+                        const it = entry.item;
+                        const sellValue = isPvp ? it.metaValue : it.mapValue;
+                        return `
+                          <div class="summary-loot-card">
+                            <div class="item-row-top">
+                              <span class="item-name rarity-${esc(it.rarity)}">${esc(it.name)}</span>
+                              <span class="item-meta tabular">Ур. ${it.level}</span>
+                            </div>
+                            <div class="item-meta">${esc(it.rarityName)}</div>
+                            <div class="item-stats tabular">${esc(formatItemStats(it))}</div>
+                            <div style="display:flex;gap:6px;margin-top:4px;">
+                              ${
+                                entry.decision
+                                  ? `<span class="${entry.decision === 'extract' ? 'emerald' : 'gold'}" style="font-size:12px;font-weight:600;">
+                                       ${
+                                         entry.decision === 'extract'
+                                           ? isPvp
+                                             ? 'Отправлено на склад'
+                                             : 'Положено в слот выноса'
+                                           : `Продано (+${sellValue} зол.)`
+                                       }
+                                     </span>`
+                                  : `<button type="button" class="btn-sm btn-emerald" data-loot-take="${idx}" ${extractFull ? 'disabled' : ''}>
+                                       ${isPvp ? 'На склад' : 'В слот выноса'}
+                                     </button>
+                                     <button type="button" class="btn-sm" data-loot-sell="${idx}">
+                                       Продать (+${sellValue})
+                                     </button>`
+                              }
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                </div>
+              `
+              : !sum.victory && isExpeditionBattle
+                ? `<div class="empty-state">Вылазка завершена поражением. Незастрахованная добыча, золото карты и опыт текущей вылазки не перенесены в таверну.</div>`
+                : ''
+        }
+
+        <div class="summary-footer">
+          <button type="button" class="btn-primary" data-action="summary-continue">
+            ${esc(continueLabel)}
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  container.querySelectorAll('[data-loot-take]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.summaryTakeLoot(Number(btn.getAttribute('data-loot-take'))));
+  });
+  container.querySelectorAll('[data-loot-sell]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.summarySellLoot(Number(btn.getAttribute('data-loot-sell'))));
+  });
+  container.querySelector('[data-action="summary-continue"]')?.addEventListener('click', () => actions.summaryContinue());
+}

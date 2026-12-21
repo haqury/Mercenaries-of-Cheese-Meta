@@ -1,0 +1,200 @@
+import { BUFF_XP_TRANSFER_RATIO, ROLES, SUPPORT_UNIT_TYPES } from './constants.js';
+import { countSpentPerks } from '../perks.js';
+
+export function xpToNextLevel(level) {
+  const lv = Math.max(1, level);
+  return Math.round(90 + (lv - 1) * 42 + Math.pow(lv - 1, 1.32) * 16);
+}
+
+export function getHeroBaseStats(hero) {
+  const role = ROLES[hero.role] || ROLES.warrior;
+  const lvBonus = Math.max(0, hero.level - 1);
+  return {
+    hp: Math.round(role.baseStats.hp + role.growth.hp * lvBonus),
+    atk: Math.round(role.baseStats.atk + role.growth.atk * lvBonus),
+    def: Math.round(role.baseStats.def + role.growth.def * lvBonus),
+    mag: Math.round(role.baseStats.mag + role.growth.mag * lvBonus),
+    spd: Math.round(role.baseStats.spd + role.growth.spd * lvBonus),
+    healBonus: Math.round(role.baseStats.healBonus + role.growth.healBonus * lvBonus),
+  };
+}
+
+export function getHeroGearStats(hero) {
+  const bonus = { hp: 0, atk: 0, def: 0, mag: 0, spd: 0, healBonus: 0 };
+  const eq = hero.equipment || {};
+  for (const key of ['weapon', 'armor', 'trinket']) {
+    const item = eq[key];
+    if (!item || !item.stats) continue;
+    for (const stat of Object.keys(bonus)) {
+      bonus[stat] += Number(item.stats[stat] || 0);
+    }
+  }
+  return bonus;
+}
+
+export function getHeroPerkStatBonus(hero) {
+  const std = hero?.perks?.standard || 0;
+  return { atk: std * 2, def: std * 2 };
+}
+
+export function getHeroTotalStats(hero) {
+  const base = getHeroBaseStats(hero);
+  const gear = getHeroGearStats(hero);
+  const perkBonus = getHeroPerkStatBonus(hero);
+  return {
+    hp: base.hp + gear.hp,
+    atk: base.atk + gear.atk + perkBonus.atk,
+    def: base.def + gear.def + perkBonus.def,
+    mag: base.mag + gear.mag,
+    spd: Math.max(1, base.spd + gear.spd),
+    healBonus: base.healBonus + gear.healBonus,
+  };
+}
+
+/**
+ * Рейтинг силы одного героя с учётом уровня, шмота, вложенных очков перков и активных аур.
+ */
+export function calcHeroPower(hero) {
+  const s = getHeroTotalStats(hero);
+  const spentPerks = countSpentPerks(hero);
+  const auraRank = hero?.perks?.aura?.rank || 0;
+  const rangedRank = hero?.perks?.ranged?.rank || 0;
+  const magicRank = hero?.perks?.magic?.rank || 0;
+  const meleeRank = hero?.perks?.meleeDebuff?.rank || 0;
+
+  return Math.round(
+    s.hp * 0.24 +
+      s.atk * 2.1 +
+      s.def * 1.9 +
+      s.mag * 1.85 +
+      s.spd * 1.95 +
+      s.healBonus * 0.7 +
+      hero.level * 5 +
+      spentPerks * 7 +
+      auraRank * 9 +
+      (rangedRank > 0 ? 5 : 0) +
+      (magicRank > 0 ? 5 : 0) +
+      (meleeRank > 0 ? 4 : 0)
+  );
+}
+
+/**
+ * Вес одного стартового существа поддержки / специализации (намеренно меньше веса героя).
+ */
+export function calcSupportUnitPower(unit) {
+  const tpl = SUPPORT_UNIT_TYPES[unit?.typeId];
+  if (!tpl) return 18;
+  return Math.round(18 + (tpl.hp * 0.08 + tpl.def * 0.4 + (unit.specRank || 0) * 4));
+}
+
+/**
+ * Рейтинг отряда с учётом героев, перков, аур, стартовых существ специализации
+ * и нелинейного штрафа за перекос силы в одного героя.
+ */
+export function calcSquadPower(heroes, extraUnits = []) {
+  const unitsWeight = (extraUnits || []).reduce((acc, u) => acc + calcSupportUnitPower(u), 0);
+
+  if (!heroes || heroes.length === 0) {
+    return {
+      sum: 0,
+      unitsWeight,
+      avg: 0,
+      maxHeroPower: 0,
+      skewPenalty: 0,
+      skewRatio: 0,
+      total: unitsWeight,
+      perHero: [],
+    };
+  }
+
+  const perHero = heroes.map((h) => ({ id: h.id, name: h.name, power: calcHeroPower(h) }));
+  const sum = perHero.reduce((acc, p) => acc + p.power, 0);
+  const avg = sum / perHero.length;
+  const maxHeroPower = Math.max(...perHero.map((p) => p.power));
+
+  let skewPenalty = 0;
+  if (perHero.length >= 2 && avg > 0) {
+    for (const p of perHero) {
+      const threshold = avg * 1.1;
+      if (p.power > threshold) {
+        const excessRatio = (p.power - threshold) / avg;
+        skewPenalty += Math.pow(excessRatio, 1.85) * avg * 1.15;
+      }
+    }
+  }
+
+  const roundedPenalty = Math.round(skewPenalty);
+  return {
+    sum,
+    unitsWeight,
+    avg: Math.round(avg),
+    maxHeroPower,
+    skewPenalty: roundedPenalty,
+    skewRatio: avg > 0 ? Number((maxHeroPower / avg).toFixed(2)) : 1,
+    total: sum + roundedPenalty + unitsWeight,
+    perHero,
+  };
+}
+
+/**
+ * Расчёт урона и поглощённого урона (с учётом защиты, бафов и дебафов).
+ */
+export function calcDamage(attackerAtk, defenderDef, skillMultiplier = 1.0, variance = 0.08) {
+  const rawBase = Math.max(4, attackerAtk * skillMultiplier);
+  const jitter = 1 + (Math.random() * 2 - 1) * variance;
+  const raw = Math.max(4, Math.round(rawBase * jitter));
+
+  const mitigationRatio = Math.min(0.75, Math.max(0, defenderDef / (defenderDef + 32)));
+  const absorbed = Math.round(raw * mitigationRatio);
+  const final = Math.max(2, raw - absorbed);
+
+  return { raw, absorbed, final };
+}
+
+export function calcHealAmount(healerMag, healerHealBonus = 0, targetMissingHp = 9999) {
+  const potential = Math.round(18 + healerMag * 2.4 + healerHealBonus * 1.15);
+  const effective = Math.max(0, Math.min(potential, targetMissingHp));
+  return { potential, effective };
+}
+
+export function xpFromDamageDealt(damage) {
+  return Math.max(0, Math.round(damage * 0.95));
+}
+
+export function xpFromDamageAbsorbed(absorbed) {
+  return Math.max(0, Math.round(absorbed * 0.85));
+}
+
+export function xpFromHeal(effectiveHeal) {
+  return Math.max(0, Math.round(effectiveHeal * 0.9));
+}
+
+export function xpFromBuffCast() {
+  return 10;
+}
+
+export function xpFromDebuffCast() {
+  return 12;
+}
+
+export function xpFromBuffShare(allyDamageXp) {
+  return Math.round(allyDamageXp * BUFF_XP_TRANSFER_RATIO);
+}
+
+/**
+ * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +1 очко перков.
+ */
+export function applyHeroXp(hero, amount) {
+  const gained = Math.max(0, Math.round(amount));
+  let levelsGained = 0;
+  hero.xp = (hero.xp || 0) + gained;
+
+  while (hero.xp >= xpToNextLevel(hero.level)) {
+    hero.xp -= xpToNextLevel(hero.level);
+    hero.level += 1;
+    hero.perkPoints = (hero.perkPoints || 0) + 1;
+    levelsGained += 1;
+  }
+
+  return { gained, levelsGained, newLevel: hero.level };
+}

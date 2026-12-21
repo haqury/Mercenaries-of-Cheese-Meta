@@ -1,0 +1,142 @@
+import { HEX_COLS, HEX_ROWS } from './constants.js';
+
+/**
+ * Гексагональная сетка 9x6 (odd-r, pointy-top).
+ * Удобно рисуется под углом, как тактическая арена HoMM 3.
+ */
+export function inHexBounds(q, r) {
+  return q >= 0 && r >= 0 && q < HEX_COLS && r < HEX_ROWS;
+}
+
+export function offsetToCube(q, r) {
+  const x = q - (r - (r & 1)) / 2;
+  const z = r;
+  const y = -x - z;
+  return { x, y, z };
+}
+
+export function hexDistance(a, b) {
+  const ac = offsetToCube(a.q, a.r);
+  const bc = offsetToCube(b.q, b.r);
+  return Math.max(Math.abs(ac.x - bc.x), Math.abs(ac.y - bc.y), Math.abs(ac.z - bc.z));
+}
+
+export function getHexNeighbors(q, r) {
+  const odd = r & 1;
+  const deltas = odd
+    ? [
+        [1, 0],
+        [1, -1],
+        [0, -1],
+        [-1, 0],
+        [0, 1],
+        [1, 1],
+      ]
+    : [
+        [1, 0],
+        [0, -1],
+        [-1, -1],
+        [-1, 0],
+        [-1, 1],
+        [0, 1],
+      ];
+
+  const out = [];
+  for (const [dq, dr] of deltas) {
+    const nq = q + dq;
+    const nr = r + dr;
+    if (inHexBounds(nq, nr)) out.push({ q: nq, r: nr });
+  }
+  return out;
+}
+
+export function hexKey(q, r) {
+  return `${q},${r}`;
+}
+
+export function getReachableHexes(start, maxSteps, blockedSet) {
+  const visited = new Map();
+  const queue = [{ q: start.q, r: start.r, dist: 0 }];
+  visited.set(hexKey(start.q, start.r), 0);
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur.dist >= maxSteps) continue;
+    for (const n of getHexNeighbors(cur.q, cur.r)) {
+      const k = hexKey(n.q, n.r);
+      if (blockedSet.has(k)) continue;
+      if (visited.has(k)) continue;
+      visited.set(k, cur.dist + 1);
+      queue.push({ q: n.q, r: n.r, dist: cur.dist + 1 });
+    }
+  }
+
+  visited.delete(hexKey(start.q, start.r));
+  return visited;
+}
+
+export function findHexStepToward(start, target, blockedSet, maxSteps) {
+  const reachable = getReachableHexes(start, maxSteps, blockedSet);
+  let best = null;
+  let bestDist = hexDistance(start, target);
+
+  for (const [key] of reachable.entries()) {
+    const [q, r] = key.split(',').map(Number);
+    const d = hexDistance({ q, r }, target);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { q, r };
+    }
+  }
+  return best;
+}
+
+export function computeHexMetrics(canvasWidth, canvasHeight) {
+  const padX = Math.max(24, canvasWidth * 0.055);
+  const padY = Math.max(22, canvasHeight * 0.075);
+  const availW = Math.max(260, canvasWidth - padX * 2);
+  const availH = Math.max(180, canvasHeight - padY * 2);
+
+  // Для odd-r pointy-top: ширина = (HEX_COLS + 0.5) * sqrt(3) * radius
+  // Высота со сжатием перспективы yScale (как вид сверху под углом в HoMM 3)
+  const yScale = 0.78;
+  const rByW = availW / ((HEX_COLS + 0.5) * Math.sqrt(3));
+  const rByH = availH / ((HEX_ROWS * 1.5 + 0.5) * yScale);
+  const radius = Math.max(22, Math.min(rByW, rByH));
+
+  const hexW = Math.sqrt(3) * radius;
+  const hexH = 2 * radius * yScale;
+  const rowStep = 1.5 * radius * yScale;
+
+  const gridW = (HEX_COLS + 0.5) * hexW;
+  const gridH = (HEX_ROWS - 1) * rowStep + hexH;
+
+  const originX = (canvasWidth - gridW) / 2 + hexW / 2;
+  const originY = (canvasHeight - gridH) / 2 + hexH / 2 + Math.min(18, canvasHeight * 0.025);
+
+  return { radius, yScale, hexW, hexH, rowStep, originX, originY };
+}
+
+export function hexToPixel(q, r, m) {
+  const x = m.originX + (q + (r & 1 ? 0.5 : 0)) * m.hexW;
+  const y = m.originY + r * m.rowStep;
+  return { x, y };
+}
+
+export function pixelToHex(px, py, m) {
+  let best = null;
+  let bestDist = Infinity;
+  for (let r = 0; r < HEX_ROWS; r++) {
+    for (let q = 0; q < HEX_COLS; q++) {
+      const c = hexToPixel(q, r, m);
+      const dx = (px - c.x) / (m.hexW * 0.55);
+      const dy = (py - c.y) / (m.hexH * 0.52);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= 1.0 && d2 < bestDist) {
+        bestDist = d2;
+        best = { q, r };
+      }
+    }
+  }
+  return best;
+}

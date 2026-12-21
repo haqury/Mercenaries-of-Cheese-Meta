@@ -1,0 +1,437 @@
+import {
+  BASE_HIRE_PRICE,
+  BASE_SLOT_PRICE,
+  ITEM_SLOTS,
+  MAX_ACTIVE_SQUAD,
+  ROLES,
+  SUPPORT_TYPE_IDS,
+  SUPPORT_UNIT_TYPES,
+} from '../logic/constants.js';
+import {
+  calcHeroPower,
+  calcSquadPower,
+  getHeroTotalStats,
+  xpToNextLevel,
+} from '../logic/formulas.js';
+import { formatItemStats, getRarityOrder } from '../logic/items.js';
+import { matchRivals } from '../logic/pvp.js';
+import { calcTavernCastlePostYield } from '../perks.js';
+import { drawHeroPortraitSprite } from '../sprites.js';
+import { getHeroSpecSlots, resolveStartingSpecUnits } from '../state.js';
+import { esc } from './dom.js';
+import { bindPerkDrawerEvents, renderPerkDrawerHtml } from './perkPanel.js';
+
+export function getSlotPrice(save) {
+  const extra = Math.max(0, save.tavernSlots - 4);
+  return Math.round(BASE_SLOT_PRICE * Math.pow(1.42, extra));
+}
+
+export function getHirePrice(save) {
+  return Math.round(BASE_HIRE_PRICE + Math.max(0, save.heroes.length - 3) * 28);
+}
+
+export function renderTavernView(container, app, actions) {
+  const save = app.save;
+  const activeHeroes = save.heroes.filter((h) => save.activeHeroIds.includes(h.id));
+  const focusedHero =
+    save.heroes.find((h) => h.id === app.focusedHeroId) || activeHeroes[0] || save.heroes[0];
+  if (focusedHero) app.focusedHeroId = focusedHero.id;
+
+  const specSlots = getHeroSpecSlots(activeHeroes);
+  const specPreviewUnits = resolveStartingSpecUnits(activeHeroes, save.creatureReserve, false);
+  const squadPower = calcSquadPower(activeHeroes);
+  const expeditionPower =
+    specPreviewUnits.length > 0 ? calcSquadPower(activeHeroes, specPreviewUnits) : squadPower;
+  const postYield = calcTavernCastlePostYield(save.heroes);
+
+  const slotPrice = getSlotPrice(save);
+  const hirePrice = getHirePrice(save);
+  const canHire = save.heroes.length < save.tavernSlots && save.metaGold >= hirePrice;
+  const canBuySlot = save.metaGold >= slotPrice;
+
+  const invFilter = app.inventoryFilter || 'all';
+  const filteredItems = save.inventory
+    .filter((it) => invFilter === 'all' || it.slot === invFilter)
+    .sort((a, b) => getRarityOrder(b.rarity) - getRarityOrder(a.rarity) || b.level - a.level);
+
+  const matchedRivals = matchRivals(save.pvpRivals, squadPower.total, save.pvpTolerance);
+  const maxRivalPower = save.pvpRivals.reduce((m, r) => Math.max(m, r.power), 0);
+  const minRivalPower = save.pvpRivals.reduce((m, r) => Math.min(m, r.power), Infinity);
+
+  const postCreatureText = Object.entries(postYield.creatures)
+    .filter(([, n]) => n > 0)
+    .map(([id, n]) => `${SUPPORT_UNIT_TYPES[id]?.name || id} +${n}`)
+    .join(', ');
+
+  const deploySummary =
+    specPreviewUnits.length > 0
+      ? Object.entries(
+          specPreviewUnits.reduce((acc, u) => {
+            acc[u.typeId] = (acc[u.typeId] || 0) + 1;
+            return acc;
+          }, {})
+        )
+          .map(([id, n]) => `${SUPPORT_UNIT_TYPES[id]?.name || id} ×${n}`)
+          .join(', ')
+      : '';
+
+  container.innerHTML = `
+    <div class="tavern-layout">
+      <!-- Левая колонка: Герои таверны -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Герои таверны</h2>
+          <div class="muted tabular" style="font-size:12px;">
+            Слоты: <strong class="soft">${save.heroes.length}/${save.tavernSlots}</strong>
+            · Отряд: <strong class="gold">${activeHeroes.length}/${MAX_ACTIVE_SQUAD}</strong>
+          </div>
+        </div>
+        <div class="panel-body scroll-y" style="flex:1;">
+          <div class="roster-list">
+            ${save.heroes
+              .map((h) => {
+                const role = ROLES[h.role];
+                const stats = getHeroTotalStats(h);
+                const power = calcHeroPower(h);
+                const needXp = xpToNextLevel(h.level);
+                const xpPct = Math.min(100, Math.round(((h.xp || 0) / needXp) * 100));
+                const isSelected = save.activeHeroIds.includes(h.id);
+                const isFocused = focusedHero && focusedHero.id === h.id;
+                const isPosted = Boolean(h.postedInCastle);
+                const isPerkOpen = app.expandedPerkHeroId === h.id;
+                const freePerks = h.perkPoints || 0;
+                return `
+                  <article class="hero-card ${isSelected ? 'selected' : ''} ${isPosted ? 'posted' : ''} ${isFocused ? 'focused' : ''}" data-hero-id="${esc(h.id)}">
+                    <div class="hero-portrait-wrap">
+                      <canvas width="56" height="56" data-portrait-id="${esc(h.id)}"></canvas>
+                    </div>
+                    <div style="min-width:0;">
+                      <div class="hero-info-top">
+                        <span class="hero-name">${esc(h.name)}</span>
+                        <span class="mono gold" style="font-size:12px;">Сила ${power}</span>
+                      </div>
+                      <div class="hero-subline tabular">
+                        ${esc(role.name)} · Ур. ${h.level} · Опыт ${h.xp || 0}/${needXp}
+                        ${isPosted ? ' · <span class="sapphire">На посту в замке</span>' : ''}
+                      </div>
+                      <div class="hero-stats-line tabular">
+                        <span>ОЗ ${stats.hp}</span>
+                        <span>АТК ${stats.atk}</span>
+                        <span>ЗАЩ ${stats.def}</span>
+                        <span>МАГ ${stats.mag}</span>
+                        <span>СКР ${stats.spd}</span>
+                        ${stats.healBonus > 0 ? `<span>ЛЕЧ ${stats.healBonus}</span>` : ''}
+                      </div>
+                      <div class="xp-bar"><div style="width:${xpPct}%;"></div></div>
+                    </div>
+                    <div class="hero-card-actions">
+                      <div class="hero-action-row">
+                        <button type="button" class="btn-sm ${isSelected ? 'btn-active' : ''}" data-toggle-hero="${esc(h.id)}" ${isPosted ? 'disabled title="Снимите героя с поста в замке"' : ''}>
+                          ${isSelected ? 'В отряде' : 'Взять'}
+                        </button>
+                      </div>
+                      <div class="hero-action-row">
+                        <button type="button" class="btn-sm ${freePerks > 0 ? 'btn-primary' : isPerkOpen ? 'btn-active' : 'btn-ghost'}" data-toggle-perks="${esc(h.id)}">
+                          Перки${freePerks > 0 ? ` (${freePerks})` : ''}
+                        </button>
+                        <button type="button" class="btn-sm btn-ghost" data-focus-hero="${esc(h.id)}">
+                          ${isFocused ? 'Выбран' : 'Экип.'}
+                        </button>
+                      </div>
+                      ${
+                        !isSelected
+                          ? `<button type="button" class="btn-sm ${isPosted ? 'btn-active' : 'btn-ghost'}" data-toggle-post="${esc(h.id)}">
+                               ${isPosted ? 'С поста' : 'На пост'}
+                             </button>`
+                          : ''
+                      }
+                    </div>
+                    <div class="equip-grid">
+                      ${['weapon', 'armor', 'trinket']
+                        .map((slotKey) => {
+                          const item = h.equipment?.[slotKey];
+                          return `
+                            <div class="equip-slot" title="${item ? esc(item.name + ' (' + formatItemStats(item) + ')') : 'Пустой слот'}">
+                              <span class="equip-slot-label">${ITEM_SLOTS[slotKey].name.slice(0, 3)}.</span>
+                              ${
+                                item
+                                  ? `<span class="equip-slot-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
+                                     <button type="button" class="btn-ghost" style="padding:0 3px;font-size:11px;" data-unequip="${esc(h.id)}:${slotKey}" title="Снять">×</button>`
+                                  : `<span class="equip-slot-name muted">—</span>`
+                              }
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>
+                    ${isPerkOpen ? renderPerkDrawerHtml(h, 'tavern') : ''}
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="castle-post-box">
+            <div class="castle-post-head">
+              <span>Пост в замке и резерв существ</span>
+              <span class="tabular muted" style="font-weight:400;">
+                На посту: <strong class="sapphire">${postYield.postedCount}</strong>
+              </span>
+            </div>
+            <div class="reserve-strip tabular">
+              ${SUPPORT_TYPE_IDS.map((id) => {
+                const tpl = SUPPORT_UNIT_TYPES[id];
+                const cnt = save.creatureReserve?.[id] || 0;
+                return `<span>${esc(tpl.name)}: <strong class="${cnt > 0 ? 'emerald' : 'muted'}">${cnt}</strong></span>`;
+              }).join('')}
+            </div>
+            <div class="muted tabular" style="font-size:11.5px;">
+              ${
+                postYield.postedCount > 0
+                  ? `После выхода через портал: <strong class="gold">+${postYield.metaGold} мета-зол.</strong>${postCreatureText ? ` · ${esc(postCreatureText)}` : ''}`
+                  : 'Назначьте свободного героя «На пост», чтобы получать мета-золото и существ после вылазки.'
+              }
+            </div>
+            ${
+              specSlots.totalBonusSlots > 0
+                ? `<div class="soft" style="font-size:11.5px;">
+                     Слоты специализации отряда: <strong class="gold">${specSlots.totalBonusSlots}</strong>
+                     ${
+                       deploySummary
+                         ? ` · С 1 хода в поход: <strong class="emerald">${esc(deploySummary)}</strong> (из резерва)`
+                         : ' · Резерв профильных существ пуст.'
+                     }
+                   </div>`
+                : ''
+            }
+          </div>
+        </div>
+        <div class="tavern-footer-bar">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm" data-action="buy-slot" ${canBuySlot ? '' : 'disabled'}>
+              +1 слот (${slotPrice} зол.)
+            </button>
+            <button type="button" class="btn-sm" data-action="hire-hero" ${canHire ? '' : 'disabled'}>
+              Нанять героя (${hirePrice} зол.)
+            </button>
+          </div>
+          <button type="button" class="btn-primary" data-action="start-expedition" ${activeHeroes.length >= 1 ? '' : 'disabled'}>
+            На вылазку (${activeHeroes.length}${specPreviewUnits.length > 0 ? `+${specPreviewUnits.length}` : ''})
+          </button>
+        </div>
+      </section>
+
+      <!-- Средняя колонка: Инвентарь таверны -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Склад и экипировка</h2>
+          <span class="muted tabular" style="font-size:12px;">${save.inventory.length} предм.</span>
+        </div>
+        <div style="padding:8px 14px 0;display:flex;flex-direction:column;gap:8px;">
+          <div class="compact-row" style="font-size:12px;">
+            <span class="muted">Цель экипировки:</span>
+            <strong class="soft">${focusedHero ? esc(focusedHero.name) : '—'}</strong>
+          </div>
+          <div class="filter-row">
+            ${[
+              ['all', 'Все'],
+              ['weapon', 'Оружие'],
+              ['armor', 'Броня'],
+              ['trinket', 'Артефакт'],
+            ]
+              .map(
+                ([key, label]) =>
+                  `<button type="button" class="filter-tab ${invFilter === key ? 'active' : ''}" data-inv-filter="${key}">${label}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="panel-body scroll-y" style="flex:1;">
+          ${
+            filteredItems.length === 0
+              ? `<div class="empty-state">Предметы не найдены. Добывайте экипировку в вылазках и выносите её через портал.</div>`
+              : `<div class="item-list">
+                  ${filteredItems
+                    .map(
+                      (item) => `
+                        <div class="item-row">
+                          <div class="item-row-top">
+                            <span class="item-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
+                            <span class="item-meta tabular">Ур. ${item.level}</span>
+                          </div>
+                          <div class="item-meta">${esc(ITEM_SLOTS[item.slot].name)} · ${esc(item.rarityName)}</div>
+                          <div class="item-stats tabular">${esc(formatItemStats(item))}</div>
+                          <div class="item-actions">
+                            <button type="button" class="btn-sm btn-ghost" data-sell-item="${esc(item.id)}">
+                              Продать (+${item.metaValue})
+                            </button>
+                            <button type="button" class="btn-sm" data-equip-item="${esc(item.id)}" ${focusedHero ? '' : 'disabled'}>
+                              Надеть
+                            </button>
+                          </div>
+                        </div>
+                      `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      </section>
+
+      <!-- Правая колонка: Прототип подбора PvP -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Подбор PvP-арены</h2>
+          <button type="button" class="btn-sm btn-ghost" data-action="reroll-pvp">Обновить</button>
+        </div>
+        <div class="panel-body scroll-y" style="flex:1;">
+          <div class="rating-box">
+            <div class="rating-big">
+              <div>
+                <div class="muted" style="font-size:11.5px;">Рейтинг отряда (PvP)</div>
+                <div class="rating-value tabular">${squadPower.total}</div>
+              </div>
+              <div style="text-align:right;font-size:12px;">
+                <div class="soft tabular">Диапазон соперников</div>
+                <div class="mono muted">${minRivalPower === Infinity ? 0 : minRivalPower}–${maxRivalPower}</div>
+              </div>
+            </div>
+            <div class="rating-breakdown tabular">
+              <span>Сумма героев:</span>
+              <span style="text-align:right;">${squadPower.sum}</span>
+              <span>Штраф перекоса:</span>
+              <span style="text-align:right;" class="${squadPower.skewPenalty > 0 ? 'crimson' : 'emerald'}">
+                +${squadPower.skewPenalty}
+              </span>
+              <span>Макс / среднее:</span>
+              <span style="text-align:right;">×${squadPower.skewRatio}</span>
+              ${
+                specPreviewUnits.length > 0
+                  ? `<span>Вылазка с резервом:</span>
+                     <span style="text-align:right;" class="emerald">${expeditionPower.total}</span>`
+                  : ''
+              }
+            </div>
+            ${
+              squadPower.skewPenalty > 0
+                ? `<div class="crimson" style="font-size:11.5px;margin-top:6px;">
+                     Перекос силы в одного героя: нелинейный штраф завышает общий рейтинг отряда.
+                   </div>`
+                : ''
+            }
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-label tabular">
+              <span>Допустимая разница</span>
+              <strong class="gold">±${save.pvpTolerance}</strong>
+            </div>
+            <input type="range" min="10" max="65" step="5" value="${save.pvpTolerance}" data-input="pvp-tolerance" />
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="compact-row" style="margin-bottom:6px;">
+            <span class="soft" style="font-size:12.5px;font-weight:600;">Найденные соперники</span>
+            <span class="muted tabular" style="font-size:12px;">${matchedRivals.length} из ${save.pvpRivals.length}</span>
+          </div>
+
+          ${
+            activeHeroes.length === 0
+              ? `<div class="empty-state">Выберите хотя бы одного героя для подбора PvP.</div>`
+              : matchedRivals.length === 0
+                ? `<div class="empty-state">
+                     <div class="crimson" style="font-weight:600;margin-bottom:4px;">Соперники не найдены</div>
+                     Рейтинг вашего отряда (${squadPower.total}) выше доступного диапазона даже при максимальной разнице ±65.
+                     Снимите 1–2 героев из отряда слева, чтобы появился подходящий матч.
+                   </div>`
+                : `<div class="rival-list">
+                     ${matchedRivals
+                       .map(
+                         (r) => `
+                           <div class="rival-card">
+                             <div class="rival-card-top">
+                               <span class="rival-name">${esc(r.name)}</span>
+                               <span class="mono gold" style="font-size:12px;">${r.power}</span>
+                             </div>
+                             <div class="muted tabular" style="font-size:11.5px;">
+                               ${r.heroes.map((h) => `${ROLES[h.role].name} ур.${h.level}`).join(', ')}
+                               · Δ ${r.signedDiff >= 0 ? '+' : ''}${r.signedDiff}
+                             </div>
+                             <div class="compact-row" style="margin-top:2px;">
+                               <span class="muted tabular" style="font-size:11.5px;">Награда: +${r.rewardMetaGold} зол.</span>
+                               <button type="button" class="btn-sm btn-primary" data-start-pvp="${esc(r.id)}">
+                                 В бой
+                               </button>
+                             </div>
+                           </div>
+                         `
+                       )
+                       .join('')}
+                   </div>`
+          }
+        </div>
+      </section>
+    </div>
+  `;
+
+  // Рисуем предзапечённые процедурные спрайты героев на каждом <canvas>
+  container.querySelectorAll('canvas[data-portrait-id]').forEach((cv) => {
+    const hid = cv.getAttribute('data-portrait-id');
+    const hero = save.heroes.find((h) => h.id === hid);
+    if (hero) drawHeroPortraitSprite(cv, hero);
+  });
+
+  // Обработчики
+  container.querySelectorAll('[data-toggle-hero]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleActiveHero(btn.getAttribute('data-toggle-hero')));
+  });
+  container.querySelectorAll('[data-focus-hero]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.focusHero(btn.getAttribute('data-focus-hero')));
+  });
+  container.querySelectorAll('[data-toggle-perks]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.togglePerkPanel(btn.getAttribute('data-toggle-perks')));
+  });
+  container.querySelectorAll('[data-toggle-post]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleCastlePost(btn.getAttribute('data-toggle-post')));
+  });
+  bindPerkDrawerEvents(
+    container,
+    'tavern',
+    (heroId, branchId) => actions.investTavernPerk(heroId, branchId),
+    (heroId, branchId, field, value) => actions.changeTavernPerkOption(heroId, branchId, field, value)
+  );
+  container.querySelectorAll('[data-unequip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [heroId, slotKey] = btn.getAttribute('data-unequip').split(':');
+      actions.unequipItem(heroId, slotKey);
+    });
+  });
+  container.querySelectorAll('[data-inv-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setInventoryFilter(btn.getAttribute('data-inv-filter')));
+  });
+  container.querySelectorAll('[data-equip-item]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.equipItem(btn.getAttribute('data-equip-item')));
+  });
+  container.querySelectorAll('[data-sell-item]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.sellInventoryItem(btn.getAttribute('data-sell-item')));
+  });
+  container.querySelector('[data-action="buy-slot"]')?.addEventListener('click', () => actions.buyTavernSlot());
+  container.querySelector('[data-action="hire-hero"]')?.addEventListener('click', () => actions.hireHero());
+  container.querySelector('[data-action="start-expedition"]')?.addEventListener('click', () => actions.startExpedition());
+  container.querySelector('[data-action="reroll-pvp"]')?.addEventListener('click', () => actions.rerollPvpRivals());
+
+  const slider = container.querySelector('[data-input="pvp-tolerance"]');
+  if (slider) {
+    slider.addEventListener('input', () => {
+      const val = Number(slider.value);
+      const label = container.querySelector('.slider-label strong');
+      if (label) label.textContent = `±${val}`;
+    });
+    slider.addEventListener('change', () => actions.setPvpTolerance(Number(slider.value)));
+  }
+
+  container.querySelectorAll('[data-start-pvp]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.startPvpBattle(btn.getAttribute('data-start-pvp')));
+  });
+}
