@@ -1,16 +1,15 @@
-import { SUPPORT_UNIT_TYPES } from './logic/constants.js';
+import { SUPPORT_TYPE_IDS, SUPPORT_UNIT_TYPES } from './logic/constants.js';
 import { getHexNeighbors, inHexBounds, offsetToCube } from './logic/hex.js';
 
 export const MELEE_DEBUFF_MODES = {
-  armor_crack: { id: 'armor_crack', name: 'Раскол брони', short: 'Броня', color: '#e69d45' },
-  weakness: { id: 'weakness', name: 'Слабость', short: 'Урон', color: '#cf74b8' },
-  slow: { id: 'slow', name: 'Замедление', short: 'Скор.', color: '#74b8e6' },
+  armor_crack: { id: 'armor_crack', name: 'Улучшенный удар: Раскол брони', short: 'Раскол брони', desc: 'Ближний удар снижает защиту цели', color: '#e69d45' },
+  weakness: { id: 'weakness', name: 'Улучшенный удар: Слабость', short: 'Слабость', desc: 'Ближний удар снижает урон цели', color: '#cf74b8' },
+  slow: { id: 'slow', name: 'Улучшенный удар: Замедление', short: 'Замедление', desc: 'Ближний удар снижает скорость цели', color: '#74b8e6' },
 };
 
 export const RANGED_MODES = {
-  single: { id: 'single', name: 'Одиночный', desc: '100% урона по цели' },
-  line: { id: 'line', name: 'Линия', desc: 'Пробивает 2–3 гекса по прямой' },
-  splash: { id: 'splash', name: 'Всплеск', desc: 'Цель и соседние гексы' },
+  line: { id: 'line', name: 'Пробивающий выстрел (линия)', short: 'Линия', desc: 'Пробивает по прямой: N гексов на N-м уровне' },
+  splash: { id: 'splash', name: 'Всплеск (по площади)', short: 'Всплеск', desc: 'Радиус поражения: N гексов на N-м уровне' },
 };
 
 export const MAGIC_SUBTYPES = {
@@ -20,11 +19,57 @@ export const MAGIC_SUBTYPES = {
   debuff: { id: 'debuff', name: 'Дебаф', desc: 'Снижение брони и скорости врагу' },
 };
 
-export const AURA_MODES = {
-  buff: { id: 'buff', name: 'Баф союзников', color: '#69d992' },
-  debuff: { id: 'debuff', name: 'Дебаф врагов', color: '#c480f0' },
-  damage: { id: 'damage', name: 'Урон по врагам', color: '#f0894a' },
+export const SPELL_CATALOG = {
+  fireball: { id: 'fireball', mode: 'strike', name: 'Огненный шар', short: 'Огн. шар', desc: 'Ударная магия: прямой огненный урон от МАГ', target: 'enemy', color: '#ff8a4d' },
+  healing_light: { id: 'healing_light', mode: 'heal', name: 'Целительный свет', short: 'Исцеление', desc: 'Восстановление HP союзнику от МАГ', target: 'ally', color: '#77e29a' },
+  war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2' },
+  weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7' },
 };
+export const SPELL_IDS = Object.keys(SPELL_CATALOG);
+
+export const CLASS_SPELL_CATALOG = {
+  banner_power: {
+    id: 'banner_power',
+    mode: 'class_buff',
+    name: 'Знамя силы',
+    short: 'Знамя силы',
+    desc: 'Даёт союзнику +35% атаки и +25% защиты на 3 хода (6 MP, 25% XP от урона)',
+    target: 'ally',
+    color: '#8ab8f2',
+    mpCost: 6,
+    cooldown: 1,
+    isClassSpell: true,
+  },
+};
+
+export const SPELL_TIER_NAMES = {
+  fireball: ['Искра огня', 'Огненная стрела', 'Огненный шар', 'Пылающий метеор', 'Огненная буря', 'Инферно'],
+  healing_light: ['Касание света', 'Целительный свет', 'Луч исцеления', 'Благодать небес', 'Сияние жизни', 'Воскрешающий свет'],
+  war_cry: ['Ободрение', 'Боевой клич', 'Песнь доблести', 'Гимн героев', 'Ярость титанов', 'Знамя победы'],
+  weakness_curse: ['Сглаз', 'Проклятие слабости', 'Порча немощи', 'Печать упадка', 'Чума отчаяния', 'Рок забвения'],
+};
+
+export function getSpellTierName(spellId, level = 1) {
+  const tiers = SPELL_TIER_NAMES[spellId];
+  const base = SPELL_CATALOG[spellId]?.name || spellId;
+  if (!tiers || !tiers.length) return base;
+  const lv = Math.max(1, Math.floor(Number(level || 1)));
+  if (lv <= tiers.length) return tiers[lv - 1];
+  return `${tiers[tiers.length - 1]} +${lv - tiers.length}`;
+}
+
+export const AURA_MODES = {
+  buff: { id: 'buff', name: 'Аура доблести', color: '#69d992' },
+  debuff: { id: 'debuff', name: 'Аура страха', color: '#c480f0' },
+  damage: { id: 'damage', name: 'Аура пламени', color: '#f0894a' },
+};
+
+export const AURA_CATALOG = {
+  valor: { id: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести', desc: 'Баф атаки и защиты союзников (радиус = уровень)', color: '#69d992' },
+  fear: { id: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха', desc: 'Дебаф атаки и защиты врагов (радиус = уровень)', color: '#c480f0' },
+  flame: { id: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени', desc: 'Огненный урон по врагам (радиус = уровень)', color: '#f0894a' },
+};
+export const AURA_IDS = Object.keys(AURA_CATALOG);
 
 export const AURA_ELEMENTS = {
   fire: { id: 'fire', name: 'Огонь', color: '#f58842' },
@@ -33,59 +78,205 @@ export const AURA_ELEMENTS = {
 };
 
 export const PERK_BRANCHES = [
-  { id: 'standard', name: 'Стандартный бой', desc: 'Каждый ранг: +2 АТК и +2 ЗАЩ (без потолка)' },
+  { id: 'standard', name: 'Стандартный бой', desc: 'Каждый уровень: +2 Силы и +2 Защиты (без потолка)' },
   { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол/слабость/замедл.)' },
-  { id: 'ranged', name: 'Дальние атаки', desc: 'Выстрел на 5 гексов: одиночный, линия или всплеск' },
-  { id: 'magic', name: 'Магия', desc: 'Заклинание: удар, лечение, баф или дебаф' },
-  { id: 'aura', name: 'Ауры', desc: 'Пассивный радиус 1–2 гекса вокруг героя' },
-  { id: 'creatureSpec', name: 'Специализация', desc: '+1 стартовый слот резервных существ выбранного вида' },
+  { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (N гексов на N-м уровне)' },
+  { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
+  { id: 'aura', name: 'Ауры', desc: 'Пассивная аура (радиус в гексах = уровень)' },
+  { id: 'creatureSpec', name: 'Специализация', desc: '+1 к суммарному лимиту слуг выбранного вида в отряде' },
 ];
 
 export function createDefaultPerks() {
   return {
     standard: 0,
+    meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
+    rangedSkills: { line: 0, splash: 0 },
+    spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0 },
+    auras: { valor: 0, fear: 0, flame: 0 },
+    creatureSpecs: { banner_guard: 0, hex_acolyte: 0, archer_servant: 0, iron_squire: 0, war_bard: 0 },
+    // Синхронизируемые поля совместимости со старым боевым и рендер-кодом
     meleeDebuff: { rank: 0, mode: 'armor_crack' },
-    ranged: { rank: 0, mode: 'single' },
+    ranged: { rank: 0, mode: 'line' },
     magic: { rank: 0, mode: 'strike' },
     aura: { rank: 0, mode: 'buff', element: 'fire' },
     creatureSpec: { rank: 0, unitTypeId: 'banner_guard' },
   };
 }
 
+function spellIdFromMode(mode) {
+  if (mode === 'heal') return 'healing_light';
+  if (mode === 'buff') return 'war_cry';
+  if (mode === 'debuff') return 'weakness_curse';
+  return 'fireball';
+}
+
+function auraIdFromMode(mode) {
+  if (mode === 'debuff') return 'fear';
+  if (mode === 'damage') return 'flame';
+  return 'valor';
+}
+
+export function syncLegacyPerkFields(perks) {
+  // meleeDebuff <- лучший ранг из meleeSkills
+  let bestMeleeMode = perks.meleeDebuff?.mode || 'armor_crack';
+  let bestMeleeRank = 0;
+  for (const [k, r] of Object.entries(perks.meleeSkills || {})) {
+    if (r > bestMeleeRank || (r === bestMeleeRank && k === bestMeleeMode)) {
+      bestMeleeRank = r;
+      bestMeleeMode = k;
+    }
+  }
+  perks.meleeDebuff = { rank: bestMeleeRank, mode: MELEE_DEBUFF_MODES[bestMeleeMode] ? bestMeleeMode : 'armor_crack' };
+
+  // ranged <- лучший уровень из rangedSkills
+  let bestRangedMode = perks.ranged?.mode || 'line';
+  let bestRangedRank = 0;
+  for (const [k, r] of Object.entries(perks.rangedSkills || {})) {
+    if (!RANGED_MODES[k]) continue;
+    if (r > bestRangedRank || (r === bestRangedRank && k === bestRangedMode)) {
+      bestRangedRank = r;
+      bestRangedMode = k;
+    }
+  }
+  perks.ranged = { rank: bestRangedRank, mode: RANGED_MODES[bestRangedMode] ? bestRangedMode : 'line' };
+
+  // magic <- лучшее заклинание из spells
+  let bestSpellId = spellIdFromMode(perks.magic?.mode);
+  let bestSpellRank = 0;
+  for (const [id, r] of Object.entries(perks.spells || {})) {
+    if (r > bestSpellRank || (r === bestSpellRank && id === bestSpellId)) {
+      bestSpellRank = r;
+      bestSpellId = id;
+    }
+  }
+  perks.magic = { rank: bestSpellRank, mode: SPELL_CATALOG[bestSpellId]?.mode || 'strike' };
+
+  // aura <- лучшая аура из auras
+  let bestAuraId = auraIdFromMode(perks.aura?.mode);
+  let bestAuraRank = 0;
+  for (const [id, r] of Object.entries(perks.auras || {})) {
+    if (r > bestAuraRank || (r === bestAuraRank && id === bestAuraId)) {
+      bestAuraRank = r;
+      bestAuraId = id;
+    }
+  }
+  const auraMeta = AURA_CATALOG[bestAuraId] || AURA_CATALOG.valor;
+  perks.aura = { rank: bestAuraRank, mode: auraMeta.mode, element: auraMeta.element };
+
+  // creatureSpec <- лучший ранг из creatureSpecs
+  let bestSpecId = perks.creatureSpec?.unitTypeId || 'banner_guard';
+  let bestSpecRank = 0;
+  for (const [id, r] of Object.entries(perks.creatureSpecs || {})) {
+    if (r > bestSpecRank || (r === bestSpecRank && id === bestSpecId)) {
+      bestSpecRank = r;
+      bestSpecId = id;
+    }
+  }
+  perks.creatureSpec = {
+    rank: bestSpecRank,
+    unitTypeId: SUPPORT_UNIT_TYPES[bestSpecId] ? bestSpecId : 'banner_guard',
+  };
+}
+
 export function normalizeHeroPerks(hero) {
   const def = createDefaultPerks();
   const cur = hero.perks || {};
+
+  const meleeSkills = {
+    armor_crack: Math.max(0, Number(cur.meleeSkills?.armor_crack || 0)),
+    weakness: Math.max(0, Number(cur.meleeSkills?.weakness || 0)),
+    slow: Math.max(0, Number(cur.meleeSkills?.slow || 0)),
+  };
+  if (!cur.meleeSkills && (cur.meleeDebuff?.rank || 0) > 0) {
+    const m = MELEE_DEBUFF_MODES[cur.meleeDebuff.mode] ? cur.meleeDebuff.mode : 'armor_crack';
+    meleeSkills[m] = Math.max(meleeSkills[m], Math.floor(Number(cur.meleeDebuff.rank || 0)));
+  }
+
+  const legacySingleRefund = Math.max(0, Math.floor(Number(cur.rangedSkills?.single || 0)));
+  const rangedSkills = {
+    line: Math.max(0, Number(cur.rangedSkills?.line || 0)),
+    splash: Math.max(0, Number(cur.rangedSkills?.splash || 0)),
+  };
+  let legacyRangedRefund = legacySingleRefund;
+  if (!cur.rangedSkills && (cur.ranged?.rank || 0) > 0) {
+    if (RANGED_MODES[cur.ranged.mode]) {
+      rangedSkills[cur.ranged.mode] = Math.max(rangedSkills[cur.ranged.mode], Math.floor(Number(cur.ranged.rank || 0)));
+    } else {
+      legacyRangedRefund += Math.floor(Number(cur.ranged.rank || 0));
+    }
+  }
+
+  const spells = {
+    fireball: Math.max(0, Number(cur.spells?.fireball || 0)),
+    healing_light: Math.max(0, Number(cur.spells?.healing_light || 0)),
+    war_cry: Math.max(0, Number(cur.spells?.war_cry || 0)),
+    weakness_curse: Math.max(0, Number(cur.spells?.weakness_curse || 0)),
+  };
+  if (!cur.spells && (cur.magic?.rank || 0) > 0) {
+    const sid = spellIdFromMode(cur.magic.mode);
+    spells[sid] = Math.max(spells[sid], Math.floor(Number(cur.magic.rank || 0)));
+  }
+
+  const auras = {
+    valor: Math.max(0, Number(cur.auras?.valor || 0)),
+    fear: Math.max(0, Number(cur.auras?.fear || 0)),
+    flame: Math.max(0, Number(cur.auras?.flame || 0)),
+  };
+  if (!cur.auras && (cur.aura?.rank || 0) > 0) {
+    const aid = auraIdFromMode(cur.aura.mode);
+    auras[aid] = Math.max(auras[aid], Math.floor(Number(cur.aura.rank || 0)));
+  }
+
+  const creatureSpecs = {};
+  for (const id of Object.keys(SUPPORT_UNIT_TYPES)) {
+    creatureSpecs[id] = Math.max(0, Number(cur.creatureSpecs?.[id] || 0));
+  }
+  if (!cur.creatureSpecs && (cur.creatureSpec?.rank || 0) > 0) {
+    const uid = SUPPORT_UNIT_TYPES[cur.creatureSpec.unitTypeId] ? cur.creatureSpec.unitTypeId : 'banner_guard';
+    creatureSpecs[uid] = Math.max(creatureSpecs[uid], Math.floor(Number(cur.creatureSpec.rank || 0)));
+  }
+
   hero.perks = {
     standard: Math.max(0, Number(cur.standard || 0)),
+    meleeSkills,
+    rangedSkills,
+    spells,
+    auras,
+    creatureSpecs,
     meleeDebuff: {
-      rank: Math.max(0, Number(cur.meleeDebuff?.rank || 0)),
+      rank: 0,
       mode: MELEE_DEBUFF_MODES[cur.meleeDebuff?.mode] ? cur.meleeDebuff.mode : def.meleeDebuff.mode,
     },
     ranged: {
-      rank: Math.max(0, Number(cur.ranged?.rank || 0)),
+      rank: 0,
       mode: RANGED_MODES[cur.ranged?.mode] ? cur.ranged.mode : def.ranged.mode,
     },
     magic: {
-      rank: Math.max(0, Number(cur.magic?.rank || 0)),
+      rank: 0,
       mode: MAGIC_SUBTYPES[cur.magic?.mode] ? cur.magic.mode : def.magic.mode,
     },
     aura: {
-      rank: Math.max(0, Number(cur.aura?.rank || 0)),
+      rank: 0,
       mode: AURA_MODES[cur.aura?.mode] ? cur.aura.mode : def.aura.mode,
       element: AURA_ELEMENTS[cur.aura?.element] ? cur.aura.element : def.aura.element,
     },
     creatureSpec: {
-      rank: Math.max(0, Number(cur.creatureSpec?.rank || 0)),
+      rank: 0,
       unitTypeId: SUPPORT_UNIT_TYPES[cur.creatureSpec?.unitTypeId]
         ? cur.creatureSpec.unitTypeId
         : def.creatureSpec.unitTypeId,
     },
   };
 
+  syncLegacyPerkFields(hero.perks);
+
   const spent = countSpentPerks(hero);
   const earnedByLevel = Math.max(0, (hero.level || 1) - 1);
   if (typeof hero.perkPoints !== 'number' || Number.isNaN(hero.perkPoints)) {
     hero.perkPoints = Math.max(0, earnedByLevel - spent);
+  }
+  if (legacyRangedRefund > 0) {
+    hero.perkPoints += legacyRangedRefund;
   }
   hero.perkPoints = Math.max(0, Math.floor(hero.perkPoints));
   if (typeof hero.postedInCastle !== 'boolean') {
@@ -97,6 +288,17 @@ export function normalizeHeroPerks(hero) {
 export function countSpentPerks(hero) {
   const p = hero?.perks;
   if (!p) return 0;
+  if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs) {
+    const sumObj = (o) => Object.values(o || {}).reduce((a, v) => a + Math.max(0, Number(v || 0)), 0);
+    return (
+      (p.standard || 0) +
+      sumObj(p.meleeSkills) +
+      sumObj(p.rangedSkills) +
+      sumObj(p.spells) +
+      sumObj(p.auras) +
+      sumObj(p.creatureSpecs)
+    );
+  }
   return (
     (p.standard || 0) +
     (p.meleeDebuff?.rank || 0) +
@@ -107,37 +309,99 @@ export function countSpentPerks(hero) {
   );
 }
 
+/**
+ * Прокачивает конкретный пункт развития (как старые ветки, так и отдельные
+ * заклинания, ауры, удары, выстрелы и специализации через 'category:subId').
+ */
 export function investPerkPoint(hero, branchId) {
   normalizeHeroPerks(hero);
-  if (hero.perkPoints <= 0) return { ok: false, reason: 'Нет свободных очков перков.' };
+  if (hero.perkPoints <= 0) return { ok: false, reason: 'Нет свободных очков навыков.' };
 
   if (branchId === 'standard') {
     hero.perks.standard += 1;
-  } else if (hero.perks[branchId] && typeof hero.perks[branchId] === 'object') {
-    hero.perks[branchId].rank += 1;
+  } else if (branchId.startsWith('melee:')) {
+    const key = branchId.slice(6);
+    if (!MELEE_DEBUFF_MODES[key]) return { ok: false, reason: 'Неизвестный удар.' };
+    hero.perks.meleeSkills[key] = (hero.perks.meleeSkills[key] || 0) + 1;
+    hero.perks.meleeDebuff.mode = key;
+  } else if (branchId.startsWith('ranged:')) {
+    const key = branchId.slice(7);
+    if (!RANGED_MODES[key]) return { ok: false, reason: 'Неизвестный выстрел.' };
+    hero.perks.rangedSkills[key] = (hero.perks.rangedSkills[key] || 0) + 1;
+    hero.perks.ranged.mode = key;
+  } else if (branchId.startsWith('spell:')) {
+    const key = branchId.slice(6);
+    if (!SPELL_CATALOG[key]) return { ok: false, reason: 'Неизвестное заклинание.' };
+    hero.perks.spells[key] = (hero.perks.spells[key] || 0) + 1;
+    hero.perks.magic.mode = SPELL_CATALOG[key].mode;
+  } else if (branchId.startsWith('aura:')) {
+    const key = branchId.slice(5);
+    if (!AURA_CATALOG[key]) return { ok: false, reason: 'Неизвестная аура.' };
+    hero.perks.auras[key] = (hero.perks.auras[key] || 0) + 1;
+    hero.perks.aura.mode = AURA_CATALOG[key].mode;
+    hero.perks.aura.element = AURA_CATALOG[key].element;
+  } else if (branchId.startsWith('spec:')) {
+    const key = branchId.slice(5);
+    if (!SUPPORT_UNIT_TYPES[key]) return { ok: false, reason: 'Неизвестный вид слуги.' };
+    hero.perks.creatureSpecs[key] = (hero.perks.creatureSpecs[key] || 0) + 1;
+    hero.perks.creatureSpec.unitTypeId = key;
+  } else if (branchId === 'meleeDebuff') {
+    const m = hero.perks.meleeDebuff.mode || 'armor_crack';
+    hero.perks.meleeSkills[m] = (hero.perks.meleeSkills[m] || 0) + 1;
+  } else if (branchId === 'ranged') {
+    const m = RANGED_MODES[hero.perks.ranged.mode] ? hero.perks.ranged.mode : 'line';
+    hero.perks.rangedSkills[m] = (hero.perks.rangedSkills[m] || 0) + 1;
+  } else if (branchId === 'magic') {
+    const sid = spellIdFromMode(hero.perks.magic.mode);
+    hero.perks.spells[sid] = (hero.perks.spells[sid] || 0) + 1;
+  } else if (branchId === 'aura') {
+    const aid = auraIdFromMode(hero.perks.aura.mode);
+    hero.perks.auras[aid] = (hero.perks.auras[aid] || 0) + 1;
+  } else if (branchId === 'creatureSpec') {
+    const uid = hero.perks.creatureSpec.unitTypeId || 'banner_guard';
+    hero.perks.creatureSpecs[uid] = (hero.perks.creatureSpecs[uid] || 0) + 1;
   } else {
     return { ok: false, reason: 'Неизвестная ветка перков.' };
   }
+
+  syncLegacyPerkFields(hero.perks);
   hero.perkPoints -= 1;
   return { ok: true };
+}
+
+/**
+ * Бесплатно открывает 1 ранг стартовой способности при найме героя в конструкторе.
+ */
+export function grantStartingAbility(hero, abilityId) {
+  normalizeHeroPerks(hero);
+  if (!abilityId) return false;
+  const saved = hero.perkPoints;
+  hero.perkPoints = 1;
+  const res = investPerkPoint(hero, abilityId);
+  hero.perkPoints = saved;
+  return res.ok;
 }
 
 export function setPerkOption(hero, branchId, field, value) {
   normalizeHeroPerks(hero);
   if (branchId === 'meleeDebuff' && field === 'mode' && MELEE_DEBUFF_MODES[value]) {
     hero.perks.meleeDebuff.mode = value;
+    syncLegacyPerkFields(hero.perks);
     return true;
   }
   if (branchId === 'ranged' && field === 'mode' && RANGED_MODES[value]) {
     hero.perks.ranged.mode = value;
+    syncLegacyPerkFields(hero.perks);
     return true;
   }
   if (branchId === 'magic' && field === 'mode' && MAGIC_SUBTYPES[value]) {
     hero.perks.magic.mode = value;
+    syncLegacyPerkFields(hero.perks);
     return true;
   }
   if (branchId === 'aura' && field === 'mode' && AURA_MODES[value]) {
     hero.perks.aura.mode = value;
+    syncLegacyPerkFields(hero.perks);
     return true;
   }
   if (branchId === 'aura' && field === 'element' && AURA_ELEMENTS[value]) {
@@ -146,14 +410,80 @@ export function setPerkOption(hero, branchId, field, value) {
   }
   if (branchId === 'creatureSpec' && field === 'unitTypeId' && SUPPORT_UNIT_TYPES[value]) {
     hero.perks.creatureSpec.unitTypeId = value;
+    syncLegacyPerkFields(hero.perks);
     return true;
   }
   return false;
 }
 
+export function getHeroActiveAuras(heroOrUnit) {
+  const p = heroOrUnit?.perks;
+  if (!p) return [];
+  if (p.auras) {
+    return AURA_IDS.filter((id) => (p.auras[id] || 0) > 0).map((id) => ({
+      ...AURA_CATALOG[id],
+      rank: p.auras[id],
+    }));
+  }
+  if (p.aura?.rank > 0) {
+    const id = auraIdFromMode(p.aura.mode);
+    return [{ ...AURA_CATALOG[id], mode: p.aura.mode, element: p.aura.element || 'fire', rank: p.aura.rank }];
+  }
+  return [];
+}
+
+export function getHeroUnlockedSpells(heroOrUnit) {
+  const out = [];
+  if (heroOrUnit?.role === 'buffer') {
+    out.push({ ...CLASS_SPELL_CATALOG.banner_power, rank: 1 });
+  }
+  const p = heroOrUnit?.perks;
+  if (!p) return out;
+  if (p.spells) {
+    for (const id of SPELL_IDS) {
+      if ((p.spells[id] || 0) > 0) {
+        const rank = p.spells[id];
+        out.push({
+          ...SPELL_CATALOG[id],
+          name: getSpellTierName(id, rank),
+          short: getSpellTierName(id, rank),
+          rank,
+        });
+      }
+    }
+    return out;
+  }
+  if (p.magic?.rank > 0) {
+    const id = spellIdFromMode(p.magic.mode);
+    const rank = p.magic.rank;
+    out.push({
+      ...SPELL_CATALOG[id],
+      name: getSpellTierName(id, rank),
+      short: getSpellTierName(id, rank),
+      rank,
+    });
+  }
+  return out;
+}
+
+export function getHeroUnlockedRanged(heroOrUnit) {
+  const p = heroOrUnit?.perks;
+  if (!p) return [];
+  if (p.rangedSkills) {
+    return Object.keys(RANGED_MODES)
+      .filter((id) => (p.rangedSkills[id] || 0) > 0)
+      .map((id) => ({ ...RANGED_MODES[id], rank: p.rangedSkills[id] }));
+  }
+  if (p.ranged?.rank > 0 && RANGED_MODES[p.ranged.mode]) {
+    const id = p.ranged.mode;
+    return [{ ...RANGED_MODES[id], rank: p.ranged.rank }];
+  }
+  return [];
+}
+
 export function getAuraRadius(auraPerk) {
   if (!auraPerk || auraPerk.rank <= 0) return 0;
-  return auraPerk.rank >= 3 ? 2 : 1;
+  return Math.min(6, Math.max(1, Math.floor(auraPerk.rank)));
 }
 
 export function getAuraColor(auraPerk) {
@@ -164,11 +494,12 @@ export function getAuraColor(auraPerk) {
   return el.color;
 }
 
-export function getMeleeDebuffSpec(meleePerk) {
-  if (!meleePerk || meleePerk.rank <= 0) return null;
-  const r = meleePerk.rank;
+export function getMeleeDebuffSpec(meleePerk, forcedMode = null) {
+  const mode = forcedMode || meleePerk?.mode || 'armor_crack';
+  const r = meleePerk?.rank || 0;
+  if (r <= 0) return null;
   const turns = 1 + Math.floor(r / 2);
-  if (meleePerk.mode === 'armor_crack') {
+  if (mode === 'armor_crack') {
     return {
       type: 'perk_armor_crack',
       label: 'Раскол брони',
@@ -178,7 +509,7 @@ export function getMeleeDebuffSpec(meleePerk) {
       turns,
     };
   }
-  if (meleePerk.mode === 'weakness') {
+  if (mode === 'weakness') {
     return {
       type: 'perk_weakness',
       label: 'Слабость',
@@ -228,19 +559,36 @@ function cubeRound(fx, fy, fz) {
   return { x: rx, y: ry, z: rz };
 }
 
-/**
- * Возвращает список всех гексов, которые задевает дальняя атака по выбранному режиму.
- */
 export function getRangedAffectedHexes(attacker, target, rangedPerk) {
-  const mode = rangedPerk?.mode || 'single';
-  if (mode === 'single') return [{ q: target.q, r: target.r }];
+  const mode = rangedPerk?.mode || 'line';
+  const lv = Math.max(1, Math.floor(Number(rangedPerk?.rank || 1)));
 
   if (mode === 'splash') {
-    return [{ q: target.q, r: target.r }, ...getHexNeighbors(target.q, target.r)];
+    // 1 уровень = радиус 1 (цель + соседи), 2 уровень = радиус 2 и т.д.
+    const radius = Math.min(5, lv);
+    const out = [{ q: target.q, r: target.r }];
+    const visited = new Set([`${target.q},${target.r}`]);
+    let frontier = [{ q: target.q, r: target.r }];
+    for (let step = 0; step < radius; step++) {
+      const next = [];
+      for (const cur of frontier) {
+        for (const n of getHexNeighbors(cur.q, cur.r)) {
+          if (!inHexBounds(n.q, n.r)) continue;
+          const k = `${n.q},${n.r}`;
+          if (!visited.has(k)) {
+            visited.add(k);
+            out.push(n);
+            next.push(n);
+          }
+        }
+      }
+      frontier = next;
+    }
+    return out;
   }
 
-  // mode === 'line': пробитие 2–3 гексов по прямой от стрелка через цель
-  const maxLen = (rangedPerk?.rank || 1) >= 3 ? 3 : 2;
+  // Пробивающий выстрел (линия): 1 уровень = 1 гекс, 2 уровень = 2 гекса и т.д.
+  const maxLen = Math.min(10, lv);
   const ac = offsetToCube(attacker.q, attacker.r);
   const tc = offsetToCube(target.q, target.r);
   const vx = tc.x - ac.x;
@@ -266,9 +614,6 @@ export function getRangedAffectedHexes(attacker, target, rangedPerk) {
   return out;
 }
 
-/**
- * Вычисляет бонус от героев, назначенных на «Пост в замке» в Таверне.
- */
 export function calcTavernCastlePostYield(heroes) {
   const posted = (heroes || []).filter((h) => h.postedInCastle);
   let metaGold = 0;
@@ -277,9 +622,17 @@ export function calcTavernCastlePostYield(heroes) {
   for (const h of posted) {
     normalizeHeroPerks(h);
     metaGold += 28 + h.level * 9 + countSpentPerks(h) * 3;
-    const spec = h.perks.creatureSpec;
-    if (spec?.unitTypeId) {
-      creatures[spec.unitTypeId] = (creatures[spec.unitTypeId] || 0) + (spec.rank >= 2 ? 2 : 1);
+    const specs = h.perks.creatureSpecs || {};
+    let added = false;
+    for (const [uid, rank] of Object.entries(specs)) {
+      if (rank > 0 && SUPPORT_UNIT_TYPES[uid]) {
+        creatures[uid] = (creatures[uid] || 0) + (rank >= 2 ? 2 : 1);
+        added = true;
+      }
+    }
+    if (!added && h.perks.creatureSpec?.unitTypeId && SUPPORT_TYPE_IDS.includes(h.perks.creatureSpec.unitTypeId)) {
+      const uid = h.perks.creatureSpec.unitTypeId;
+      creatures[uid] = (creatures[uid] || 0) + 1;
     }
   }
 

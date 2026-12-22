@@ -1,21 +1,25 @@
 import { HEX_COLS, HEX_ROWS } from '../logic/constants.js';
 import {
   getActiveUnit,
+  getAliveStackCount,
   getReachableForActive,
+  getUnitReachableHexes,
   getValidAttackTargets,
   getValidMagicTargets,
   getValidRangedTargets,
   getValidSkillTargets,
 } from '../logic/battle.js';
-import { computeHexMetrics, hexDistance, hexKey, hexToPixel } from '../logic/hex.js';
-import { getAuraColor, getAuraRadius, getRangedAffectedHexes } from '../perks.js';
-import { getCameraShakeOffset, getUnitVisual } from '../combat.js';
-import { drawUnitShadow, drawUnitSprite, getUnitTipWorldOffset } from '../sprites.js';
+import { computeHexMetrics, hexDistance, getHexLine, hexKey, hexToPixel } from '../logic/hex.js';
+import { getAuraColor, getAuraRadius, getHeroActiveAuras, getRangedAffectedHexes } from '../perks.js';
+import { getUnitVisual } from '../combat.js';
+import { createUnitVisualAdapter } from '../unitVisualAdapter.js';
 
 const backdropCache = new Map();
+const defaultVisualAdapter = createUnitVisualAdapter('canvas2d');
 
 export function clearArenaCache() {
   backdropCache.clear();
+  defaultVisualAdapter.reset();
 }
 
 function mulberry32(seed) {
@@ -451,7 +455,8 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
     const { unit, x, footY } = item;
     const barW = Math.max(36, Math.min(58, radius * 1.18));
     const barH = 5;
-    const hpLabel = `${unit.hp}/${unit.maxHp}`;
+    const stackNum = unit.unitKind === 'support' && unit.unitHp > 0 ? getAliveStackCount(unit) : 0;
+    const hpLabel = stackNum > 0 ? `×${stackNum} · ${unit.hp}/${unit.maxHp}` : `${unit.hp}/${unit.maxHp}`;
     ctx.font = 'bold 9.5px system-ui, sans-serif';
     const labelW = ctx.measureText(hpLabel).width + 8;
     const boxW = Math.max(barW + 4, labelW + 2);
@@ -476,13 +481,15 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
 
     const barX = Math.round(x - barW / 2);
     const hpPct = Math.max(0, Math.min(1, unit.hp / unit.maxHp));
+    const hasMp = (unit.maxMp || 0) > 0;
+    const mpH = hasMp ? 3.5 : 0;
 
     // Subtle dark backing & thin bronze border
     ctx.fillStyle = 'rgba(12, 14, 11, 0.86)';
-    ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + (hasMp ? mpH + 2 : 0) + 2);
     ctx.strokeStyle = 'rgba(218, 194, 138, 0.28)';
     ctx.lineWidth = 0.8;
-    ctx.strokeRect(barX - 1.5, barY - 1.5, barW + 3, barH + 3);
+    ctx.strokeRect(barX - 1.5, barY - 1.5, barW + 3, barH + (hasMp ? mpH + 2 : 0) + 3);
 
     const fillG = ctx.createLinearGradient(barX, barY, barX, barY + barH);
     if (unit.team === 'ally') {
@@ -500,14 +507,28 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
     ctx.fillStyle = fillG;
     ctx.fillRect(barX, barY, Math.round(barW * hpPct), barH);
 
+    // Синяя полоска MP прямо под полоской HP
+    if (hasMp) {
+      const mpPct = Math.max(0, Math.min(1, (unit.mp || 0) / unit.maxMp));
+      const mpY = barY + barH + 1.5;
+      ctx.fillStyle = 'rgba(24, 38, 56, 0.9)';
+      ctx.fillRect(barX, mpY, barW, mpH);
+      const mpG = ctx.createLinearGradient(barX, mpY, barX, mpY + mpH);
+      mpG.addColorStop(0, '#85c4ff');
+      mpG.addColorStop(1, '#3674b8');
+      ctx.fillStyle = mpG;
+      ctx.fillRect(barX, mpY, Math.round(barW * mpPct), mpH);
+    }
+
     // Compact numeric HP pill below bar
+    const textY = barY + barH + (hasMp ? mpH + 4 : 2);
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(12, 15, 11, 0.82)';
     ctx.beginPath();
-    ctx.roundRect(Math.round(x - labelW / 2), barY + barH + 2, Math.round(labelW), 12.5, 2.5);
+    ctx.roundRect(Math.round(x - labelW / 2), textY, Math.round(labelW), 12.5, 2.5);
     ctx.fill();
     ctx.fillStyle = unit.team === 'ally' ? '#edf7f0' : '#fceae8';
-    ctx.fillText(hpLabel, x, barY + barH + 11.5);
+    ctx.fillText(hpLabel, x, textY + 9.5);
 
     // Compact status badges right of bar (avoids covering sprite body!)
     const badges = [];
@@ -539,7 +560,7 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
 
 // ---------- Боевые VFX (сортируются по Y в Проходе 3) ----------
 
-function resolveCasterTip(battle, anim, m, spriteDrawSize, casterId, fallbackPos, fallbackYOffset) {
+function resolveCasterOrigin(battle, anim, m, spriteDrawSize, casterId, fallbackPos, fallbackYOffset, adapter) {
   if (battle && casterId && spriteDrawSize) {
     const caster = battle.units.find((u) => u.id === casterId);
     if (caster) {
@@ -547,273 +568,28 @@ function resolveCasterTip(battle, anim, m, spriteDrawSize, casterId, fallbackPos
       const cBase = hexToPixel(cVis.q ?? caster.q, cVis.r ?? caster.r, m);
       const cFootY = cBase.y + m.radius * 0.26;
       const cFacing = cVis.facing ?? (caster.team === 'enemy' ? -1 : 1);
-      const tip = getUnitTipWorldOffset(
-        caster,
-        spriteDrawSize,
-        cVis.animState || 'idle',
-        cVis.animPhase ?? 0,
-        cFacing
-      );
-      if (tip) {
-        return {
-          x: cBase.x + (cVis.offsetX || 0) + tip.dx,
-          y: cFootY + (cVis.lift || 0) + tip.dy,
-        };
-      }
+      const origin = adapter.getOriginOffset(caster, spriteDrawSize, cFacing);
+      return {
+        x: cBase.x + origin.dx,
+        y: cFootY + origin.dy,
+      };
     }
   }
   return { x: fallbackPos.x, y: fallbackPos.y - fallbackYOffset };
 }
 
-function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize = 0) {
+function collectEffectDrawables(anim, m, battle = null, spriteDrawSize = 0, adapter = defaultVisualAdapter) {
   const out = [];
   for (const ef of anim.effects) {
     if (ef.age < 0) continue;
     const p = Math.min(1, ef.age / ef.duration);
 
-    if (ef.type === 'dust') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.28,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = (1 - p) * 0.56;
-          ctx.fillStyle = '#c9b991';
-          ctx.beginPath();
-          ctx.arc(pos.x + ef.vx * p, pos.y + m.radius * 0.28 + ef.vy * p, ef.size * (0.8 + p * 0.9), 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'footstep') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y - m.radius * 0.4,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = (1 - p) * 0.48;
-          ctx.fillStyle = '#1b1a12';
-          ctx.beginPath();
-          ctx.ellipse(pos.x + (ef.side || 1) * 4, pos.y + m.radius * 0.26 + (ef.side || 1) * 2.5, 5.2, 2.4, ef.facing * 0.15, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'runeCircle') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      const fade = p < 0.18 ? p / 0.18 : p > 0.78 ? (1 - p) / 0.22 : 1;
-      out.push({
-        sortY: pos.y - m.radius * 0.18,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.translate(pos.x, pos.y + m.radius * 0.25);
-          ctx.scale(1, 0.44);
-          ctx.rotate(timeSec * 2.4);
-          ctx.globalAlpha = fade * 0.88;
-          const rad = m.radius * (0.78 + 0.14 * Math.sin(p * Math.PI));
-          ctx.strokeStyle = ef.color;
-          ctx.lineWidth = 2.8;
-          ctx.beginPath();
-          ctx.arc(0, 0, rad, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(0, 0, rad * 0.74, 0, Math.PI * 2);
-          ctx.stroke();
-
-          // Вписанная гексаграмма
-          for (let t = 0; t < 2; t++) {
-            ctx.beginPath();
-            for (let i = 0; i < 3; i++) {
-              const a = (i * Math.PI * 2) / 3 + t * (Math.PI / 3);
-              const gx = Math.cos(a) * rad * 0.74;
-              const gy = Math.sin(a) * rad * 0.74;
-              if (i === 0) ctx.moveTo(gx, gy);
-              else ctx.lineTo(gx, gy);
-            }
-            ctx.closePath();
-            ctx.stroke();
-          }
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'charge') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      const dist = ef.startDist * (1 - p);
-      const a = ef.startAngle + p * 2.2;
-      const cx = pos.x + Math.cos(a) * dist;
-      const cy = pos.y - m.radius * 0.48 + Math.sin(a) * dist * 0.72;
-      out.push({
-        sortY: pos.y + m.radius * 0.46,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.95;
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.55;
-          ctx.fillStyle = ef.color;
-          ctx.beginPath();
-          ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'healPillar') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      const fade = Math.sin(p * Math.PI);
-      out.push({
-        sortY: pos.y + m.radius * 0.28,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = fade * 0.52;
-          const pw = m.radius * (0.95 - p * 0.2);
-          const ph = m.radius * 3.1;
-          const grad = ctx.createLinearGradient(pos.x, pos.y + m.radius * 0.26, pos.x, pos.y - ph);
-          grad.addColorStop(0, ef.color || '#6ef2a6');
-          grad.addColorStop(0.55, ef.color || '#6ef2a6');
-          grad.addColorStop(1, 'rgba(255,255,255,0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(pos.x - pw / 2, pos.y + m.radius * 0.26 - ph, pw, ph);
-
-          ctx.globalAlpha = fade * 0.45;
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(pos.x - pw * 0.16, pos.y + m.radius * 0.26 - ph * 0.85, pw * 0.32, ph * 0.85);
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'slash') {
-      const pos = hexToPixel(ef.to.q, ef.to.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.42,
-        draw: (ctx) => {
-          ctx.save();
-          const a = Math.sin((1 - p) * Math.PI);
-          ctx.globalAlpha = a;
-
-          if (ef.slashStyle === 'claw') {
-            // Тройной след когтей лютоволка
-            for (let c = -1; c <= 1; c++) {
-              const ox = pos.x + c * 9;
-              const oy = pos.y - m.radius * 0.34 + c * 5;
-              ctx.strokeStyle = '#ff6b61';
-              ctx.lineWidth = 4.6 * (1 - p * 0.45);
-              ctx.lineCap = 'round';
-              ctx.beginPath();
-              ctx.moveTo(ox - ef.facing * 20, oy - 16);
-              ctx.quadraticCurveTo(ox + ef.facing * 4, oy - 2, ox + ef.facing * 22, oy + 18);
-              ctx.stroke();
-              ctx.strokeStyle = '#fff5f2';
-              ctx.lineWidth = 1.9 * (1 - p * 0.4);
-              ctx.stroke();
-            }
-          } else if (ef.slashStyle === 'dagger') {
-            // Быстрый узкий укол по оси цели (без широкой дуги); встречный для offHand
-            const isOff = Boolean(ef.offHandThrust);
-            const yShift = isOff ? 7 : -6;
-            const startX = pos.x - ef.facing * m.radius * 0.72;
-            const endX = pos.x + ef.facing * m.radius * (0.28 + p * 0.46);
-            const startY = pos.y - m.radius * 0.24 + yShift + (isOff ? -3 : 3);
-            const endY = pos.y - m.radius * 0.24 + yShift + (isOff ? 3 : -3);
-
-            ctx.lineCap = 'round';
-            ctx.strokeStyle = isOff ? '#9be0ff' : ef.isSkill ? '#ffe078' : '#e6eef5';
-            ctx.lineWidth = (ef.isSkill ? 5.2 : 3.8) * (1 - p * 0.55);
-            ctx.beginPath();
-            ctx.moveTo(startX + (endX - startX) * p * 0.45, startY + (endY - startY) * p * 0.45);
-            ctx.lineTo(endX, endY);
-            ctx.stroke();
-
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = (ef.isSkill ? 2.4 : 1.7) * (1 - p * 0.5);
-            ctx.beginPath();
-            ctx.moveTo(startX + (endX - startX) * p * 0.62, startY + (endY - startY) * p * 0.62);
-            ctx.lineTo(endX, endY);
-            ctx.stroke();
-
-            if (p < 0.65) {
-              const fp = p / 0.65;
-              const starR = m.radius * (0.2 + fp * 0.22);
-              ctx.fillStyle = isOff ? '#dff6ff' : '#ffffff';
-              ctx.globalAlpha = (1 - fp) * 0.96;
-              ctx.beginPath();
-              ctx.moveTo(endX, endY - starR);
-              ctx.lineTo(endX + starR * 0.24, endY - starR * 0.24);
-              ctx.lineTo(endX + starR, endY);
-              ctx.lineTo(endX + starR * 0.24, endY + starR * 0.24);
-              ctx.lineTo(endX, endY + starR);
-              ctx.lineTo(endX - starR * 0.24, endY + starR * 0.24);
-              ctx.lineTo(endX - starR, endY);
-              ctx.lineTo(endX - starR * 0.24, endY - starR * 0.24);
-              ctx.closePath();
-              ctx.fill();
-            }
-          } else {
-            const isHeavy = ef.slashStyle === 'heavy';
-            const startA = ef.facing > 0 ? -Math.PI * 0.92 : -Math.PI * 0.08;
-            const endA = ef.facing > 0 ? Math.PI * 0.46 : -Math.PI * 1.46;
-            const arcR = m.radius * ((isHeavy ? 0.82 : 0.68) + p * 0.46);
-
-            // Внешний цветной след клинка
-            ctx.strokeStyle = isHeavy ? '#ff7d4f' : ef.isSkill ? '#ffbe4f' : '#f2ca7e';
-            ctx.lineWidth = (isHeavy ? 13 : ef.isSkill ? 11 : 8) * (1 - p * 0.42);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y - m.radius * 0.24, arcR, startA, endA, ef.facing < 0);
-            ctx.stroke();
-
-            // Яркая белая сердцевина дуги
-            ctx.strokeStyle = ef.isSkill ? '#fff6b8' : '#ffffff';
-            ctx.lineWidth = (isHeavy ? 5.5 : ef.isSkill ? 4.8 : 3.4) * (1 - p * 0.35);
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y - m.radius * 0.24, arcR + 1, startA, endA, ef.facing < 0);
-            ctx.stroke();
-
-            if (p < 0.58) {
-              const fp = p / 0.58;
-              const starR = m.radius * ((isHeavy ? 0.46 : 0.36) + fp * 0.45);
-              ctx.fillStyle = isHeavy ? '#ffd6a1' : ef.isSkill ? '#ffe994' : '#ffffff';
-              ctx.globalAlpha = (1 - fp) * 0.94;
-              ctx.beginPath();
-              ctx.moveTo(pos.x, pos.y - m.radius * 0.24 - starR);
-              ctx.lineTo(pos.x + starR * 0.22, pos.y - m.radius * 0.24 - starR * 0.22);
-              ctx.lineTo(pos.x + starR, pos.y - m.radius * 0.24);
-              ctx.lineTo(pos.x + starR * 0.22, pos.y - m.radius * 0.24 + starR * 0.22);
-              ctx.lineTo(pos.x, pos.y - m.radius * 0.24 + starR);
-              ctx.lineTo(pos.x - starR * 0.22, pos.y - m.radius * 0.24 + starR * 0.22);
-              ctx.lineTo(pos.x - starR, pos.y - m.radius * 0.24);
-              ctx.lineTo(pos.x - starR * 0.22, pos.y - m.radius * 0.24 - starR * 0.22);
-              ctx.closePath();
-              ctx.fill();
-            }
-          }
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'spark') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.44,
-        draw: (ctx) => {
-          const sx = pos.x + ef.vx * p;
-          const sy = pos.y - m.radius * 0.24 + ef.vy * p + p * p * 26;
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, 1 - p * p);
-          ctx.fillStyle = ef.color || '#fff3d6';
-          ctx.beginPath();
-          ctx.arc(sx, sy, ef.size * (1 - p * 0.55), 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'projectile') {
+    if (ef.type === 'projectile') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
       const b = hexToPixel(ef.to.q, ef.to.r, m);
-      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.42);
+      const startPt = resolveCasterOrigin(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.42, adapter);
       const endY = b.y - m.radius * 0.36;
-      const arcH = ef.arrow ? 18 : 14;
+      const arcH = ef.arrow ? 18 : 12;
       const px = startPt.x + (b.x - startPt.x) * p;
       const py = startPt.y + (endY - startPt.y) * p - Math.sin(p * Math.PI) * arcH;
       const angle = Math.atan2(endY - startPt.y - Math.cos(p * Math.PI) * Math.PI * arcH, b.x - startPt.x);
@@ -822,61 +598,57 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
         draw: (ctx) => {
           ctx.save();
           if (ef.arrow) {
-            // Ветровой шлейф позади стрелы
-            ctx.strokeStyle = ef.isSkill ? 'rgba(255, 224, 120, 0.7)' : 'rgba(242, 232, 200, 0.52)';
-            ctx.lineWidth = ef.isSkill ? 4 : 2.2;
+            ctx.strokeStyle = ef.isSkill ? 'rgba(255, 224, 120, 0.72)' : 'rgba(242, 232, 200, 0.56)';
+            ctx.lineWidth = ef.isSkill ? 3.8 : 2.2;
             ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.moveTo(px - Math.cos(angle) * 42, py - Math.sin(angle) * 42);
+            ctx.moveTo(px - Math.cos(angle) * 36, py - Math.sin(angle) * 36);
             ctx.lineTo(px, py);
             ctx.stroke();
 
             ctx.translate(px, py);
             ctx.rotate(angle);
-            // Древко стрелы
             ctx.strokeStyle = ef.isSkill ? '#ffe078' : '#7a5230';
-            ctx.lineWidth = ef.isSkill ? 3.2 : 2.6;
+            ctx.lineWidth = ef.isSkill ? 3 : 2.4;
             ctx.beginPath();
-            ctx.moveTo(-22, 0);
+            ctx.moveTo(-20, 0);
             ctx.lineTo(12, 0);
             ctx.stroke();
 
-            // Стальной/золотой наконечник
             ctx.fillStyle = ef.isSkill ? '#fff6bd' : '#e4eaed';
             ctx.beginPath();
-            ctx.moveTo(19, 0);
-            ctx.lineTo(9, -4.5);
+            ctx.moveTo(18, 0);
+            ctx.lineTo(9, -4);
             ctx.lineTo(11, 0);
-            ctx.lineTo(9, 4.5);
+            ctx.lineTo(9, 4);
             ctx.closePath();
             ctx.fill();
 
-            // Оперение
             ctx.fillStyle = ef.isSkill ? '#f29f38' : '#c95c48';
             ctx.beginPath();
-            ctx.moveTo(-22, 0);
-            ctx.lineTo(-16, -5);
-            ctx.lineTo(-12, 0);
-            ctx.lineTo(-16, 5);
+            ctx.moveTo(-20, 0);
+            ctx.lineTo(-15, -4.5);
+            ctx.lineTo(-11, 0);
+            ctx.lineTo(-15, 4.5);
             ctx.closePath();
             ctx.fill();
           } else {
             ctx.strokeStyle = ef.color;
-            ctx.globalAlpha = 0.72;
-            ctx.lineWidth = 4.2;
+            ctx.globalAlpha = 0.74;
+            ctx.lineWidth = 4;
             ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.moveTo(px - (b.x - a.x) * 0.16, py - (b.y - a.y) * 0.16);
+            ctx.moveTo(px - (b.x - startPt.x) * 0.16, py - (endY - startPt.y) * 0.16);
             ctx.lineTo(px, py);
             ctx.stroke();
             ctx.globalAlpha = 1;
-            const glow = ctx.createRadialGradient(px, py, 1, px, py, 14);
+            const glow = ctx.createRadialGradient(px, py, 1, px, py, 13);
             glow.addColorStop(0, '#ffffff');
             glow.addColorStop(0.45, ef.color);
             glow.addColorStop(1, 'rgba(0,0,0,0)');
             ctx.fillStyle = glow;
             ctx.beginPath();
-            ctx.arc(px, py, 14, 0, Math.PI * 2);
+            ctx.arc(px, py, 13, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
@@ -884,7 +656,7 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
       });
     } else if (ef.type === 'beam') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
-      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.24);
+      const startPt = resolveCasterOrigin(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.24, adapter);
       const last = ef.hexes[ef.hexes.length - 1] || ef.from;
       const b = hexToPixel(last.q, last.r, m);
       out.push({
@@ -893,14 +665,14 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
           ctx.save();
           ctx.globalAlpha = Math.sin((1 - p) * Math.PI);
           ctx.strokeStyle = ef.color;
-          ctx.lineWidth = 7.5 * (1 - p * 0.5);
+          ctx.lineWidth = 7 * (1 - p * 0.45);
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(startPt.x, startPt.y);
           ctx.lineTo(b.x, b.y - m.radius * 0.24);
           ctx.stroke();
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.6;
+          ctx.lineWidth = 2.4;
           ctx.stroke();
           ctx.restore();
         },
@@ -913,86 +685,19 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
           ctx.save();
           ctx.globalAlpha = 1 - p;
           ctx.strokeStyle = ef.color;
-          ctx.lineWidth = 4;
+          ctx.lineWidth = 3.5;
           ctx.beginPath();
-          ctx.ellipse(pos.x, pos.y, m.radius * (0.6 + p * 1.9), m.radius * (0.45 + p * 1.4) * m.yScale, 0, 0, Math.PI * 2);
+          ctx.ellipse(pos.x, pos.y, m.radius * (0.55 + p * 1.65), m.radius * (0.4 + p * 1.2) * m.yScale, 0, 0, Math.PI * 2);
           ctx.stroke();
           ctx.fillStyle = ef.color;
-          ctx.globalAlpha = (1 - p) * 0.24;
+          ctx.globalAlpha = (1 - p) * 0.2;
           ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'healRing') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.22,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = 1 - p;
-          ctx.strokeStyle = p < 0.5 ? '#7ef5aa' : '#ffe37a';
-          ctx.lineWidth = 3.5 * (1 - p * 0.5);
-          ctx.beginPath();
-          ctx.ellipse(
-            pos.x,
-            pos.y + m.radius * 0.24,
-            m.radius * (0.35 + p * 0.72),
-            m.radius * (0.16 + p * 0.34),
-            0,
-            0,
-            Math.PI * 2
-          );
-          ctx.stroke();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'particle') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.38,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = (1 - p) * 0.95;
-          ctx.fillStyle = ef.color;
-          ctx.beginPath();
-          ctx.arc(pos.x + ef.ox, pos.y + ef.oy + ef.vy * p, ef.size * 0.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        },
-      });
-    } else if (ef.type === 'buffRing') {
-      const pos = hexToPixel(ef.q, ef.r, m);
-      out.push({
-        sortY: pos.y + m.radius * 0.22,
-        draw: (ctx) => {
-          ctx.save();
-          ctx.globalAlpha = (1 - p * 0.85) * 0.9;
-          ctx.strokeStyle = ef.color;
-          ctx.lineWidth = 2.6;
-          ctx.beginPath();
-          ctx.ellipse(
-            pos.x,
-            pos.y + m.radius * 0.24,
-            m.radius * (0.42 + p * 0.52),
-            m.radius * (0.2 + p * 0.24),
-            0,
-            0,
-            Math.PI * 2
-          );
-          ctx.stroke();
-          for (let i = 0; i < 4; i++) {
-            const a = timeSec * 4 + (i * Math.PI) / 2;
-            ctx.fillStyle = ef.color;
-            ctx.beginPath();
-            ctx.arc(pos.x + Math.cos(a) * m.radius * 0.55, pos.y + m.radius * 0.24 + Math.sin(a) * m.radius * 0.25, 2.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
           ctx.restore();
         },
       });
     } else if (ef.type === 'tether') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
-      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.25);
+      const startPt = resolveCasterOrigin(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.25, adapter);
       const b = hexToPixel(ef.to.q, ef.to.r, m);
       out.push({
         sortY: Math.max(a.y, b.y) + m.radius * 0.34,
@@ -1006,7 +711,7 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
           ctx.moveTo(startPt.x, startPt.y);
           ctx.quadraticCurveTo(
             (startPt.x + b.x) / 2,
-            Math.min(startPt.y, b.y - m.radius * 0.25) - m.radius * 0.72,
+            Math.min(startPt.y, b.y - m.radius * 0.25) - m.radius * 0.65,
             b.x,
             b.y - m.radius * 0.25
           );
@@ -1019,7 +724,7 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
       const a = hexToPixel(ef.from.q, ef.from.r, m);
       const b = hexToPixel(ef.to.q, ef.to.r, m);
       const mx = (a.x + b.x) / 2;
-      const my = Math.min(a.y, b.y) - m.radius * 1.1;
+      const my = Math.min(a.y, b.y) - m.radius * 1.05;
       const inv = 1 - p;
       const sx = inv * inv * a.x + 2 * inv * p * mx + p * p * b.x;
       const sy = inv * inv * (a.y - m.radius * 0.25) + 2 * inv * p * my + p * p * (b.y - m.radius * 0.25);
@@ -1027,20 +732,14 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
         sortY: Math.max(a.y, b.y) + m.radius * 0.5,
         draw: (ctx) => {
           ctx.save();
-          const g = ctx.createRadialGradient(sx, sy, 1, sx, sy, 11);
+          const g = ctx.createRadialGradient(sx, sy, 1, sx, sy, 10);
           g.addColorStop(0, '#fff9d6');
           g.addColorStop(0.45, '#ffd966');
           g.addColorStop(1, 'rgba(255, 210, 90, 0)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+          ctx.arc(sx, sy, 10, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = 'rgba(247, 207, 102, 0.65)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y - m.radius * 0.25);
-          ctx.quadraticCurveTo(mx, my, sx, sy);
-          ctx.stroke();
           ctx.restore();
         },
       });
@@ -1049,25 +748,144 @@ function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize 
   return out;
 }
 
+function drawBattleObstacle(ctx, cx, cy, r, yScale, kind, isBlockedCover = false) {
+  ctx.save();
+  // Тень на земле
+  ctx.fillStyle = 'rgba(10, 14, 8, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(cx + r * 0.14, cy + r * 0.16, r * 0.68, r * 0.3 * yScale, 0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (kind === 'log') {
+    ctx.translate(cx, cy - r * 0.04);
+    ctx.rotate(-0.18);
+    const w = r * 1.12;
+    const h = r * 0.36;
+    const g = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+    g.addColorStop(0, '#8d6e4e');
+    g.addColorStop(0.55, '#5d442c');
+    g.addColorStop(1, '#362617');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.42);
+    ctx.fill();
+    ctx.strokeStyle = '#251a10';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Спилы бревна
+    ctx.fillStyle = '#a88966';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.48, 0, h * 0.24, h * 0.46, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3b2b1a';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Мох сверху
+    ctx.fillStyle = 'rgba(98, 128, 66, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(-w * 0.14, -h * 0.36, w * 0.24, h * 0.22, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'ruin') {
+    const baseY = cy + r * 0.1;
+    const w = r * 0.62;
+    const h = r * 0.82;
+    const g = ctx.createLinearGradient(cx - w * 0.5, baseY - h, cx + w * 0.5, baseY);
+    g.addColorStop(0, '#9c9e92');
+    g.addColorStop(0.55, '#6d7066');
+    g.addColorStop(1, '#444640');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.52, baseY);
+    ctx.lineTo(cx - w * 0.44, baseY - h * 0.82);
+    ctx.lineTo(cx - w * 0.16, baseY - h);
+    ctx.lineTo(cx + w * 0.26, baseY - h * 0.74);
+    ctx.lineTo(cx + w * 0.48, baseY - h * 0.62);
+    ctx.lineTo(cx + w * 0.54, baseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#252622';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Трещина и мох
+    ctx.strokeStyle = 'rgba(28, 30, 26, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.08, baseY - h * 0.85);
+    ctx.lineTo(cx + w * 0.04, baseY - h * 0.44);
+    ctx.lineTo(cx - w * 0.12, baseY - h * 0.18);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(86, 118, 60, 0.65)';
+    ctx.beginPath();
+    ctx.ellipse(cx - w * 0.22, baseY - h * 0.82, w * 0.22, h * 0.12, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Камень-валун
+    const g = ctx.createRadialGradient(cx - r * 0.18, cy - r * 0.24, r * 0.06, cx, cy - r * 0.04, r * 0.68);
+    g.addColorStop(0, '#9a988b');
+    g.addColorStop(0.55, '#6a685e');
+    g.addColorStop(1, '#3e3d37');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.56, cy + r * 0.08);
+    ctx.lineTo(cx - r * 0.46, cy - r * 0.28);
+    ctx.lineTo(cx - r * 0.12, cy - r * 0.48);
+    ctx.lineTo(cx + r * 0.28, cy - r * 0.36);
+    ctx.lineTo(cx + r * 0.56, cy - r * 0.06);
+    ctx.lineTo(cx + r * 0.46, cy + r * 0.16);
+    ctx.lineTo(cx - r * 0.16, cy + r * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#25241f';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Блик сверху
+    ctx.fillStyle = 'rgba(232, 224, 202, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.14, cy - r * 0.26, r * 0.24, r * 0.11, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (isBlockedCover) {
+    ctx.restore();
+    ctx.save();
+    traceHex(ctx, cx, cy, r * 0.92, yScale);
+    ctx.strokeStyle = 'rgba(255, 138, 72, 0.95)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // =====================================================================
-//  ОСНОВНОЙ РЕНДЕР БОЕВОЙ СЦЕНЫ (СТРОГО В 4 ПРОХОДА)
+//  ОСНОВНОЙ РЕНДЕР БОЕВОЙ СЦЕНЫ (СТАТИЧНЫЕ СПРАЙТЫ ЧЕРЕЗ UnitVisualAdapter)
 // =====================================================================
-export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec, locked = false) {
+export function renderBattleCanvas(
+  ctx,
+  width,
+  height,
+  battle,
+  animator,
+  _timeSec,
+  locked = false,
+  visualAdapter = defaultVisualAdapter,
+  viewOptions = {}
+) {
   ctx.clearRect(0, 0, width, height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const shake = getCameraShakeOffset(animator);
-  ctx.save();
-  ctx.translate(shake.dx, shake.dy);
+  const showGrid = viewOptions?.showGrid !== false;
+  const showMoveOnHover = viewOptions?.showMoveOnHover !== false;
 
+  const adapter = visualAdapter || defaultVisualAdapter;
   const m = computeHexMetrics(width, height);
   const active = getActiveUnit(battle);
   const isPlayerTurn = Boolean(active && active.team === 'ally' && !battle.finished && !locked);
+  const stance = battle.attackStance || 'melee';
 
   const reachable = isPlayerTurn && battle.modeAction === 'move_attack' ? getReachableForActive(battle) : new Map();
   const attackIds = new Set(
-    isPlayerTurn && battle.modeAction === 'move_attack' ? getValidAttackTargets(battle, active).map((u) => u.id) : []
+    isPlayerTurn && battle.modeAction === 'move_attack' ? getValidAttackTargets(battle, active, stance).map((u) => u.id) : []
   );
   const skillIds = new Set(
     isPlayerTurn && battle.modeAction === 'skill' ? getValidSkillTargets(battle, active).map((u) => u.id) : []
@@ -1079,17 +897,62 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     isPlayerTurn && battle.modeAction === 'magic' ? getValidMagicTargets(battle, active).map((u) => u.id) : []
   );
 
-  const rangedPreviewSet = new Set();
-  if (isPlayerTurn && battle.modeAction === 'ranged' && battle.hoverHex) {
-    const hoveredEnemy = battle.units.find(
-      (u) => u.alive && u.q === battle.hoverHex.q && u.r === battle.hoverHex.r && rangedIds.has(u.id)
+  // Дальность перемещения любого наведённого бойца (включая врагов!)
+  let hoveredMoveMap = new Map();
+  let hoveredMoveUnit = null;
+  if (showMoveOnHover && battle.hoverHex) {
+    const hu = battle.units.find(
+      (u) => u.alive && u.q === battle.hoverHex.q && u.r === battle.hoverHex.r
     );
-    if (hoveredEnemy) {
-      for (const hx of getRangedAffectedHexes(active, hoveredEnemy, active.perks.ranged)) {
-        rangedPreviewSet.add(hexKey(hx.q, hx.r));
-      }
+    if (hu && (!active || hu.id !== active.id || !isPlayerTurn)) {
+      hoveredMoveUnit = hu;
+      hoveredMoveMap = getUnitReachableHexes(battle, hu);
     }
   }
+
+  const obstacles = Array.isArray(battle.obstacles) ? battle.obstacles : [];
+  const obstacleSet = new Set(obstacles.map((o) => hexKey(o.q, o.r)));
+  const coverObstacleKeys = new Set();
+  let rangedLineTarget = null;
+
+  const rangedPreviewSet = new Set();
+  if (isPlayerTurn && battle.hoverHex) {
+    if (battle.modeAction === 'ranged') {
+      const hoveredEnemy = battle.units.find(
+        (u) => u.alive && u.q === battle.hoverHex.q && u.r === battle.hoverHex.r && rangedIds.has(u.id)
+      );
+      if (hoveredEnemy) {
+        rangedLineTarget = hoveredEnemy;
+        const rMode = battle.activeRangedMode || active.perks?.ranged?.mode || 'line';
+        const rRank = active.perks?.rangedSkills?.[rMode] || active.perks?.ranged?.rank || 1;
+        for (const hx of getRangedAffectedHexes(active, hoveredEnemy, { mode: rMode, rank: rRank })) {
+          rangedPreviewSet.add(hexKey(hx.q, hx.r));
+        }
+      }
+    } else if (battle.modeAction === 'move_attack' && stance === 'ranged') {
+      const hoveredEnemy = battle.units.find(
+        (u) => u.alive && u.q === battle.hoverHex.q && u.r === battle.hoverHex.r && attackIds.has(u.id)
+      );
+      if (hoveredEnemy) rangedLineTarget = hoveredEnemy;
+    }
+  }
+
+  if (rangedLineTarget && active) {
+    for (const h of getHexLine(active, rangedLineTarget)) {
+      const k = hexKey(h.q, h.r);
+      if (obstacleSet.has(k)) coverObstacleKeys.add(k);
+    }
+  }
+
+  // HoMM3: выбранный гекс подхода для ближнего удара с разбега
+  const hoverApproach =
+    isPlayerTurn && battle.modeAction === 'move_attack' && stance === 'melee' && battle.hoverApproach
+      ? battle.hoverApproach
+      : null;
+  const hoverApproachKey = hoverApproach ? hexKey(hoverApproach.q, hoverApproach.r) : null;
+  const hoverApproachTarget = hoverApproach
+    ? battle.units.find((u) => u.alive && u.id === hoverApproach.targetId) || null
+    : null;
 
   // ---------------- ПРОХОД 1: Фон, текстура земли, сетка гексов и кольца аур ----------------
   const backdrop = getArenaBackdrop(width, height);
@@ -1105,25 +968,42 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
 
       traceHex(ctx, x, y, m.radius * 0.97, m.yScale);
 
-      // Extremely faint alternating warmth so terrain stays rich & natural
-      ctx.fillStyle = (q + r) % 2 === 0 ? 'rgba(220, 200, 148, 0.03)' : 'rgba(22, 28, 16, 0.04)';
-      ctx.fill();
+      // Extremely faint alternating warmth when grid is enabled
+      if (showGrid) {
+        ctx.fillStyle = (q + r) % 2 === 0 ? 'rgba(220, 200, 148, 0.035)' : 'rgba(22, 28, 16, 0.045)';
+        ctx.fill();
+      }
 
       // Passive hero aura hex tint
       for (const au of battle.units) {
-        if (!au.alive || !au.perks?.aura || au.perks.aura.rank <= 0) continue;
-        const rad = getAuraRadius(au.perks.aura);
-        if (hexDistance(au, { q, r }) <= rad) {
-          ctx.save();
-          ctx.globalAlpha = 0.13;
-          ctx.fillStyle = getAuraColor(au.perks.aura);
-          ctx.fill();
-          ctx.restore();
+        if (!au.alive || au.auraSuspended) continue;
+        const auras = getHeroActiveAuras(au);
+        for (const aura of auras) {
+          const rad = getAuraRadius(aura);
+          if (hexDistance(au, { q, r }) <= rad) {
+            ctx.save();
+            ctx.globalAlpha = 0.12;
+            ctx.fillStyle = getAuraColor(aura);
+            ctx.fill();
+            ctx.restore();
+          }
         }
+      }
+
+      // Дальность хода юнита под курсором
+      if (hoveredMoveUnit && hoveredMoveMap.has(key)) {
+        ctx.fillStyle =
+          hoveredMoveUnit.team === 'ally' ? 'rgba(116, 178, 250, 0.18)' : 'rgba(245, 162, 82, 0.2)';
+        ctx.fill();
       }
 
       if (reachable.has(key)) {
         ctx.fillStyle = isHover ? 'rgba(130, 238, 162, 0.34)' : 'rgba(118, 224, 152, 0.16)';
+        ctx.fill();
+      }
+
+      if (hoverApproachKey === key) {
+        ctx.fillStyle = 'rgba(248, 212, 92, 0.42)';
         ctx.fill();
       }
 
@@ -1137,24 +1017,37 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
         ctx.fill();
       }
 
-      // Subtle translucent dark-olive / bronze outline; bright only when interactive/hovered
-      if (rangedPreviewSet.has(key)) {
+      // Контуры гексов (учитываем переключатель сетки)
+      if (hoverApproachKey === key) {
+        ctx.strokeStyle = 'rgba(255, 236, 146, 0.98)';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      } else if (rangedPreviewSet.has(key)) {
         ctx.strokeStyle = 'rgba(255, 224, 128, 0.95)';
         ctx.lineWidth = 2.2;
+        ctx.stroke();
       } else if (isActiveHex) {
         ctx.strokeStyle = 'rgba(248, 214, 114, 0.88)';
         ctx.lineWidth = 2.1;
+        ctx.stroke();
       } else if (isHover) {
         ctx.strokeStyle = 'rgba(252, 228, 146, 0.9)';
         ctx.lineWidth = 2;
+        ctx.stroke();
       } else if (reachable.has(key)) {
-        ctx.strokeStyle = 'rgba(138, 232, 168, 0.44)';
+        ctx.strokeStyle = 'rgba(138, 232, 168, 0.48)';
         ctx.lineWidth = 1.25;
-      } else {
-        ctx.strokeStyle = 'rgba(112, 102, 68, 0.24)';
-        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (hoveredMoveUnit && hoveredMoveMap.has(key)) {
+        ctx.strokeStyle =
+          hoveredMoveUnit.team === 'ally' ? 'rgba(128, 192, 255, 0.5)' : 'rgba(248, 174, 96, 0.56)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else if (showGrid) {
+        ctx.strokeStyle = 'rgba(172, 154, 104, 0.42)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
       }
-      ctx.stroke();
     }
   }
 
@@ -1191,13 +1084,14 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     const { x, y } = hexToPixel(vis.q, vis.r, m);
     const footY = y + m.radius * 0.26;
 
-    if (u.perks?.aura && u.perks.aura.rank > 0) {
-      const rad = getAuraRadius(u.perks.aura);
-      const rx = m.radius * (rad * 1.72 + 0.55);
+    const auras = u.auraSuspended ? [] : getHeroActiveAuras(u);
+    auras.forEach((aura, idx) => {
+      const rad = getAuraRadius(aura);
+      const rx = m.radius * (rad * 1.72 + 0.55 + idx * 0.1);
       const ry = rx * m.yScale * 0.88;
       ctx.save();
-      ctx.strokeStyle = getAuraColor(u.perks.aura);
-      ctx.globalAlpha = 0.48 + Math.sin(timeSec * 2.8) * 0.14;
+      ctx.strokeStyle = getAuraColor(aura);
+      ctx.globalAlpha = 0.42;
       ctx.lineWidth = 1.9;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
@@ -1205,7 +1099,7 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
-    }
+    });
 
     if (u.unitKind === 'support') {
       const auraColor = u.skillType === 'debuff_enemy' ? 'rgba(196, 122, 245, 0.45)' : 'rgba(242, 202, 107, 0.45)';
@@ -1230,160 +1124,116 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     }
   }
 
-  // Prepare unit render metrics once for Passes 2, 3 & 4
+  // Синхронизируем позиции, экипировку и вспышки попадания через UnitVisualAdapter
   const spriteDrawSize = m.radius * 2.05;
   const unitEntries = aliveUnits.map((u) => {
     const vis = getUnitVisual(animator, u);
     const { x, y } = hexToPixel(vis.q, vis.r, m);
     const footY = y + m.radius * 0.26;
-    return { unit: u, vis, x, footY };
+    const facing = vis.facing ?? (u.team === 'enemy' ? -1 : 1);
+
+    adapter.syncEquipment(u);
+    adapter.setPosition(u.id, x, footY, { facing, drawSize: spriteDrawSize });
+    if (vis.hitFlash > 0) {
+      adapter.triggerEffect(u.id, 'hit', { intensity: vis.hitFlash });
+    } else {
+      adapter.triggerEffect(u.id, 'clear');
+    }
+
+    return { unit: u, vis, x, footY, facing };
   });
 
-  const corpseEntries = (animator.corpses || [])
-    .filter((c) => c.age >= 0 && c.age < c.dur)
-    .map((c) => {
-      const { x, y } = hexToPixel(c.q, c.r, m);
-      const footY = y + m.radius * 0.26;
-      return {
-        unit: c.unit,
-        x,
-        footY,
-        facing: c.facing,
-        offsetX: 0,
-        offsetY: 0,
-        tilt: 0,
-        scaleX: 1,
-        scaleY: 1,
-        animState: 'death',
-        animPhase: c.animPhase ?? 0,
-        darken: c.darken ?? 0,
-        hitFlash: c.hitFlash ?? 0,
-        alpha: c.alpha ?? 1,
-      };
-    });
-
-  // ---------------- ПРОХОД 2: Косые и контактные тени всех бойцов ----------------
-  for (const e of unitEntries) {
-    drawUnitShadow(ctx, e.unit, e.x, e.footY, spriteDrawSize, {
-      facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
-      pose: e.vis.pose || 'idle',
-      animState: e.vis.animState || 'idle',
-      animPhase: e.vis.animPhase,
-      offsetX: e.vis.offsetX || 0,
-      offsetY: e.vis.lift || 0,
-      scaleX: e.vis.scaleX ?? 1,
-      scaleY: e.vis.scaleY ?? 1,
-      tilt: e.vis.tilt || 0,
-    });
-  }
-  for (const ce of corpseEntries) {
-    drawUnitShadow(ctx, ce.unit, ce.x, ce.footY, spriteDrawSize, {
-      facing: ce.facing,
-      animState: ce.animState,
-      animPhase: ce.animPhase,
-      offsetX: ce.offsetX,
-      offsetY: ce.offsetY,
-      scaleX: ce.scaleX,
-      scaleY: ce.scaleY,
-      tilt: ce.tilt,
-      alpha: ce.alpha,
-    });
-  }
-
-  // ---------------- ПРОХОД 3: Спрайты бойцов, шлейф ходьбы, падающие тела и снаряды ----------------
-  const moveTrailItems = [];
-  for (const e of unitEntries) {
-    if (e.vis.mode === 'move' && Array.isArray(e.vis.trail)) {
-      e.vis.trail.forEach((tr, idx) => {
-        const tp = hexToPixel(tr.q, tr.r, m);
-        const tFootY = tp.y + m.radius * 0.26;
-        const alpha = (0.14 + idx * 0.08) * Math.max(0, 1 - tr.age * 2.4);
-        if (alpha <= 0.02) return;
-        moveTrailItems.push({
-          sortY: tFootY - 1,
-          draw: (c) =>
-            drawUnitSprite(c, e.unit, tp.x, tFootY, spriteDrawSize, timeSec, {
-              anchorFeet: true,
-              skipShadow: true,
-              noBreath: true,
-              facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
-              animState: 'move',
-              animPhase: e.vis.animPhase ?? 0,
-              alpha,
-            }),
-        });
-      });
-    }
-  }
-
+  // ---------------- ПРОХОД 2: Препятствия, статичные цельные спрайты и снаряды/лучи ----------------
   const depthItems = [
-    ...moveTrailItems,
+    ...obstacles.map((o) => {
+      const p = hexToPixel(o.q, o.r, m);
+      const isCover = coverObstacleKeys.has(hexKey(o.q, o.r));
+      return {
+        sortY: p.y + m.radius * 0.22,
+        draw: (c) => drawBattleObstacle(c, p.x, p.y, m.radius, m.yScale, o.kind, isCover),
+      };
+    }),
     ...unitEntries.map((e) => ({
       sortY: e.footY,
       draw: (c) => {
-        if (e.vis.castGlow > 0.02 && e.vis.castColor) {
-          c.save();
-          const gr = m.radius * (1.05 + e.vis.castGlow * 0.55);
-          const glow = c.createRadialGradient(
-            e.x,
-            e.footY - m.radius * 0.58 + (e.vis.lift || 0),
-            2,
-            e.x,
-            e.footY - m.radius * 0.58 + (e.vis.lift || 0),
-            gr
-          );
-          glow.addColorStop(0, e.vis.castColor);
-          glow.addColorStop(1, 'rgba(0,0,0,0)');
-          c.globalAlpha = 0.48 * e.vis.castGlow;
-          c.fillStyle = glow;
-          c.beginPath();
-          c.arc(e.x, e.footY - m.radius * 0.58 + (e.vis.lift || 0), gr, 0, Math.PI * 2);
-          c.fill();
-          c.restore();
-        }
-        drawUnitSprite(c, e.unit, e.x, e.footY, spriteDrawSize, timeSec, {
-          anchorFeet: true,
-          skipShadow: true,
-          pose: e.vis.pose || 'idle',
-          animState: e.vis.animState || 'idle',
-          animPhase: e.vis.animPhase,
-          facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
-          offsetX: e.vis.offsetX || 0,
-          offsetY: e.vis.lift || 0,
-          scaleX: e.vis.scaleX ?? 1,
-          scaleY: e.vis.scaleY ?? 1,
-          tilt: e.vis.tilt || 0,
+        adapter.render(c, e.unit, {
+          x: e.x,
+          y: e.footY,
+          facing: e.facing,
+          drawSize: spriteDrawSize,
           hitFlash: e.vis.hitFlash || 0,
-          darken: e.vis.darken || 0,
         });
       },
     })),
-    ...corpseEntries.map((ce) => ({
-      sortY: ce.footY - 0.5,
-      draw: (c) =>
-        drawUnitSprite(c, ce.unit, ce.x, ce.footY, spriteDrawSize, timeSec, {
-          anchorFeet: true,
-          skipShadow: true,
-          noBreath: true,
-          animState: ce.animState,
-          animPhase: ce.animPhase,
-          facing: ce.facing,
-          offsetX: ce.offsetX,
-          offsetY: ce.offsetY,
-          scaleX: ce.scaleX,
-          scaleY: ce.scaleY,
-          tilt: ce.tilt,
-          hitFlash: ce.hitFlash,
-          darken: ce.darken,
-          alpha: ce.alpha,
-        }),
-    })),
-    ...collectEffectDrawables(animator, m, timeSec, battle, spriteDrawSize),
+    ...collectEffectDrawables(animator, m, battle, spriteDrawSize, adapter),
   ];
   depthItems.sort((a, b) => a.sortY - b.sortY);
   for (const item of depthItems) item.draw(ctx);
 
-  // ---------------- ПРОХОД 4: Компактные полоски HP и значки эффектов поверх всех фигур ----------------
+  // Линия огня для дальней атаки (стрела/луч) с подсветкой укрытий
+  if (rangedLineTarget && active) {
+    const a = hexToPixel(active.q, active.r, m);
+    const b = hexToPixel(rangedLineTarget.q, rangedLineTarget.r, m);
+    const ax = a.x;
+    const ay = a.y - m.radius * 0.12;
+    const bx = b.x;
+    const by = b.y - m.radius * 0.12;
+    const ang = Math.atan2(by - ay, bx - ax);
+    const hasCover = coverObstacleKeys.size > 0;
+    ctx.save();
+    ctx.strokeStyle = hasCover ? 'rgba(255, 148, 76, 0.92)' : 'rgba(248, 224, 134, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Наконечник стрелы
+    const head = 11;
+    ctx.fillStyle = hasCover ? '#ff9d56' : '#ffe28c';
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx - head * Math.cos(ang - 0.42), by - head * Math.sin(ang - 0.42));
+    ctx.lineTo(bx - head * Math.cos(ang + 0.42), by - head * Math.sin(ang + 0.42));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // HoMM3: стрелка ближней атаки с выбранного гекса подхода
+  if (hoverApproach && hoverApproachTarget) {
+    const fromPt = hexToPixel(hoverApproach.q, hoverApproach.r, m);
+    const toPt = hexToPixel(hoverApproachTarget.q, hoverApproachTarget.r, m);
+    const ang = Math.atan2(toPt.y - fromPt.y, toPt.x - fromPt.x);
+    const sx = fromPt.x + Math.cos(ang) * m.radius * 0.25;
+    const sy = fromPt.y + Math.sin(ang) * m.radius * 0.22;
+    const ex = toPt.x - Math.cos(ang) * m.radius * 0.34;
+    const ey = toPt.y - Math.sin(ang) * m.radius * 0.28;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 232, 128, 0.96)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    const head = 12;
+    ctx.fillStyle = '#ffe999';
+    ctx.strokeStyle = '#3b2410';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(ex + Math.cos(ang) * 4, ey + Math.sin(ang) * 4);
+    ctx.lineTo(ex - head * Math.cos(ang - 0.5), ey - head * Math.sin(ang - 0.5));
+    ctx.lineTo(ex - head * Math.cos(ang + 0.5), ey - head * Math.sin(ang + 0.5));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------- ПРОХОД 3: Компактные полоски HP и значки эффектов ----------------
   drawUnitHudOverlay(ctx, unitEntries, m.radius, height);
 
   // Всплывающий урон / лечение / опыт
@@ -1392,7 +1242,7 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     const progress = Math.min(1, ft.age / ft.duration);
     const alpha = Math.max(0, 1 - progress * progress);
     const { x, y } = hexToPixel(ft.q, ft.r, m);
-    const fy = y - m.radius * 1.15 + (ft.extraY || 0) - progress * 30;
+    const fy = y - m.radius * 1.15 + (ft.extraY || 0) - progress * 28;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.font = 'bold 14.5px system-ui, sans-serif';
@@ -1411,6 +1261,5 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     ctx.restore();
   }
 
-  ctx.restore();
   return m;
 }

@@ -1,4 +1,4 @@
-import { SUPPORT_TYPE_IDS, SUPPORT_UNIT_TYPES } from '../logic/constants.js';
+import { ALL_SUPPORT_TYPE_IDS, SUPPORT_UNIT_TYPES } from '../logic/constants.js';
 import {
   AURA_ELEMENTS,
   AURA_MODES,
@@ -32,7 +32,7 @@ function getBranchRank(perks, branchId) {
 function getBranchSummary(perks, branchId) {
   if (branchId === 'standard') {
     const r = perks.standard || 0;
-    return r > 0 ? `+${r * 2} АТК / +${r * 2} ЗАЩ` : '+2 АТК / +2 ЗАЩ за ранг';
+    return r > 0 ? `+${r * 2} АТК / +${r * 2} ЗАЩ` : '+2 АТК / +2 ЗАЩ за уровень';
   }
   if (branchId === 'meleeDebuff') {
     const spec = getMeleeDebuffSpec(perks.meleeDebuff);
@@ -46,14 +46,12 @@ function getBranchSummary(perks, branchId) {
     return `${spec.label}: ${power} (${spec.turns} х.)`;
   }
   if (branchId === 'ranged') {
-    if (perks.ranged.rank <= 0) return 'Выстрел на 5 гексов';
+    if (perks.ranged.rank <= 0) return 'Линия или всплеск по площади';
     const mult = Math.round(getRangedDamageMult(perks.ranged) * 100);
     const lenNote =
       perks.ranged.mode === 'line'
-        ? `, ${perks.ranged.rank >= 3 ? 3 : 2} гекса`
-        : perks.ranged.mode === 'splash'
-          ? ', цель+соседи'
-          : '';
+        ? `, линия ${perks.ranged.rank} гекс.`
+        : `, радиус ${perks.ranged.rank} гекс.`;
     return `${mult}% урона${lenNote}`;
   }
   if (branchId === 'magic') {
@@ -130,7 +128,7 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
               </div>
             `;
           } else if (branch.id === 'creatureSpec') {
-            const specOpts = SUPPORT_TYPE_IDS.map((id) => {
+            const specOpts = ALL_SUPPORT_TYPE_IDS.map((id) => {
               const t = SUPPORT_UNIT_TYPES[id];
               return `<option value="${esc(id)}" ${id === p.creatureSpec.unitTypeId ? 'selected' : ''}>${esc(t.name)}</option>`;
             }).join('');

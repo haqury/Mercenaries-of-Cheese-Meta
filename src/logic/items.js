@@ -1,16 +1,36 @@
-import { ITEM_SLOTS, RARITIES, STAT_LABELS } from './constants.js';
+import { CONSUMABLE_IDS, CONSUMABLE_TEMPLATES, ITEM_SLOTS, RARITIES, STAT_LABELS } from './constants.js';
 import { makeId, pick, randInt, weightedPick } from './rng.js';
 
 const ITEM_NAMES = {
   weapon: {
-    base: ['Меч', 'Клинок', 'Секира', 'Посох', 'Булава', 'Копьё', 'Жезл', 'Шпага'],
+    base: ['Меч', 'Клинок', 'Секира', 'Посох', 'Лук', 'Кинжал'],
     prefix: ['Закалённый', 'Светлый', 'Полевой', 'Боевой', 'Рунический', 'Стальной', 'Искусный'],
     suffix: ['стража', 'рассвета', 'упорства', 'ветра', 'клятвы', 'похода', 'цитадели'],
   },
+  offhand: {
+    base: ['Щит', 'Фолиант', 'Кинжал'],
+    prefix: ['Башенный', 'Кованый', 'Древний', 'Походный', 'Лёгкий', 'Тайный'],
+    suffix: ['оплота', 'дозора', 'мудрости', 'защиты', 'клятвы'],
+  },
   armor: {
-    base: ['Кираса', 'Кольчуга', 'Плащ', 'Мантия', 'Латы', 'Доспех', 'Жилет'],
-    prefix: ['Укреплённый', 'Клёпаный', 'Походный', 'Освятлённый', 'Кованый', 'Дублёный'],
+    base: ['Кираса', 'Кольчуга', 'Мантия', 'Латы', 'Доспех', 'Жилет'],
+    prefix: ['Укреплённый', 'Клёпаный', 'Походный', 'Освящённый', 'Кованый', 'Дублёный'],
     suffix: ['бастиона', 'дуба', 'защиты', 'дозора', 'стойкости', 'покровителя'],
+  },
+  helmet: {
+    base: ['Шлем', 'Капюшон', 'Диадема', 'Бацинет'],
+    prefix: ['Рыцарский', 'Стальной', 'Следопытский', 'Рунический', 'Серебряный'],
+    suffix: ['стража', 'ясности', 'дозора', 'мудрости', 'славы'],
+  },
+  boots: {
+    base: ['Сапоги', 'Поножи', 'Ботинки', 'Сапожки'],
+    prefix: ['Лёгкие', 'Кожаные', 'Стальные', 'Походные', 'Крылатые'],
+    suffix: ['ветра', 'скорости', 'дороги', 'похода', 'тишины'],
+  },
+  mount: {
+    base: ['Конь', 'Лютоволк', 'Медведь'],
+    prefix: ['Боевой', 'Степной', 'Северный', 'Благородный', 'Бывалый'],
+    suffix: ['цитадели', 'дозора', 'похода', 'ветра'],
   },
   trinket: {
     base: ['Амулет', 'Перстень', 'Медальон', 'Печать', 'Брелок', 'Талисман', 'Значок'],
@@ -20,32 +40,129 @@ const ITEM_NAMES = {
 };
 
 const SLOT_PRIMARY_POOL = {
-  weapon: ['atk', 'mag', 'spd'],
-  armor: ['def', 'spd', 'healBonus'],
-  trinket: ['mag', 'healBonus', 'atk', 'def', 'spd'],
+  weapon: ['atk', 'ranged', 'mag'],
+  offhand: ['def', 'mag', 'atk'],
+  armor: ['def', 'hp', 'mag'],
+  helmet: ['def', 'hp', 'mag'],
+  boots: ['spd', 'def', 'hp'],
+  mount: ['spd', 'hp', 'def'],
+  trinket: ['mag', 'healBonus', 'atk', 'ranged', 'def', 'spd', 'mp'],
 };
 
-const ALL_STATS = ['atk', 'def', 'mag', 'spd', 'healBonus'];
+const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp', 'spd', 'healBonus'];
 
-export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null) {
+function inferGearSubType(slotId, baseName) {
+  const lower = baseName.toLowerCase();
+  if (slotId === 'weapon') {
+    if (lower.includes('секир')) return { weaponType: 'axe' };
+    if (lower.includes('кинжал')) return { weaponType: 'dagger' };
+    if (lower.includes('лук')) return { weaponType: 'bow' };
+    if (lower.includes('посох')) return { weaponType: 'staff' };
+    return { weaponType: 'sword' };
+  }
+  if (slotId === 'offhand') {
+    if (lower.includes('фолиант')) return { itemType: 'tome' };
+    if (lower.includes('кинжал')) return { itemType: 'dagger' };
+    return { itemType: 'shield' };
+  }
+  if (slotId === 'armor') {
+    if (lower.includes('манти')) return { armorType: 'robe' };
+    if (lower.includes('жилет') || lower.includes('кольчуг')) return { armorType: 'light' };
+    return { armorType: 'heavy' };
+  }
+  if (slotId === 'helmet') {
+    if (lower.includes('капюшон')) return { helmetType: 'ranger_hood' };
+    if (lower.includes('диадем')) return { helmetType: 'mage_circlet' };
+    if (lower.includes('бацинет')) return { helmetType: 'iron_helm' };
+    return { helmetType: 'knight_helm' };
+  }
+  if (slotId === 'boots') {
+    if (lower.includes('понож')) return { bootsType: 'plate_greaves' };
+    if (lower.includes('крылат')) return { bootsType: 'wind_boots' };
+    if (lower.includes('сапожки')) return { bootsType: 'scout_boots' };
+    return { bootsType: 'leather_boots' };
+  }
+  if (slotId === 'mount') {
+    if (lower.includes('волк')) return { mountType: 'wolf' };
+    if (lower.includes('медвед')) return { mountType: 'bear' };
+    return { mountType: 'horse' };
+  }
+  return {};
+}
+
+export function createConsumable(templateId = null, count = 1) {
+  const tid = templateId && CONSUMABLE_TEMPLATES[templateId] ? templateId : pick(CONSUMABLE_IDS);
+  const tpl = CONSUMABLE_TEMPLATES[tid];
+  return {
+    id: makeId('csm'),
+    templateId: tpl.id,
+    name: tpl.name,
+    slot: 'consumable',
+    category: 'consumable',
+    rarity: tpl.target === 'enemy' ? 'uncommon' : 'common',
+    rarityName: 'Расходник',
+    color: tpl.color,
+    kind: tpl.kind,
+    target: tpl.target,
+    power: tpl.power,
+    turns: tpl.turns || 0,
+    desc: tpl.desc,
+    count: Math.max(1, count),
+    stats: {},
+    metaValue: Math.round(tpl.price * 0.55),
+    mapValue: Math.round(tpl.price * 0.75),
+    buyPrice: tpl.price,
+  };
+}
+
+export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null, subTypeOverride = null) {
   const safeLevel = Math.max(1, Math.round(level));
+  const dropSlots = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'trinket'];
+  const slotId = forcedSlot || pick(dropSlots);
+  if (slotId === 'consumable') return createConsumable(subTypeOverride);
+
   const rarity = forcedRarityId
     ? RARITIES.find((r) => r.id === forcedRarityId) || RARITIES[0]
     : weightedPick(RARITIES);
-  const slotId = forcedSlot || pick(Object.keys(ITEM_SLOTS));
-  const names = ITEM_NAMES[slotId];
+  const names = ITEM_NAMES[slotId] || ITEM_NAMES.trinket;
 
-  const baseName = pick(names.base);
-  const prefix = rarity.id === 'common' ? pick(names.prefix) : `${pick(names.prefix)}`;
+  let baseName = pick(names.base);
+  if (subTypeOverride) {
+    const map = {
+      sword: 'Меч', axe: 'Секира', dagger: 'Кинжал', bow: 'Лук', staff: 'Посох',
+      shield: 'Щит', tome: 'Фолиант',
+      heavy: 'Кираса', light: 'Жилет', robe: 'Мантия',
+      knight_helm: 'Шлем', ranger_hood: 'Капюшон', mage_circlet: 'Диадема', iron_helm: 'Бацинет',
+      leather_boots: 'Сапоги', scout_boots: 'Сапожки', plate_greaves: 'Поножи', wind_boots: 'Крылатые сапоги',
+      horse: 'Конь', wolf: 'Лютоволк', bear: 'Медведь',
+    };
+    if (map[subTypeOverride]) baseName = map[subTypeOverride];
+  }
+
+  const prefix = pick(names.prefix);
   const suffix = rarity.mult >= 1.7 ? ` ${pick(names.suffix)}` : '';
-  const name = `${prefix} ${baseName.toLowerCase()}${suffix}`;
+  const name = slotId === 'mount' ? `${prefix} ${baseName.toLowerCase()}` : `${prefix} ${baseName.toLowerCase()}${suffix}`;
+
+  const subMeta = subTypeOverride
+    ? slotId === 'weapon' ? { weaponType: subTypeOverride }
+      : slotId === 'offhand' ? { itemType: subTypeOverride }
+      : slotId === 'armor' ? { armorType: subTypeOverride }
+      : slotId === 'helmet' ? { helmetType: subTypeOverride }
+      : slotId === 'boots' ? { bootsType: subTypeOverride }
+      : slotId === 'mount' ? { mountType: subTypeOverride }
+      : {}
+    : inferGearSubType(slotId, baseName);
 
   // Подбираем уникальные статы без повторов
-  const primaryPool = [...SLOT_PRIMARY_POOL[slotId]];
-  const chosenStats = [];
-  const firstStat = pick(primaryPool);
-  chosenStats.push(firstStat);
+  const primaryPool = [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
+  let firstStat = pick(primaryPool);
+  if (subMeta.weaponType === 'bow') firstStat = 'ranged';
+  else if (subMeta.weaponType === 'staff') firstStat = 'mag';
+  else if (subMeta.weaponType === 'sword' || subMeta.weaponType === 'axe' || subMeta.weaponType === 'dagger') firstStat = 'atk';
+  else if (subMeta.itemType === 'shield') firstStat = 'def';
+  else if (subMeta.itemType === 'tome') firstStat = 'mp';
 
+  const chosenStats = [firstStat];
   const remaining = ALL_STATS.filter((s) => s !== firstStat);
   while (chosenStats.length < rarity.statsCount && remaining.length > 0) {
     const idx = randInt(0, remaining.length - 1);
@@ -58,15 +175,24 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
     const scale = (i === 0 ? 1 : 0.72) * rarity.mult;
     if (st === 'spd') {
       stats[st] = Math.max(1, Math.round((0.8 + safeLevel * 0.28) * scale));
+    } else if (st === 'hp') {
+      stats[st] = Math.max(8, Math.round((10 + safeLevel * 5.2) * scale));
+    } else if (st === 'mp') {
+      stats[st] = Math.max(6, Math.round((7 + safeLevel * 3.5) * scale));
     } else if (st === 'healBonus') {
       stats[st] = Math.max(3, Math.round((4.5 + safeLevel * 2.1) * scale));
     } else {
       stats[st] = Math.max(2, Math.round((2.6 + safeLevel * 1.45) * scale));
     }
   }
+  if (slotId === 'boots' || slotId === 'mount') {
+    stats.moveRange = slotId === 'mount' ? (subMeta.mountType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
+  }
 
-  const mapGoldValue = Math.round((24 + safeLevel * 12) * Math.pow(rarity.mult, 1.3));
-  const metaGoldValue = Math.round((16 + safeLevel * 8) * Math.pow(rarity.mult, 1.25));
+  const baseMult = slotId === 'mount' ? 1.65 : 1.0;
+  const mapGoldValue = Math.round((24 + safeLevel * 12) * Math.pow(rarity.mult, 1.3) * baseMult);
+  const metaGoldValue = Math.round((16 + safeLevel * 8) * Math.pow(rarity.mult, 1.25) * baseMult);
+  const buyPrice = Math.round((38 + safeLevel * 16) * Math.pow(rarity.mult, 1.32) * baseMult);
 
   return {
     id: makeId('itm'),
@@ -77,13 +203,43 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
     rarityName: rarity.name,
     color: rarity.color,
     stats,
+    ...subMeta,
     mapValue: mapGoldValue,
     metaValue: metaGoldValue,
+    buyPrice,
   };
 }
 
+export function generateShopStock(avgLevel = 1) {
+  const lv = Math.max(1, Math.round(avgLevel));
+  return [
+    generateItem(lv, Math.random() < 0.3 ? 'rare' : 'uncommon', 'weapon', pick(['sword', 'axe', 'dagger'])),
+    generateItem(lv, Math.random() < 0.35 ? 'rare' : 'uncommon', 'weapon', 'bow'),
+    generateItem(lv, Math.random() < 0.35 ? 'rare' : 'uncommon', 'weapon', 'staff'),
+    generateItem(lv, 'uncommon', 'offhand', pick(['shield', 'tome', 'dagger'])),
+    generateItem(lv, Math.random() < 0.3 ? 'rare' : 'uncommon', 'armor', pick(['heavy', 'light', 'robe'])),
+    generateItem(lv, 'common', 'helmet', pick(['knight_helm', 'ranger_hood', 'mage_circlet', 'iron_helm'])),
+    generateItem(lv, Math.random() < 0.35 ? 'uncommon' : 'common', 'boots', pick(['leather_boots', 'scout_boots', 'plate_greaves', 'wind_boots'])),
+    generateItem(lv, Math.random() < 0.4 ? 'rare' : 'uncommon', 'mount', pick(['horse', 'wolf', 'bear'])),
+    createConsumable('hp_potion'),
+    createConsumable('mp_potion'),
+    createConsumable(pick(['scroll_power', 'scroll_shield', 'scroll_haste', 'scroll_fire'])),
+  ];
+}
+
+export function getItemFilterCategory(item) {
+  if (!item) return 'all';
+  if (item.slot === 'consumable') return 'consumable';
+  if (item.slot === 'mount') return 'mount';
+  if (item.slot === 'weapon' || item.slot === 'offhand') return 'weapon';
+  if (item.slot === 'armor' || item.slot === 'helmet' || item.slot === 'boots') return 'armor';
+  return 'all';
+}
+
 export function formatItemStats(item) {
-  if (!item || !item.stats) return '';
+  if (!item) return '';
+  if (item.slot === 'consumable') return item.desc || 'Расходник';
+  if (!item.stats) return '';
   return Object.entries(item.stats)
     .filter(([, val]) => val)
     .map(([key, val]) => `${STAT_LABELS[key]?.label || key} +${val}`)

@@ -1,0 +1,642 @@
+import {
+  BACKPACK_SIZE,
+  BELT_SIZE,
+  INVESTABLE_STATS,
+  ITEM_SLOTS,
+  ROLES,
+  ALL_SUPPORT_TYPE_IDS,
+  SUPPORT_UNIT_TYPES,
+} from '../logic/constants.js';
+import {
+  calcHeroPower,
+  getHeroTotalStats,
+  xpToNextLevel,
+} from '../logic/formulas.js';
+import {
+  formatItemStats,
+  getItemFilterCategory,
+  getRarityOrder,
+} from '../logic/items.js';
+import {
+  AURA_CATALOG,
+  AURA_IDS,
+  MELEE_DEBUFF_MODES,
+  RANGED_MODES,
+  SPELL_CATALOG,
+  SPELL_IDS,
+  getAuraRadius,
+  getSpellTierName,
+  normalizeHeroPerks,
+} from '../perks.js';
+import {
+  ARMOR_LABELS,
+  BOOTS_LABELS,
+  HELMET_LABELS,
+  MOUNT_LABELS,
+  OFFHAND_LABELS,
+  WEAPON_LABELS,
+  isEquippedRealItem,
+  isTwoHandedWeapon,
+  normalizeHeroProgressionAndStorage,
+  normalizeHeroVisualEquipment,
+} from '../state.js';
+import { createUnitVisualAdapter } from '../unitVisualAdapter.js';
+import { esc } from './dom.js';
+import {
+  renderArmorIconSvg,
+  renderBootsIconSvg,
+  renderConsumableIconSvg,
+  renderHelmetIconSvg,
+  renderItemIconSvg,
+  renderMountIconSvg,
+  renderWeaponIconSvg,
+} from './gearIcons.js';
+
+const dollAdapter = createUnitVisualAdapter('canvas2d');
+
+const DOLL_SLOTS = [
+  { key: 'helmet', side: 'left', label: 'Шлем' },
+  { key: 'armor', side: 'left', label: 'Броня' },
+  { key: 'boots', side: 'left', label: 'Обувь' },
+  { key: 'mainHand', side: 'right', label: 'Правая рука' },
+  { key: 'offHand', side: 'right', label: 'Левая рука' },
+  { key: 'mount', side: 'right', label: 'Маунт' },
+];
+
+function describeSlotValue(hero, slotKey) {
+  const twoHanded = isTwoHandedWeapon(hero.mainHand?.weaponType);
+  const obj = hero[slotKey];
+  if (slotKey === 'offHand' && twoHanded) {
+    return { name: 'Занято (2H)', icon: renderWeaponIconSvg(''), locked: true, filled: false, real: false, title: 'Занято двуручным оружием' };
+  }
+  if (slotKey === 'mainHand') {
+    const wt = obj?.weaponType || '';
+    const real = isEquippedRealItem(obj);
+    return {
+      name: real ? obj.name : wt ? WEAPON_LABELS[wt] || wt : 'Пусто',
+      icon: renderWeaponIconSvg(wt),
+      locked: false,
+      filled: Boolean(wt || real),
+      real,
+      rarity: obj?.rarity || '',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : wt ? `${WEAPON_LABELS[wt]} — кликните, чтобы снять` : 'Пустой слот оружия',
+    };
+  }
+  if (slotKey === 'offHand') {
+    const it = obj?.itemType || '';
+    const real = isEquippedRealItem(obj);
+    return {
+      name: real ? obj.name : it ? OFFHAND_LABELS[it] || it : 'Пусто',
+      icon: renderWeaponIconSvg(it),
+      locked: false,
+      filled: Boolean(it || real),
+      real,
+      rarity: obj?.rarity || '',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : it ? `${OFFHAND_LABELS[it]} — кликните, чтобы снять` : 'Пустой слот (щит/кинжал/фолиант)',
+    };
+  }
+  if (slotKey === 'armor') {
+    const at = obj?.armorType || '';
+    const real = isEquippedRealItem(obj);
+    return {
+      name: real ? obj.name : at ? ARMOR_LABELS[at] || at : 'Пусто',
+      icon: renderArmorIconSvg(at),
+      locked: false,
+      filled: Boolean(at || real),
+      real,
+      rarity: obj?.rarity || '',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : at ? `${ARMOR_LABELS[at]}` : 'Броня',
+    };
+  }
+  if (slotKey === 'helmet') {
+    const ht = obj?.helmetType || '';
+    const real = isEquippedRealItem(obj);
+    return {
+      name: real ? obj.name : ht ? HELMET_LABELS[ht] || ht : 'Пусто',
+      icon: renderHelmetIconSvg(ht),
+      locked: false,
+      filled: Boolean(ht || real),
+      real,
+      rarity: obj?.rarity || '',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : ht ? `${HELMET_LABELS[ht]} — кликните, чтобы снять` : 'Пустой слот шлема',
+    };
+  }
+  if (slotKey === 'boots') {
+    const bt = obj?.bootsType || '';
+    const real = isEquippedRealItem(obj);
+    return {
+      name: real ? obj.name : bt ? BOOTS_LABELS[bt] || bt : 'Пусто',
+      icon: renderBootsIconSvg(bt),
+      locked: false,
+      filled: Boolean(bt || real),
+      real,
+      rarity: obj?.rarity || '',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : bt ? `${BOOTS_LABELS[bt]} — кликните, чтобы снять` : 'Пустой слот обуви',
+    };
+  }
+  const mt = obj?.mountType || '';
+  const real = isEquippedRealItem(obj);
+  return {
+    name: real ? obj.name : mt ? MOUNT_LABELS[mt] || mt : 'Пеший',
+    icon: renderMountIconSvg(mt),
+    locked: false,
+    filled: Boolean(mt || real),
+    real,
+    rarity: obj?.rarity || '',
+    title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : mt ? `${MOUNT_LABELS[mt]} — кликните, чтобы снять` : 'Нет ездового животного',
+  };
+}
+
+export function renderHeroView(container, app, actions) {
+  const save = app.save;
+  const hero =
+    save.heroes.find((h) => h.id === app.inspectedHeroId) ||
+    save.heroes[0];
+  if (!hero) {
+    actions.returnToTavern();
+    return;
+  }
+  app.inspectedHeroId = hero.id;
+  normalizeHeroVisualEquipment(hero);
+  normalizeHeroProgressionAndStorage(hero);
+  normalizeHeroPerks(hero);
+
+  const heroIdx = save.heroes.findIndex((h) => h.id === hero.id);
+  const role = ROLES[hero.role] || ROLES.warrior;
+  const stats = getHeroTotalStats(hero);
+  const power = calcHeroPower(hero);
+  const needXp = xpToNextLevel(hero.level);
+  const xpPct = Math.min(100, Math.round(((hero.xp || 0) / needXp) * 100));
+  const isInSquad = save.activeHeroIds.includes(hero.id);
+  const tab = app.heroTab || 'progression'; // 'progression' | 'chest'
+  const chestFilter = app.chestFilter || 'all';
+  const statPoints = hero.statPoints || 0;
+  const perkPoints = hero.perkPoints || 0;
+  const openSections = app.openProgSections || {
+    stats: true,
+    melee: true,
+    ranged: true,
+    spells: true,
+    auras: true,
+    specs: true,
+  };
+
+  const showUnavailable = app.showUnavailableSkills !== false;
+
+  const renderPerkRow = ({ branchId, title, desc, rank, accentColor = null }) => {
+    if (!showUnavailable && rank <= 0) return '';
+    return `
+      <div class="prog-row">
+        <div class="prog-row-info">
+          <div class="prog-row-title">
+            <span ${accentColor ? `style="color:${esc(accentColor)};"` : ''}>${esc(title)}</span>
+            <strong class="tabular ${rank > 0 ? 'gold' : 'muted'}">Уровень ${rank}</strong>
+          </div>
+          <div class="prog-row-sub">${esc(desc)}</div>
+        </div>
+        <button
+          type="button"
+          class="btn-sm perk-plus ${perkPoints > 0 ? 'btn-primary' : ''}"
+          data-invest-perk="${esc(branchId)}"
+          ${perkPoints > 0 ? '' : 'disabled'}
+          title="Повысить уровень за 1 очко навыка"
+        >+</button>
+      </div>
+    `;
+  };
+
+  const renderSection = (id, title, badgeText, bodyHtml) => {
+    if (!bodyHtml.trim()) return '';
+    const isOpen = openSections[id] !== false;
+    return `
+      <div class="prog-accordion ${isOpen ? 'open' : 'collapsed'}" data-prog-section="${esc(id)}">
+        <button type="button" class="prog-acc-head" data-toggle-prog="${esc(id)}" aria-expanded="${isOpen ? 'true' : 'false'}">
+          <span class="prog-acc-title">
+            <span class="prog-acc-caret">${isOpen ? '▾' : '▸'}</span>
+            <strong>${esc(title)}</strong>
+          </span>
+          <span class="prog-acc-meta tabular">${esc(badgeText)}</span>
+        </button>
+        ${isOpen ? `<div class="prog-acc-body">${bodyHtml}</div>` : ''}
+      </div>
+    `;
+  };
+
+  const p = hero.perks;
+  const meleeRanksSum =
+    (p.standard || 0) +
+    Object.values(p.meleeSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const rangedRanksSum = Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const spellsRanksSum = Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const specsRanksSum = ALL_SUPPORT_TYPE_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
+
+  const meleeBody = [
+    renderPerkRow({
+      branchId: 'standard',
+      title: 'Стандартный бой',
+      desc: 'Каждый уровень: +2 Силы и +2 Защиты (без потолка)',
+      rank: p.standard || 0,
+    }),
+    ...Object.values(MELEE_DEBUFF_MODES).map((m) =>
+      renderPerkRow({
+        branchId: `melee:${m.id}`,
+        title: m.name,
+        desc: m.desc,
+        rank: p.meleeSkills?.[m.id] || 0,
+        accentColor: m.color,
+      })
+    ),
+  ].join('');
+
+  const rangedBody = Object.values(RANGED_MODES)
+    .map((m) => {
+      const lv = p.rangedSkills?.[m.id] || 0;
+      const areaNote =
+        m.id === 'line'
+          ? `Сейчас: ${lv > 0 ? `${lv} гекс.` : '1 гекс на ур. 1'} · след. ур.: ${lv + 1} гекс.`
+          : `Радиус: ${lv > 0 ? `${lv} гекс.` : '1 гекс на ур. 1'} · след. ур.: ${lv + 1} гекс.`;
+      return renderPerkRow({
+        branchId: `ranged:${m.id}`,
+        title: m.name,
+        desc: `${m.desc} (${areaNote})`,
+        rank: lv,
+      });
+    })
+    .join('');
+
+  const spellsBody = SPELL_IDS.map((id) => {
+    const sp = SPELL_CATALOG[id];
+    const lv = p.spells?.[sp.id] || 0;
+    const curName = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
+    const nextName = getSpellTierName(sp.id, lv + 1);
+    const tierNote = lv > 0 ? `След. уровень: «${nextName}»` : `Откроется: «${curName}»`;
+    return renderPerkRow({
+      branchId: `spell:${sp.id}`,
+      title: curName,
+      desc: `${sp.desc} · ${tierNote}`,
+      rank: lv,
+      accentColor: sp.color,
+    });
+  }).join('');
+
+  const aurasBody = AURA_IDS.map((id) => {
+    const au = AURA_CATALOG[id];
+    const lv = p.auras?.[au.id] || 0;
+    const rad = lv > 0 ? getAuraRadius({ rank: lv }) : 0;
+    const radNote = lv > 0 ? `Радиус: ${rad} гекс. · след.: ${lv + 1} гекс.` : 'На ур. 1: радиус 1 гекс';
+    return renderPerkRow({
+      branchId: `aura:${au.id}`,
+      title: au.name,
+      desc: `${au.desc} (${radNote})`,
+      rank: lv,
+      accentColor: au.color,
+    });
+  }).join('');
+
+  const specsBody = ALL_SUPPORT_TYPE_IDS.map((id) => {
+    const tpl = SUPPORT_UNIT_TYPES[id];
+    const lv = p.creatureSpecs?.[tpl.id] || 0;
+    return renderPerkRow({
+      branchId: `spec:${tpl.id}`,
+      title: tpl.name,
+      desc: `${tpl.role}. +1 к лимиту этого вида в отряде за уровень (${tpl.skillName}).`,
+      rank: lv,
+      accentColor: tpl.color,
+    });
+  }).join('');
+
+  const anySkillsVisible = Boolean((meleeBody + rangedBody + spellsBody + aurasBody + specsBody).trim());
+
+  const progressionHtml = `
+    <div class="prog-pools-bar tabular">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span class="${statPoints > 0 ? 'gold' : 'muted'}">Очки статов: <strong>${statPoints}</strong></span>
+        <span class="${perkPoints > 0 ? 'emerald' : 'muted'}">Очки навыков: <strong>${perkPoints}</strong></span>
+      </div>
+      <button type="button" class="btn-xs ${showUnavailable ? '' : 'btn-active'}" data-action="toggle-unavailable-skills">
+        ${showUnavailable ? 'Скрыть недоступные' : 'Показать недоступные'}
+      </button>
+    </div>
+    <div class="prog-accordion-list">
+      ${renderSection(
+        'stats',
+        'Базовые характеристики',
+        `Очков: ${statPoints}`,
+        `<div class="prog-grid-2">
+          ${INVESTABLE_STATS.map((st) => {
+            const totalVal = stats[st.id];
+            const invested = hero.bonusStats?.[st.id] || 0;
+            return `
+              <div class="prog-row">
+                <div class="prog-row-info">
+                  <div class="prog-row-title">
+                    <span>${esc(st.name)}</span>
+                    <strong class="tabular gold">${totalVal}</strong>
+                  </div>
+                  <div class="prog-row-sub">${esc(st.desc)}${invested > 0 ? ` · вложено: ${invested}` : ''}</div>
+                </div>
+                <button
+                  type="button"
+                  class="btn-sm perk-plus ${statPoints > 0 ? 'btn-primary' : ''}"
+                  data-invest-stat="${esc(st.id)}"
+                  ${statPoints > 0 ? '' : 'disabled'}
+                  title="Вложить 1 очко"
+                >+</button>
+              </div>
+            `;
+          }).join('')}
+        </div>`
+      )}
+
+      ${renderSection('melee', 'Ближний и стандартный бой', `Уровней: ${meleeRanksSum}`, meleeBody)}
+      ${renderSection('ranged', 'Дальний бой', `Уровней: ${rangedRanksSum}`, rangedBody)}
+      ${renderSection('spells', 'Заклинания', `Уровней: ${spellsRanksSum}`, spellsBody)}
+      ${renderSection('auras', 'Ауры', `Уровней: ${aurasRanksSum}`, aurasBody)}
+      ${renderSection('specs', 'Специализация по существам', `Уровней: ${specsRanksSum}`, specsBody)}
+      ${
+        !showUnavailable && !anySkillsVisible
+          ? `<div class="muted" style="font-size:12px;padding:12px;text-align:center;">Изученных способностей пока нет. Нажмите «Показать недоступные», чтобы выбрать первую способность.</div>`
+          : ''
+      }
+    </div>
+  `;
+
+  const filteredChest = save.inventory
+    .filter((it) => chestFilter === 'all' || getItemFilterCategory(it) === chestFilter)
+    .sort((a, b) => getRarityOrder(b.rarity) - getRarityOrder(a.rarity) || (b.level || 1) - (a.level || 1));
+
+  const renderSlotBtn = (slotMeta) => {
+    const info = describeSlotValue(hero, slotMeta.key);
+    return `
+      <button
+        type="button"
+        class="doll-slot ${info.filled ? 'filled' : ''} ${info.locked ? 'locked' : ''}"
+        data-doll-unequip="${esc(slotMeta.key)}"
+        title="${esc(info.title)}"
+        ${info.locked || !info.filled ? 'disabled' : ''}
+      >
+        <span class="doll-slot-icon">${info.icon}</span>
+        <span class="doll-slot-text">
+          <span class="doll-slot-label">${esc(slotMeta.label)}</span>
+          <span class="doll-slot-val ${info.rarity ? `rarity-${esc(info.rarity)}` : ''}">${esc(info.name)}</span>
+        </span>
+      </button>
+    `;
+  };
+
+  container.innerHTML = `
+    <div class="hero-screen">
+      <div class="hero-screen-head">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <button type="button" class="btn-sm" data-action="back-tavern">← Вернуться в таверну</button>
+          <div style="min-width:0;">
+            <div class="hero-screen-title">
+              <span>${esc(hero.name)}</span>
+              <span class="hero-role-tag" style="color:${esc(role.color)};">${esc(role.name)}</span>
+              <span class="muted tabular" style="font-size:13px;">Ур. ${hero.level} · Сила <strong class="gold">${power}</strong></span>
+            </div>
+            <div class="xp-bar" style="width:220px;margin-top:3px;"><div style="width:${xpPct}%;"></div></div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn-sm btn-ghost" data-action="prev-hero" ${save.heroes.length <= 1 ? 'disabled' : ''}>‹ Пред.</button>
+          <span class="muted tabular" style="font-size:12px;">${heroIdx + 1}/${save.heroes.length}</span>
+          <button type="button" class="btn-sm btn-ghost" data-action="next-hero" ${save.heroes.length <= 1 ? 'disabled' : ''}>След. ›</button>
+          <button type="button" class="btn-sm ${isInSquad ? 'btn-active' : 'btn-primary'}" data-action="toggle-squad" ${hero.postedInCastle ? 'disabled' : ''}>
+            ${isInSquad ? 'В отряде ✓' : 'Взять в отряд'}
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-screen-grid">
+        <!-- Левая зона: кукла героя, 6 слотов, пояс (6) и личный рюкзак (10) -->
+        <section class="panel hero-doll-panel scroll-y">
+          <div class="doll-stage">
+            <div class="doll-col">
+              ${DOLL_SLOTS.filter((s) => s.side === 'left').map(renderSlotBtn).join('')}
+            </div>
+
+            <div class="doll-preview-wrap">
+              <canvas id="hero-doll-canvas" width="220" height="250"></canvas>
+              <div class="doll-stats-strip tabular">
+                <span title="Здоровье">HP <strong>${stats.hp}</strong></span>
+                <span title="Сила (ближний бой)">СИЛ <strong>${stats.atk}</strong></span>
+                <span title="Защита">ЗАЩ <strong>${stats.def}</strong></span>
+                <span title="Стрельба (лук)">СТР <strong>${stats.ranged}</strong></span>
+                <span title="Сила магии">МАГ <strong>${stats.mag}</strong></span>
+                <span title="Мана">MP <strong>${stats.mp}</strong></span>
+                <span title="Скорость">СКР <strong>${stats.spd}</strong></span>
+                ${stats.moveRange > 0 ? `<span title="Бонус дальности хода">ХОД <strong>+${stats.moveRange}</strong></span>` : ''}
+              </div>
+            </div>
+
+            <div class="doll-col">
+              ${DOLL_SLOTS.filter((s) => s.side === 'right').map(renderSlotBtn).join('')}
+            </div>
+          </div>
+
+          <div class="doll-section">
+            <div class="doll-section-head">
+              <span>Пояс расходников (${hero.belt.filter(Boolean).length}/${BELT_SIZE})</span>
+              <span class="muted" style="font-size:11px;">Клик снимает в рюкзак/сундук</span>
+            </div>
+            <div class="belt-grid">
+              ${hero.belt
+                .map((item, idx) =>
+                  item
+                    ? `<button type="button" class="cell-slot filled" data-belt-unequip="${idx}" title="${esc(item.name + ' — ' + (item.desc || ''))}">
+                         <span class="cell-icon">${renderConsumableIconSvg(item)}</span>
+                         <span class="cell-name">${esc(item.name.replace('Зелье ', 'З. ').replace('Свиток ', 'Св. '))}</span>
+                       </button>`
+                    : `<div class="cell-slot empty" title="Свободная ячейка пояса #${idx + 1}"><span>${idx + 1}</span></div>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="doll-section">
+            <div class="doll-section-head">
+              <span>Личный рюкзак (${hero.backpack.filter(Boolean).length}/${BACKPACK_SIZE})</span>
+              <span class="muted" style="font-size:11px;">Кликните предмет для действия</span>
+            </div>
+            <div class="backpack-grid">
+              ${hero.backpack
+                .map((item, idx) =>
+                  item
+                    ? `<div class="bp-cell filled" data-bp-idx="${idx}" title="${esc(item.name + ' · ' + formatItemStats(item))}">
+                         <div class="bp-cell-top">
+                           <span class="cell-icon">${renderItemIconSvg(item)}</span>
+                           <span class="bp-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
+                         </div>
+                         <div class="bp-actions">
+                           ${
+                             item.slot === 'consumable'
+                               ? `<button type="button" class="btn-xs" data-bp-to-belt="${idx}">В пояс</button>`
+                               : `<button type="button" class="btn-xs" data-bp-equip="${idx}">Надеть</button>`
+                           }
+                           <button type="button" class="btn-xs btn-ghost" data-bp-to-chest="${idx}">Сундук</button>
+                         </div>
+                       </div>`
+                    : `<div class="bp-cell empty"><span>${idx + 1}</span></div>`
+                )
+                .join('')}
+            </div>
+          </div>
+        </section>
+
+        <!-- Правая зона: переключатель [Прокачка] / [Сундук таверны] -->
+        <section class="panel hero-right-panel">
+          <div class="hero-tabs-head">
+            <button type="button" class="hero-tab-btn ${tab === 'progression' ? 'active' : ''}" data-hero-tab="progression">
+              Прокачка ${statPoints + (hero.perkPoints || 0) > 0 ? `<span class="tab-badge">${statPoints + (hero.perkPoints || 0)}</span>` : ''}
+            </button>
+            <button type="button" class="hero-tab-btn ${tab === 'chest' ? 'active' : ''}" data-hero-tab="chest">
+              Сундук таверны (${save.inventory.length})
+            </button>
+          </div>
+
+          <div class="panel-body scroll-y" style="flex:1;display:flex;flex-direction:column;gap:12px;">
+            ${
+              tab === 'progression'
+                ? progressionHtml
+                : `
+                  <div class="filter-row" style="flex-wrap:wrap;">
+                    ${[
+                      ['all', 'Всё'],
+                      ['weapon', 'Оружие'],
+                      ['armor', 'Броня и обувь'],
+                      ['consumable', 'Расходники'],
+                      ['mount', 'Маунты'],
+                    ]
+                      .map(
+                        ([key, label]) =>
+                          `<button type="button" class="filter-tab ${chestFilter === key ? 'active' : ''}" data-chest-filter="${key}">${label}</button>`
+                      )
+                      .join('')}
+                  </div>
+                  ${
+                    filteredChest.length === 0
+                      ? `<div class="empty-state">В этой категории нет предметов. Посетите лавку торговца в таверне или добудьте трофеи в вылазке.</div>`
+                      : `<div class="item-list">
+                           ${filteredChest
+                             .map(
+                               (item) => `
+                                 <div class="item-row">
+                                   <div class="item-row-top">
+                                     <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+                                       <span class="slot-inline-icon">${renderItemIconSvg(item)}</span>
+                                       <span class="item-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
+                                     </span>
+                                     <span class="item-meta tabular">${item.level ? `Ур. ${item.level}` : ''}</span>
+                                   </div>
+                                   <div class="item-meta">${esc(ITEM_SLOTS[item.slot]?.name || item.slot)} · ${esc(item.rarityName || '')}</div>
+                                   <div class="item-stats tabular">${esc(formatItemStats(item))}</div>
+                                   <div class="item-actions" style="flex-wrap:wrap;">
+                                     ${
+                                       item.slot === 'consumable'
+                                         ? `<button type="button" class="btn-sm btn-primary" data-chest-to-belt="${esc(item.id)}">В пояс</button>`
+                                         : `<button type="button" class="btn-sm btn-primary" data-chest-equip="${esc(item.id)}">Надеть</button>`
+                                     }
+                                     <button type="button" class="btn-sm" data-chest-to-bp="${esc(item.id)}">В рюкзак</button>
+                                     <button type="button" class="btn-sm btn-ghost" data-chest-sell="${esc(item.id)}">Продать (+${item.metaValue || 10})</button>
+                                   </div>
+                                 </div>
+                               `
+                             )
+                             .join('')}
+                         </div>`
+                  }
+                `
+            }
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+
+  // Большое превью героя строго через UnitVisualAdapter
+  const dollCanvas = container.querySelector('#hero-doll-canvas');
+  if (dollCanvas) {
+    const ctx = dollCanvas.getContext('2d');
+    const w = dollCanvas.width;
+    const h = dollCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Пьедестал
+    const bg = ctx.createRadialGradient(w / 2, h * 0.45, 16, w / 2, h * 0.5, w * 0.58);
+    bg.addColorStop(0, 'rgba(223, 179, 80, 0.16)');
+    bg.addColorStop(1, 'rgba(18, 22, 18, 0.05)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(w / 2, h * 0.88, 66, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(223, 179, 80, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    dollAdapter.syncEquipment(hero);
+    dollAdapter.setPosition(hero.id, w / 2, h * 0.87, { facing: 1, drawSize: 165 });
+    dollAdapter.render(ctx, hero, {
+      x: w / 2,
+      y: h * 0.87,
+      facing: 1,
+      drawSize: 165,
+    });
+  }
+
+  // События
+  container.querySelector('[data-action="back-tavern"]')?.addEventListener('click', () => actions.returnToTavern());
+  container.querySelector('[data-action="prev-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(-1));
+  container.querySelector('[data-action="next-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(1));
+  container.querySelector('[data-action="toggle-squad"]')?.addEventListener('click', () => actions.toggleActiveHero(hero.id));
+
+  container.querySelectorAll('[data-doll-unequip]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroUnequipDollSlot(hero.id, btn.getAttribute('data-doll-unequip')));
+  });
+  container.querySelectorAll('[data-belt-unequip]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroRemoveFromBelt(hero.id, Number(btn.getAttribute('data-belt-unequip'))));
+  });
+  container.querySelectorAll('[data-bp-equip]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroEquipFromBackpack(hero.id, Number(btn.getAttribute('data-bp-equip'))));
+  });
+  container.querySelectorAll('[data-bp-to-belt]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroBackpackToBelt(hero.id, Number(btn.getAttribute('data-bp-to-belt'))));
+  });
+  container.querySelectorAll('[data-bp-to-chest]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroBackpackToChest(hero.id, Number(btn.getAttribute('data-bp-to-chest'))));
+  });
+
+  container.querySelectorAll('[data-hero-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setHeroTab(btn.getAttribute('data-hero-tab')));
+  });
+  container.querySelectorAll('[data-toggle-prog]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleProgSection(btn.getAttribute('data-toggle-prog')));
+  });
+  container.querySelector('[data-action="toggle-unavailable-skills"]')?.addEventListener('click', () => actions.toggleShowUnavailableSkills());
+  container.querySelectorAll('[data-invest-stat]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.investStatPoint(hero.id, btn.getAttribute('data-invest-stat')));
+  });
+  container.querySelectorAll('[data-invest-perk]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.investTavernPerk(hero.id, btn.getAttribute('data-invest-perk')));
+  });
+
+  container.querySelectorAll('[data-chest-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setChestFilter(btn.getAttribute('data-chest-filter')));
+  });
+  container.querySelectorAll('[data-chest-equip]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroEquipFromChest(hero.id, btn.getAttribute('data-chest-equip')));
+  });
+  container.querySelectorAll('[data-chest-to-belt]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroChestToBelt(hero.id, btn.getAttribute('data-chest-to-belt')));
+  });
+  container.querySelectorAll('[data-chest-to-bp]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.heroChestToBackpack(hero.id, btn.getAttribute('data-chest-to-bp')));
+  });
+  container.querySelectorAll('[data-chest-sell]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.sellInventoryItem(btn.getAttribute('data-chest-sell')));
+  });
+}

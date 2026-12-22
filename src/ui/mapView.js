@@ -226,7 +226,7 @@ export function renderMapView(container, app, actions) {
                       return `
                         <div class="mini-item">
                           <div class="mini-item-main">
-                            <div class="mini-item-title">${esc(tpl.name)}${su.specRank > 0 ? ` <span class="gold">+${su.specRank}</span>` : ''}</div>
+                            <div class="mini-item-title">${esc(tpl.name)}${Number(su.count || 1) > 1 ? ` <span class="gold">×${Number(su.count)}</span>` : ''}${su.specRank > 0 ? ` <span class="soft" style="font-size:11px;">(ур. ${su.specRank})</span>` : ''}</div>
                             <div class="mini-item-sub">${esc(tpl.skillName)}${su.fromReserve ? ' · резерв' : ''}</div>
                           </div>
                           <button type="button" class="btn-sm btn-ghost" data-dismiss-support="${esc(su.id)}" title="Отпустить">×</button>

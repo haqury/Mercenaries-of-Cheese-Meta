@@ -1,25 +1,131 @@
 import {
+  canUnitUseRanged,
+  estimateStrikeDamage,
   getActiveUnit,
+  getAliveStackCount,
   getEffectiveStats,
+  getMagicMpCost,
+  getRangedPenalty,
   getReachableForActive,
   getUnitAt,
   getUnitById,
   getValidAttackTargets,
   getValidMagicTargets,
+  getValidMeleeApproachHexes,
   getValidRangedTargets,
   getValidSkillTargets,
 } from '../logic/battle.js';
 import { isCombatAnimating, stepCombatAnimator } from '../combat.js';
-import { hexKey, pixelToHex } from '../logic/hex.js';
+import { hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
 import {
-  AURA_ELEMENTS,
-  AURA_MODES,
-  MAGIC_SUBTYPES,
-  RANGED_MODES,
   getAuraRadius,
+  getHeroActiveAuras,
+  getHeroUnlockedRanged,
+  getHeroUnlockedSpells,
 } from '../perks.js';
 import { renderBattleCanvas } from '../render/battleRenderer.js';
+import { QUICK_SPELL_SLOTS } from '../state.js';
 import { esc } from './dom.js';
+import { renderConsumableIconSvg } from './gearIcons.js';
+
+function renderSpellSigilSvg(spell) {
+  const col = spell?.color || '#c79dff';
+  const id = spell?.id || '';
+  let glyph = '<path d="M12 3l2.6 6.2L21 12l-6.4 2.8L12 21l-2.6-6.2L3 12l6.4-2.8z"/>';
+  if (id.includes('heal') || id.includes('regen')) {
+    glyph = '<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/>';
+  } else if (id.includes('fire') || id.includes('bolt') || id.includes('burn')) {
+    glyph = '<path d="M12 3c2 3.5 5 6 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4.8 3-6.5.2 1.8 1.2 2.5 2 2.5-.4-2.2-.2-4.2 0-6z"/>';
+  } else if (id.includes('ice') || id.includes('frost') || id.includes('slow')) {
+    glyph = '<path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19" stroke-width="2" fill="none"/>';
+  } else if (id.includes('shield') || id.includes('ward') || id.includes('armor')) {
+    glyph = '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/>';
+  } else if (id.includes('light') || id.includes('thunder')) {
+    glyph = '<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>';
+  }
+  return `<svg viewBox="0 0 24 24" width="20" height="20" fill="${esc(col)}" stroke="${esc(col)}" stroke-linejoin="round">${glyph}</svg>`;
+}
+
+function renderInspectCardHtml(battle, inspected, active) {
+  if (!inspected) return '';
+  const st = getEffectiveStats(inspected, battle);
+  const auras = inspected.auraSuspended ? [] : getHeroActiveAuras(inspected);
+  const buffs = inspected.buffs || [];
+  const debuffs = inspected.debuffs || [];
+
+  let dealHtml = '';
+  let recvHtml = '';
+  if (active && active.id !== inspected.id && inspected.team !== active.team) {
+    const activeStance = battle.attackStance || 'melee';
+    const activeUseRanged = activeStance === 'ranged' && canUnitUseRanged(active);
+    const activeUseMagic = active.mainHand?.weaponType === 'staff' && activeUseRanged;
+    const outDmg = estimateStrikeDamage(battle, active, inspected, {
+      isRanged: activeUseRanged,
+      useMagic: activeUseMagic,
+    });
+    const outPen = outDmg.penalty?.label ? ` <span class="muted">(${esc(outPenLabel(outDmg.penalty))})</span>` : '';
+    dealHtml = `<div class="inspect-dmg-row"><span>Ваш удар (${activeUseRanged ? 'дальн.' : 'ближн.'}):</span><strong class="emerald tabular">~${outDmg.final}</strong>${outPen}</div>`;
+
+    const enemyRanged = canUnitUseRanged(inspected);
+    const enemyMagic = inspected.mainHand?.weaponType === 'staff' && enemyRanged;
+    const inDmg = estimateStrikeDamage(battle, inspected, active, {
+      isRanged: enemyRanged,
+      useMagic: enemyMagic,
+    });
+    const inPen = inDmg.penalty?.label ? ` <span class="muted">(${esc(outPenLabel(inDmg.penalty))})</span>` : '';
+    recvHtml = `<div class="inspect-dmg-row"><span>Удар врага (${enemyRanged ? 'дальн.' : 'ближн.'}):</span><strong class="crimson tabular">~${inDmg.final}</strong>${inPen}</div>`;
+  }
+
+  const stackNum = inspected.unitKind === 'support' && inspected.unitHp > 0 ? getAliveStackCount(inspected) : 0;
+  return `
+    <div class="battle-inspect-card" role="dialog" aria-label="Характеристики юнита">
+      <div class="inspect-head">
+        <div>
+          <div class="inspect-title">${esc(inspected.name)}${stackNum > 0 ? ` <span class="gold">×${stackNum}</span>` : ''}</div>
+          <div class="inspect-sub">${esc(inspected.roleName)} · ур. ${inspected.level} · <span class="${inspected.team === 'ally' ? 'emerald' : 'crimson'}">${inspected.team === 'ally' ? 'Союзник' : 'Враг'}</span></div>
+        </div>
+        <button type="button" class="btn-xs inspect-close" data-action="close-inspect" title="Закрыть (Esc)">✕</button>
+      </div>
+      <div class="inspect-hp-row tabular">
+        <span>ОЗ <strong>${inspected.hp}/${inspected.maxHp}</strong></span>
+        ${(inspected.maxMp || 0) > 0 ? `<span class="sapphire">MP <strong>${inspected.mp}/${inspected.maxMp}</strong></span>` : ''}
+      </div>
+      <div class="inspect-stats-grid tabular">
+        <div><span>АТК</span><strong>${st.atk}</strong></div>
+        <div><span>СТР</span><strong>${st.ranged ?? st.atk}</strong></div>
+        <div><span>ЗАЩ</span><strong>${st.def}</strong></div>
+        <div><span>МАГ</span><strong>${st.mag}</strong></div>
+        <div><span>СКР</span><strong>${st.spd}</strong></div>
+        <div><span>ХОД</span><strong>${inspected.moveRange || 4}</strong></div>
+        <div><span>ДАЛЬН</span><strong>${canUnitUseRanged(inspected) ? Math.max(inspected.range || 1, inspected.rangedRange || 12) : 1}</strong></div>
+        <div><span>ТИП</span><strong>${canUnitUseRanged(inspected) ? 'Д/Б' : 'Ближ.'}</strong></div>
+      </div>
+      ${dealHtml || recvHtml ? `<div class="inspect-dmg-box">${dealHtml}${recvHtml}</div>` : ''}
+      ${
+        buffs.length || debuffs.length
+          ? `<div class="inspect-status-box">
+               ${buffs.map((b) => `<span class="inspect-tag buff">${esc(b.label)} (${b.turns})</span>`).join('')}
+               ${debuffs.map((d) => `<span class="inspect-tag debuff">${esc(d.label)} (${d.turns})</span>`).join('')}
+             </div>`
+          : ''
+      }
+      ${
+        auras.length
+          ? `<div class="inspect-auras">
+               <span class="muted">Ауры:</span> ${auras.map((a) => `${esc(a.name)} (R${getAuraRadius(a)})`).join(', ')}
+             </div>`
+          : ''
+      }
+      <div class="inspect-foot muted">ПКМ по другому юниту — переключить · Esc или ✕ — закрыть</div>
+    </div>
+  `;
+}
+
+function outPenLabel(penalty) {
+  if (!penalty) return '';
+  if (penalty.label) return penalty.label;
+  return `×${Math.round((penalty.totalMult || 1) * 100)}%`;
+}
 
 export function renderBattleView(container, app, actions) {
   const battle = app.battle;
@@ -27,6 +133,9 @@ export function renderBattleView(container, app, actions) {
   const animLocked = isCombatAnimating(app.combatAnimator);
   const isPlayerTurn = Boolean(active && active.team === 'ally' && !battle.finished);
   const activeStats = active ? getEffectiveStats(active, battle) : null;
+  const opts = app.battleOptions || { showGrid: true, showMoveOnHover: true };
+  const stance = battle.attackStance || 'melee';
+  const activeCanRanged = Boolean(active && canUnitUseRanged(active));
 
   // Очередь ходов (текущий + следующие в раунде)
   const queueUnits = [];
@@ -40,23 +149,26 @@ export function renderBattleView(container, app, actions) {
     isPlayerTurn &&
       active.skillName &&
       active.cooldown === 0 &&
+      ((active.maxMp || 0) === 0 || (active.mp || 0) >= (active.skillMpCost || 0)) &&
       getValidSkillTargets(battle, active).length > 0
   );
 
-  const hasRangedPerk = Boolean(active && active.perks?.ranged?.rank > 0);
-  const rangedMode = hasRangedPerk ? RANGED_MODES[active.perks.ranged.mode] || RANGED_MODES.single : null;
-  const canRanged = Boolean(
-    isPlayerTurn && hasRangedPerk && getValidRangedTargets(battle, active).length > 0
-  );
+  const unlockedRanged = active ? getHeroUnlockedRanged(active) : [];
+  const selectedRanged =
+    unlockedRanged.find((r) => r.id === battle.activeRangedMode) || unlockedRanged[0] || null;
 
-  const hasMagicPerk = Boolean(active && active.perks?.magic?.rank > 0);
-  const magicMode = hasMagicPerk ? MAGIC_SUBTYPES[active.perks.magic.mode] || MAGIC_SUBTYPES.strike : null;
-  const canMagic = Boolean(
-    isPlayerTurn &&
-      hasMagicPerk &&
-      (active.magicCooldown || 0) === 0 &&
-      getValidMagicTargets(battle, active).length > 0
-  );
+  const unlockedSpells = active ? getHeroUnlockedSpells(active) : [];
+  const spellMap = new Map(unlockedSpells.map((s) => [s.id, s]));
+  const selectedSpell =
+    unlockedSpells.find((s) => s.id === battle.activeSpellId) || unlockedSpells[0] || null;
+  const isHeroActive = Boolean(active && active.team === 'ally' && active.unitKind === 'hero');
+  const quickSpells = isHeroActive
+    ? Array.from({ length: QUICK_SPELL_SLOTS }, (_, i) => active.quickSpells?.[i] || null)
+    : [];
+
+  const inspectedUnit = app.inspectedBattleUnitId
+    ? getUnitById(battle, app.inspectedBattleUnitId)
+    : null;
 
   const hintText = !isPlayerTurn
     ? 'Ход соперника…'
@@ -65,33 +177,99 @@ export function renderBattleView(container, app, actions) {
       : battle.modeAction === 'skill'
         ? `Выберите подсвеченную цель для навыка «${active.skillName}»`
         : battle.modeAction === 'ranged'
-          ? rangedMode && rangedMode.id !== 'single'
-            ? `Наведите на врага для предпросмотра зоны (${rangedMode.name}) и кликните`
-            : 'Выберите врага в радиусе 5 гексов для выстрела'
+          ? `Наведите на врага для предпросмотра зоны (${selectedRanged?.name || 'Выстрел'}) и кликните`
           : battle.modeAction === 'magic'
-            ? `Выберите цель для заклинания «${magicMode?.name || 'Магия'}»`
-            : 'Кликните по зелёному гексу для шага или по красному врагу для атаки';
+            ? `Выберите цель для заклинания «${selectedSpell?.name || 'Магия'}»`
+            : battle.modeAction === 'consumable'
+              ? 'Кликните по любому врагу для применения свитка огня'
+              : stance === 'ranged' && activeCanRanged
+                ? 'Дальний бой: выберите врага (штраф от дистанции и укрытий) · ПКМ — осмотр юнита'
+                : 'Ближний бой: ведите курсор вокруг врага, чтобы выбрать гекс удара · ПКМ — осмотр';
+
+  const spellbookHtml =
+    app.spellbookOpen && isHeroActive
+      ? `
+      <div class="spellbook-backdrop" data-action="close-spellbook-bg">
+        <div class="spellbook-modal" role="dialog" aria-label="Книга заклинаний">
+          <div class="panel-head">
+            <h3 class="panel-title">Книга заклинаний — ${esc(active.name)}</h3>
+            <button type="button" class="btn-xs" data-action="close-spellbook">✕</button>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:6px;">
+            Перетащите заклинание на быструю панель внизу или нажмите для применения в бою.
+          </div>
+          <div class="spellbook-grid scroll-y">
+            ${
+              unlockedSpells.length
+                ? unlockedSpells
+                    .map((sp) => {
+                      const cost = getMagicMpCost(sp);
+                      const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
+                      const canUse = Boolean(
+                        isPlayerTurn &&
+                          cd === 0 &&
+                          ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
+                          getValidMagicTargets(battle, active, sp.id).length > 0
+                      );
+                      return `
+                        <div class="spellbook-card ${battle.modeAction === 'magic' && selectedSpell?.id === sp.id ? 'selected' : ''}" draggable="true" data-drag-spell="${esc(sp.id)}">
+                          <div class="spellbook-card-head">
+                            <span class="spellbook-sigil">${renderSpellSigilSvg(sp)}</span>
+                            <div style="min-width:0;flex:1;">
+                              <div class="spellbook-name">${esc(sp.name)} ${sp.isClassSpell ? `<span class="gold" style="font-size:10px;">Баф</span>` : `<span class="muted">ур. ${sp.rank}</span>`}</div>
+                              <div class="spellbook-meta tabular">
+                                <span class="sapphire">${cost} MP</span>${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <div class="spellbook-desc">${esc(sp.desc || '')}</div>
+                          <div class="spellbook-card-foot">
+                            <button type="button" class="btn-xs btn-emerald" data-cast-spell="${esc(sp.id)}" ${canUse && !animLocked ? '' : 'disabled'}>Выбрать</button>
+                            <span class="muted" style="font-size:10px;">⇄ тяните на панель</span>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div class="muted" style="padding:18px;text-align:center;">У героя пока нет открытых заклинаний. Изучите школу магии в окне героя.</div>`
+            }
+          </div>
+        </div>
+      </div>`
+      : '';
 
   container.innerHTML = `
     <div class="battle-layout">
       <div class="initiative-bar">
         <div class="init-round tabular">Раунд ${battle.round}</div>
-        ${queueUnits
-          .map(
-            (u, i) => `
-              <div class="init-chip ${u.team === 'ally' ? 'ally' : 'enemy'} ${i === 0 ? 'active' : ''}">
-                <span class="init-chip-role">${esc(u.name)}</span>
-                <span class="muted tabular">СКР ${getEffectiveStats(u, battle).spd} · ${u.hp}</span>
-              </div>
-            `
-          )
-          .join('')}
+        <div class="init-queue">
+          ${queueUnits
+            .map(
+              (u, i) => `
+                <div class="init-chip ${u.team === 'ally' ? 'ally' : 'enemy'} ${i === 0 ? 'active' : ''}">
+                  <span class="init-chip-role">${esc(u.name)}</span>
+                  <span class="muted tabular">СКР ${getEffectiveStats(u, battle).spd} · ${u.hp}</span>
+                </div>
+              `
+            )
+            .join('')}
+        </div>
+        <div class="battle-tactical-toggles">
+          <button type="button" class="btn-xs ${opts.showGrid ? 'btn-active' : ''}" data-toggle-opt="showGrid" title="Показать или скрыть тактическую сетку">
+            Сетка
+          </button>
+          <button type="button" class="btn-xs ${opts.showMoveOnHover ? 'btn-active' : ''}" data-toggle-opt="showMoveOnHover" title="Показывать дальность хода при наведении на любого юнита">
+            Ход
+          </button>
+        </div>
       </div>
 
       <div class="battle-main">
         <div class="canvas-stage">
           <canvas id="battle-canvas"></canvas>
           <div id="battle-hover-tip" class="map-hover-tip" style="display:none;"></div>
+          ${inspectedUnit && inspectedUnit.alive ? renderInspectCardHtml(battle, inspectedUnit, active) : ''}
+          ${spellbookHtml}
         </div>
         <aside class="battle-log-pane">
           <div class="panel-head">
@@ -107,39 +285,70 @@ export function renderBattleView(container, app, actions) {
       <div class="battle-bottom-bar">
         <div class="battle-unit-brief">
           <div class="battle-unit-title">
-            ${active ? `${esc(active.name)} (${esc(active.roleName)})` : 'Бой завершён'}
+            ${
+              active
+                ? `${esc(active.name)}${active.unitKind === 'support' && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${esc(active.roleName)})`
+                : 'Бой завершён'
+            }
           </div>
           ${
             active && activeStats
               ? `<div class="battle-unit-stats tabular">
-                   ОЗ ${active.hp}/${active.maxHp} · АТК ${activeStats.atk} · ЗАЩ ${activeStats.def} · СКР ${activeStats.spd}
+                   ОЗ ${active.hp}/${active.maxHp}${(active.maxMp || 0) > 0 ? ` · <span class="sapphire">MP ${active.mp}/${active.maxMp}</span>` : ''} · СИЛ ${activeStats.atk} · СТР ${activeStats.ranged ?? activeStats.atk} · ЗАЩ ${activeStats.def} · СКР ${activeStats.spd}
                  </div>`
               : ''
           }
         </div>
 
         <div class="battle-actions">
-          <button type="button" class="${battle.modeAction === 'move_attack' && isPlayerTurn ? 'btn-active' : ''}" data-action="mode-move" ${isPlayerTurn && !animLocked ? '' : 'disabled'}>
-            Ход / Атака
-          </button>
+          <div class="battle-stance-toggle" role="group" aria-label="Тип атаки">
+            <button
+              type="button"
+              class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'melee' && isPlayerTurn ? 'btn-active' : ''}"
+              data-stance="melee"
+              ${isPlayerTurn && !animLocked ? '' : 'disabled'}
+              title="Ближняя атака: выберите гекс подхода вокруг врага и атакуйте за один ход"
+            >
+              Ближняя
+            </button>
+            <button
+              type="button"
+              class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'ranged' && isPlayerTurn ? 'btn-active' : ''}"
+              data-stance="ranged"
+              ${isPlayerTurn && activeCanRanged && !animLocked ? '' : 'disabled'}
+              title="${activeCanRanged ? 'Дальняя атака через всю карту (урон зависит от расстояния и укрытий)' : 'Текущее оружие не позволяет вести дальнюю атаку'}"
+            >
+              Дальняя
+            </button>
+          </div>
           ${
             active && active.skillName
               ? `<button type="button" class="${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSkill && !animLocked ? '' : 'disabled'} title="${esc(active.skillDesc || '')}">
-                   ${esc(active.skillName)}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}
+                   ${esc(active.skillName)}${active.skillMpCost ? ` · ${active.skillMpCost}MP` : ''}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}
                  </button>`
               : ''
           }
+          ${unlockedRanged
+            .map((r) => {
+              const isSelected = battle.modeAction === 'ranged' && selectedRanged?.id === r.id;
+              const canUse = Boolean(isPlayerTurn && getValidRangedTargets(battle, active, r.id).length > 0);
+              return `
+                <button
+                  type="button"
+                  class="battle-skill-sub ${isSelected ? 'btn-active' : ''}"
+                  data-ranged-mode="${esc(r.id)}"
+                  ${canUse && !animLocked ? '' : 'disabled'}
+                  title="${esc(r.desc)}"
+                >
+                  ${esc(r.short || r.name)} (${r.rank})
+                </button>
+              `;
+            })
+            .join('')}
           ${
-            hasRangedPerk
-              ? `<button type="button" class="${battle.modeAction === 'ranged' ? 'btn-active' : ''}" data-action="mode-ranged" ${canRanged && !animLocked ? '' : 'disabled'} title="${esc(rangedMode?.desc || '')}">
-                   Выстрел: ${esc(rangedMode?.name || '')}
-                 </button>`
-              : ''
-          }
-          ${
-            hasMagicPerk
-              ? `<button type="button" class="${battle.modeAction === 'magic' ? 'btn-active' : ''}" data-action="mode-magic" ${canMagic && !animLocked ? '' : 'disabled'} title="${esc(magicMode?.desc || '')}">
-                   Магия: ${esc(magicMode?.name || '')}${(active.magicCooldown || 0) > 0 ? ` (${active.magicCooldown})` : ''}
+            isHeroActive
+              ? `<button type="button" class="battle-skill-sub ${app.spellbookOpen ? 'btn-active' : ''}" data-action="toggle-spellbook" ${!animLocked ? '' : 'disabled'} title="Открыть книгу заклинаний героя">
+                   Книга (${unlockedSpells.length})
                  </button>`
               : ''
           }
@@ -148,16 +357,145 @@ export function renderBattleView(container, app, actions) {
           </button>
         </div>
 
+        ${
+          isHeroActive
+            ? `<div class="battle-quick-spells" aria-label="Быстрая панель заклинаний">
+                 ${quickSpells
+                   .map((spId, idx) => {
+                     const sp = spId ? spellMap.get(spId) : null;
+                     if (!sp) {
+                       return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="Перетащите сюда заклинание из книги"><span>${idx + 1}</span></div>`;
+                     }
+                     const cost = getMagicMpCost(sp);
+                     const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
+                     const isSel = battle.modeAction === 'magic' && selectedSpell?.id === sp.id;
+                     const canUse = Boolean(
+                       isPlayerTurn &&
+                         cd === 0 &&
+                         ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
+                         getValidMagicTargets(battle, active, sp.id).length > 0
+                     );
+                     return `
+                       <button
+                         type="button"
+                         class="quick-spell-slot filled ${isSel ? 'selected' : ''}"
+                         data-quick-spell-slot="${idx}"
+                         data-quick-spell-id="${esc(sp.id)}"
+                         ${canUse && !animLocked ? '' : 'disabled'}
+                         title="${esc(`${sp.name} (${cost} MP) — ПКМ очистить слот`)}"
+                       >
+                         ${renderSpellSigilSvg(sp)}
+                         <span class="qs-cost tabular">${cd > 0 ? cd : cost}</span>
+                       </button>
+                     `;
+                   })
+                   .join('')}
+               </div>`
+            : ''
+        }
+
+        ${
+          isHeroActive && Array.isArray(active.belt)
+            ? `<div class="battle-belt" aria-label="Пояс расходников">
+                 ${active.belt
+                   .map((item, idx) =>
+                     item
+                       ? `<button type="button" class="battle-belt-btn" data-use-belt="${idx}" ${isPlayerTurn && !animLocked ? '' : 'disabled'} title="${esc(item.name + ' — ' + (item.desc || ''))}">
+                            ${renderConsumableIconSvg(item)}
+                          </button>`
+                       : `<span class="battle-belt-btn empty" title="Пустая ячейка пояса"></span>`
+                   )
+                   .join('')}
+               </div>`
+            : ''
+        }
+
         <div class="battle-hint">${esc(hintText)}</div>
       </div>
     </div>
   `;
 
-  container.querySelector('[data-action="mode-move"]')?.addEventListener('click', () => actions.setBattleMode('move_attack'));
+  container.querySelectorAll('[data-toggle-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleBattleOption(btn.getAttribute('data-toggle-opt')));
+  });
+  container.querySelectorAll('[data-stance]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setBattleStance(btn.getAttribute('data-stance')));
+  });
   container.querySelector('[data-action="mode-skill"]')?.addEventListener('click', () => actions.setBattleMode('skill'));
-  container.querySelector('[data-action="mode-ranged"]')?.addEventListener('click', () => actions.setBattleMode('ranged'));
-  container.querySelector('[data-action="mode-magic"]')?.addEventListener('click', () => actions.setBattleMode('magic'));
+  container.querySelectorAll('[data-ranged-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setBattleMode('ranged', { rangedMode: btn.getAttribute('data-ranged-mode') }));
+  });
+  container.querySelector('[data-action="toggle-spellbook"]')?.addEventListener('click', () => actions.toggleSpellbook());
+  container.querySelector('[data-action="close-spellbook"]')?.addEventListener('click', () => actions.toggleSpellbook(false));
+  container.querySelector('[data-action="close-spellbook-bg"]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) actions.toggleSpellbook(false);
+  });
+  container.querySelector('[data-action="close-inspect"]')?.addEventListener('click', () => actions.inspectBattleUnit(null));
   container.querySelector('[data-action="defend"]')?.addEventListener('click', () => actions.battleDefend());
+  container.querySelectorAll('[data-use-belt]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.battleUseConsumable(Number(btn.getAttribute('data-use-belt'))));
+  });
+
+  // Заклинания в книге: drag-and-drop и прямой выбор
+  container.querySelectorAll('[data-drag-spell]').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      const spId = card.getAttribute('data-drag-spell');
+      if (spId && e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', spId);
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    });
+  });
+  container.querySelectorAll('[data-cast-spell]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const spId = btn.getAttribute('data-cast-spell');
+      actions.toggleSpellbook(false);
+      actions.setBattleMode('magic', { spellId: spId });
+    });
+  });
+
+  // Быстрая панель заклинаний: drop, click, right-click clear
+  container.querySelectorAll('[data-quick-spell-slot]').forEach((slotEl) => {
+    const slotIdx = Number(slotEl.getAttribute('data-quick-spell-slot'));
+    slotEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      slotEl.classList.add('drag-over');
+    });
+    slotEl.addEventListener('dragleave', () => {
+      slotEl.classList.remove('drag-over');
+    });
+    slotEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      slotEl.classList.remove('drag-over');
+      const spId = e.dataTransfer?.getData('text/plain');
+      if (spId && isHeroActive && active.sourceHeroId) {
+        actions.assignQuickSpell(active.sourceHeroId, slotIdx, spId);
+      }
+    });
+    const spId = slotEl.getAttribute('data-quick-spell-id');
+    if (spId) {
+      slotEl.addEventListener('click', () => {
+        actions.toggleSpellbook(false);
+        actions.setBattleMode('magic', { spellId: spId });
+      });
+      slotEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isHeroActive && active.sourceHeroId) {
+          actions.clearQuickSpell(active.sourceHeroId, slotIdx);
+        }
+      });
+    }
+  });
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      if (app.spellbookOpen) actions.toggleSpellbook(false);
+      else if (app.inspectedBattleUnitId) actions.inspectBattleUnit(null);
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
 
   const canvas = container.querySelector('#battle-canvas');
   const tipEl = container.querySelector('#battle-hover-tip');
@@ -179,33 +517,86 @@ export function renderBattleView(container, app, actions) {
   const onMove = (e) => {
     if (!lastMetrics) return;
     const rect = canvas.getBoundingClientRect();
-    const hex = pixelToHex(e.clientX - rect.left, e.clientY - rect.top, lastMetrics);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const hex = pixelToHex(mx, my, lastMetrics);
     battle.hoverHex = hex;
+    battle.hoverApproach = null;
+
     if (!tipEl) return;
     if (!hex) {
       tipEl.style.display = 'none';
       return;
     }
+
     const unit = getUnitAt(battle, hex.q, hex.r);
     if (!unit) {
       tipEl.style.display = 'none';
       return;
     }
+
+    let extraCombatInfo = '';
+    if (isPlayerTurn && unit.team !== active.team && !animLocked) {
+      if (battle.modeAction === 'move_attack' && stance === 'melee') {
+        const validAtk = getValidAttackTargets(battle, active, 'melee').some((t) => t.id === unit.id);
+        if (validAtk) {
+          const approaches = getValidMeleeApproachHexes(battle, active, unit);
+          if (approaches.length > 0) {
+            let best = approaches[0];
+            let bestDist = Infinity;
+            for (const ap of approaches) {
+              const p = hexToPixel(ap.q, ap.r, lastMetrics);
+              const d = Math.hypot(mx - p.x, my - p.y);
+              if (d < bestDist) {
+                bestDist = d;
+                best = ap;
+              }
+            }
+            battle.hoverApproach = { targetId: unit.id, q: best.q, r: best.r };
+            const est = estimateStrikeDamage(battle, active, unit, { isRanged: false });
+            extraCombatInfo = ` · Удар ~${est.final}${best.isSelf ? ' (с места)' : ' (подход + удар)'}`;
+          }
+        }
+      } else if (
+        (battle.modeAction === 'move_attack' && stance === 'ranged') ||
+        battle.modeAction === 'ranged'
+      ) {
+        const isMagicStaff = active.mainHand?.weaponType === 'staff' && battle.modeAction === 'move_attack';
+        const valid =
+          battle.modeAction === 'ranged'
+            ? getValidRangedTargets(battle, active, selectedRanged?.id || battle.activeRangedMode).some((t) => t.id === unit.id)
+            : getValidAttackTargets(battle, active, 'ranged').some((t) => t.id === unit.id);
+        if (valid) {
+          const est = estimateStrikeDamage(battle, active, unit, { isRanged: true, useMagic: isMagicStaff });
+          const pen = isMagicStaff ? null : getRangedPenalty(battle, active, unit);
+          extraCombatInfo = ` · Выстрел ~${est.final}${pen?.label ? ` [${pen.label}]` : ''}`;
+        }
+      }
+    }
+
     const st = getEffectiveStats(unit, battle);
     const buffs = unit.buffs.map((b) => `${b.label} (${b.turns})`).join(', ');
     const debuffs = unit.debuffs.map((d) => `${d.label} (${d.turns})`).join(', ');
-    let auraInfo = '';
-    if (unit.perks?.aura?.rank > 0) {
-      const am = AURA_MODES[unit.perks.aura.mode];
-      const rad = getAuraRadius(unit.perks.aura);
-      const el =
-        unit.perks.aura.mode === 'damage'
-          ? ` (${AURA_ELEMENTS[unit.perks.aura.element]?.name || ''})`
-          : '';
-      auraInfo = ` · Аура: ${am?.name || ''}${el} R${rad}`;
-    }
+    const auras = getHeroActiveAuras(unit);
+    const auraInfo = auras.length
+      ? ` · Ауры: ${auras.map((a) => `${a.name} R${getAuraRadius(a)}`).join(', ')}`
+      : '';
     tipEl.style.display = 'block';
-    tipEl.textContent = `${unit.name} · ОЗ ${unit.hp}/${unit.maxHp} · АТК ${st.atk} · ЗАЩ ${st.def} · СКР ${st.spd}${buffs ? ` · Баф: ${buffs}` : ''}${debuffs ? ` · Дебаф: ${debuffs}` : ''}${auraInfo}`;
+    tipEl.textContent = `${unit.name} · ОЗ ${unit.hp}/${unit.maxHp} · АТК ${st.atk} · ЗАЩ ${st.def} · СКР ${st.spd}${extraCombatInfo}${buffs ? ` · Баф: ${buffs}` : ''}${debuffs ? ` · Дебаф: ${debuffs}` : ''}${auraInfo}`;
+  };
+
+  const onContextMenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!lastMetrics) return;
+    const rect = canvas.getBoundingClientRect();
+    const hex = pixelToHex(e.clientX - rect.left, e.clientY - rect.top, lastMetrics);
+    if (!hex) {
+      actions.inspectBattleUnit(null);
+      return;
+    }
+    const unit = getUnitAt(battle, hex.q, hex.r);
+    actions.inspectBattleUnit(unit ? unit.id : null);
   };
 
   const onClick = (e) => {
@@ -223,22 +614,35 @@ export function renderBattleView(container, app, actions) {
     }
 
     if (battle.modeAction === 'ranged') {
-      if (unit && getValidRangedTargets(battle, active).some((t) => t.id === unit.id)) {
-        actions.battleRanged(unit.id);
+      const rMode = selectedRanged?.id || battle.activeRangedMode || null;
+      if (unit && getValidRangedTargets(battle, active, rMode).some((t) => t.id === unit.id)) {
+        actions.battleRanged(unit.id, rMode);
       }
       return;
     }
 
     if (battle.modeAction === 'magic') {
-      if (unit && getValidMagicTargets(battle, active).some((t) => t.id === unit.id)) {
-        actions.battleMagic(unit.id);
+      const spId = selectedSpell?.id || battle.activeSpellId || null;
+      if (unit && getValidMagicTargets(battle, active, spId).some((t) => t.id === unit.id)) {
+        actions.battleMagic(unit.id, spId);
+      }
+      return;
+    }
+
+    if (battle.modeAction === 'consumable') {
+      if (unit && unit.team !== active.team && typeof battle.activeConsumableIdx === 'number') {
+        actions.battleUseConsumable(battle.activeConsumableIdx, unit.id);
       }
       return;
     }
 
     if (unit && unit.team !== active.team) {
-      if (getValidAttackTargets(battle, active).some((t) => t.id === unit.id)) {
-        actions.battleAttack(unit.id);
+      if (getValidAttackTargets(battle, active, stance).some((t) => t.id === unit.id)) {
+        const approachHex =
+          stance === 'melee' && battle.hoverApproach && battle.hoverApproach.targetId === unit.id
+            ? { q: battle.hoverApproach.q, r: battle.hoverApproach.r }
+            : null;
+        actions.battleAttack(unit.id, approachHex);
       }
       return;
     }
@@ -249,6 +653,7 @@ export function renderBattleView(container, app, actions) {
   };
 
   canvas.addEventListener('mousemove', onMove);
+  canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('click', onClick);
 
   const frame = (ts) => {
@@ -265,7 +670,9 @@ export function renderBattleView(container, app, actions) {
       battle,
       app.combatAnimator,
       ts / 1000,
-      isCombatAnimating(app.combatAnimator)
+      isCombatAnimating(app.combatAnimator),
+      undefined,
+      app.battleOptions
     );
     rafId = requestAnimationFrame(frame);
   };
@@ -274,7 +681,9 @@ export function renderBattleView(container, app, actions) {
   return () => {
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener('resize', resize);
+    window.removeEventListener('keydown', onKeyDown);
     canvas.removeEventListener('mousemove', onMove);
+    canvas.removeEventListener('contextmenu', onContextMenu);
     canvas.removeEventListener('click', onClick);
   };
 }

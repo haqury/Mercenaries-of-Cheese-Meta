@@ -21,6 +21,51 @@ export function hexDistance(a, b) {
   return Math.max(Math.abs(ac.x - bc.x), Math.abs(ac.y - bc.y), Math.abs(ac.z - bc.z));
 }
 
+function cubeToOffset(x, z) {
+  return { q: x + (z - (z & 1)) / 2, r: z };
+}
+
+function cubeRound(fx, fy, fz) {
+  let rx = Math.round(fx);
+  let ry = Math.round(fy);
+  let rz = Math.round(fz);
+  const dx = Math.abs(rx - fx);
+  const dy = Math.abs(ry - fy);
+  const dz = Math.abs(rz - fz);
+  if (dx > dy && dx > dz) rx = -ry - rz;
+  else if (dy > dz) ry = -rx - rz;
+  else rz = -rx - ry;
+  return { x: rx, y: ry, z: rz };
+}
+
+/**
+ * Возвращает список промежуточных гексов между a и b (без самих a и b).
+ */
+export function getHexLine(a, b) {
+  const ac = offsetToCube(a.q, a.r);
+  const bc = offsetToCube(b.q, b.r);
+  const dist = hexDistance(a, b);
+  if (dist <= 1) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 1; i < dist; i++) {
+    const t = i / dist;
+    const c = cubeRound(
+      ac.x + (bc.x - ac.x) * t + 1e-6,
+      ac.y + (bc.y - ac.y) * t + 1e-6,
+      ac.z + (bc.z - ac.z) * t - 2e-6
+    );
+    const off = cubeToOffset(c.x, c.z);
+    if (!inHexBounds(off.q, off.r)) continue;
+    const k = `${off.q},${off.r}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(off);
+    }
+  }
+  return out;
+}
+
 export function getHexNeighbors(q, r) {
   const odd = r & 1;
   const deltas = odd

@@ -75,11 +75,11 @@ export function createExpedition(selectedHeroes, startingSpecUnits = []) {
       currentHpRatio: 1,
     }));
 
-  const maxSupportForSquad = Math.max(0, MAX_EXPEDITION_UNITS - clonedHeroes.length);
   const clonedSupport = clone(startingSpecUnits || [])
-    .slice(0, maxSupportForSquad)
+    .filter((u) => u && u.typeId)
     .map((u) => ({
       ...u,
+      count: Math.max(1, Math.floor(Number(u.count || 1))),
       fromReserve: true,
     }));
 
@@ -261,7 +261,7 @@ export function createExpedition(selectedHeroes, startingSpecUnits = []) {
     maxMovePoints: BASE_MOVE_POINTS,
     localGold: 75,
     supportUnits: clonedSupport,
-    maxSupportUnits: maxSupportForSquad,
+    maxSupportUnits: Math.max(clonedSupport.length, Math.max(0, MAX_EXPEDITION_UNITS - clonedHeroes.length)),
     fieldLoot: [],
     extractSlots: [],
     capturedCastleBonusAtk: 0,
@@ -273,7 +273,7 @@ export function createExpedition(selectedHeroes, startingSpecUnits = []) {
     selectedTile: { x: start.x, y: start.y },
     log: [
       clonedSupport.length > 0
-        ? `Вылазка начата. Взято существ специализации: ${clonedSupport.length}. Рейтинг: ${powerInfo.total}.`
+        ? `Вылазка начата. Взято стеков слуг: ${clonedSupport.length}. Рейтинг: ${powerInfo.total}.`
         : `Вылазка начата. Рейтинг отряда: ${powerInfo.total}, уровень лута: ${lootLevel}.`,
     ],
   };

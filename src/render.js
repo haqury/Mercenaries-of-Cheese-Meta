@@ -1,36 +1,27 @@
 /**
- * Единая точка доступа к слою 2.5D-рендера, предзапечённых спрайтов и боевой арены.
+ * Единая точка доступа к слою 2D-рендера, статичных спрайтов и адаптера UnitVisualAdapter.
  */
 export {
   UNIT_SPRITE_W,
   UNIT_SPRITE_H,
   UNIT_FOOT_Y,
-  SPRITE_ANIM_FPS,
-  BODY_STAND_PATHS,
-  BODY_MOUNT_PATHS,
-  BODY_UNARMED_PATHS,
-  BODY_SOCKETS,
-  ARMOR_PATHS,
-  WEAPON_PATHS,
-  OFFHAND_PATHS,
-  MOUNT_PATHS,
-  ARMOR_META,
-  WEAPON_META,
-  OFFHAND_META,
-  MOUNT_META,
-  HERO_SOCKET_META,
-  quantizeAnimTime,
-  getLayeredPoseTransforms,
-  getMountPoseTransforms,
-  getWeaponPoseTransforms,
-  computeSocketWorldPoints,
-  getUnitTipWorldOffset,
+  SPRITE_PATHS,
+  UNIT_SPRITE_ID_MAP,
+  SPRITE_TARGET_HEIGHT_SCALE,
+  preloadExternalSprites,
+  resolveUnitSpriteKey,
   prebakeSprites,
   getUnitSpriteBundle,
   drawUnitShadow,
   drawUnitSprite,
   drawHeroPortraitSprite,
 } from './sprites.js';
+
+export {
+  UnitVisualAdapter,
+  Canvas2DUnitVisualAdapter,
+  createUnitVisualAdapter,
+} from './unitVisualAdapter.js';
 
 export {
   createCombatAnimator,

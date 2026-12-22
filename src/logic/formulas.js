@@ -14,14 +14,28 @@ export function getHeroBaseStats(hero) {
     hp: Math.round(role.baseStats.hp + role.growth.hp * lvBonus),
     atk: Math.round(role.baseStats.atk + role.growth.atk * lvBonus),
     def: Math.round(role.baseStats.def + role.growth.def * lvBonus),
+    ranged: Math.round((role.baseStats.ranged ?? 12) + (role.growth.ranged ?? 2) * lvBonus),
     mag: Math.round(role.baseStats.mag + role.growth.mag * lvBonus),
+    mp: Math.round((role.baseStats.mp ?? 28) + (role.growth.mp ?? 6) * lvBonus),
     spd: Math.round(role.baseStats.spd + role.growth.spd * lvBonus),
     healBonus: Math.round(role.baseStats.healBonus + role.growth.healBonus * lvBonus),
   };
 }
 
+export function getHeroInvestedBonusStats(hero) {
+  const b = hero?.bonusStats || {};
+  return {
+    hp: Math.max(0, Math.floor(Number(b.hp || 0))) * 12,
+    atk: Math.max(0, Math.floor(Number(b.atk || 0))) * 3,
+    def: Math.max(0, Math.floor(Number(b.def || 0))) * 2,
+    ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * 3,
+    mag: Math.max(0, Math.floor(Number(b.mag || 0))) * 3,
+    mp: Math.max(0, Math.floor(Number(b.mp || 0))) * 10,
+  };
+}
+
 export function getHeroGearStats(hero) {
-  const bonus = { hp: 0, atk: 0, def: 0, mag: 0, spd: 0, healBonus: 0 };
+  const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0 };
   const eq = hero.equipment || {};
   for (const key of ['weapon', 'armor', 'trinket']) {
     const item = eq[key];
@@ -40,16 +54,20 @@ export function getHeroPerkStatBonus(hero) {
 
 export function getHeroTotalStats(hero) {
   const base = getHeroBaseStats(hero);
+  const invested = getHeroInvestedBonusStats(hero);
   const gear = getHeroGearStats(hero);
   const perkBonus = getHeroPerkStatBonus(hero);
   const visBonus = getHeroVisualStatBonus(hero);
   return {
-    hp: base.hp + gear.hp + visBonus.hp,
-    atk: base.atk + gear.atk + perkBonus.atk + visBonus.atk,
-    def: base.def + gear.def + perkBonus.def + visBonus.def,
-    mag: base.mag + gear.mag + visBonus.mag,
-    spd: Math.max(1, base.spd + gear.spd + visBonus.spd),
-    healBonus: base.healBonus + gear.healBonus + visBonus.healBonus,
+    hp: base.hp + invested.hp + gear.hp + (visBonus.hp || 0),
+    atk: base.atk + invested.atk + gear.atk + perkBonus.atk + (visBonus.atk || 0),
+    def: base.def + invested.def + gear.def + perkBonus.def + (visBonus.def || 0),
+    ranged: base.ranged + invested.ranged + gear.ranged + (visBonus.ranged || 0),
+    mag: base.mag + invested.mag + gear.mag + (visBonus.mag || 0),
+    mp: base.mp + invested.mp + gear.mp + (visBonus.mp || 0),
+    spd: Math.max(1, base.spd + gear.spd + (visBonus.spd || 0)),
+    healBonus: base.healBonus + gear.healBonus + (visBonus.healBonus || 0),
+    moveRange: visBonus.moveRange || 0,
   };
 }
 
@@ -59,21 +77,25 @@ export function getHeroTotalStats(hero) {
 export function calcHeroPower(hero) {
   const s = getHeroTotalStats(hero);
   const spentPerks = countSpentPerks(hero);
-  const auraRank = hero?.perks?.aura?.rank || 0;
+  const auraSum = hero?.perks?.auras
+    ? Object.values(hero.perks.auras).reduce((a, v) => a + Math.max(0, v || 0), 0)
+    : hero?.perks?.aura?.rank || 0;
   const rangedRank = hero?.perks?.ranged?.rank || 0;
   const magicRank = hero?.perks?.magic?.rank || 0;
   const meleeRank = hero?.perks?.meleeDebuff?.rank || 0;
 
   return Math.round(
     s.hp * 0.24 +
-      s.atk * 2.1 +
-      s.def * 1.9 +
-      s.mag * 1.85 +
-      s.spd * 1.95 +
+      s.atk * 1.9 +
+      s.def * 1.85 +
+      s.ranged * 1.2 +
+      s.mag * 1.75 +
+      s.mp * 0.25 +
+      s.spd * 1.9 +
       s.healBonus * 0.7 +
       hero.level * 5 +
       spentPerks * 7 +
-      auraRank * 9 +
+      auraSum * 9 +
       (rangedRank > 0 ? 5 : 0) +
       (magicRank > 0 ? 5 : 0) +
       (meleeRank > 0 ? 4 : 0)
@@ -184,7 +206,7 @@ export function xpFromBuffShare(allyDamageXp) {
 }
 
 /**
- * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +1 очко перков.
+ * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +1 очко перков и +3 очка характеристик.
  */
 export function applyHeroXp(hero, amount) {
   const gained = Math.max(0, Math.round(amount));
@@ -195,6 +217,7 @@ export function applyHeroXp(hero, amount) {
     hero.xp -= xpToNextLevel(hero.level);
     hero.level += 1;
     hero.perkPoints = (hero.perkPoints || 0) + 1;
+    hero.statPoints = (hero.statPoints || 0) + 3;
     levelsGained += 1;
   }
 

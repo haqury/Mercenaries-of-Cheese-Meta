@@ -1,14 +1,19 @@
 import {
+  HERO_STAT_PRESETS,
   MAX_ACTIVE_SQUAD,
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
+  MAX_TAVERN_SLOTS,
   OBJECT_TYPES,
   ROLES,
   ROLE_IDS,
+  SHOP_REFRESH_PRICE,
+  STARTING_ABILITY_CHOICES,
   SUPPORT_UNIT_TYPES,
 } from './logic/constants.js';
 import {
   buildBattleSummary,
+  canUnitUseRanged,
   createBattleState,
   getActiveUnit,
   performBasicAttack,
@@ -17,10 +22,12 @@ import {
   performMove,
   performRangedAttack,
   performSkill,
+  performUseConsumable,
   runEnemyAiTurn,
 } from './logic/battle.js';
 import { calcSquadPower } from './logic/formulas.js';
-import { createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
+import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
+import { generateShopStock } from './logic/items.js';
 import { createExpedition, getTileMoveCost } from './logic/mapGen.js';
 import {
   assignHeroToCastle,
@@ -36,16 +43,27 @@ import {
   sellFieldItem,
   upgradeCastle,
 } from './logic/mapLogic.js';
-import { generatePvpRivals } from './logic/pvp.js';
+import { generatePvpRivals, matchRivals } from './logic/pvp.js';
 import { sfx } from './logic/sound.js';
 import { clearSave, loadSave, persistSave } from './logic/storage.js';
 import { calcTavernCastlePostYield } from './perks.js';
 import { clone } from './logic/rng.js';
 import {
+  QUICK_SPELL_SLOTS,
   allocateHeroPerk,
+  buyReserveCreature,
+  clampActiveServants,
+  createDefaultTournamentState,
   createEmptyCreatureReserve,
-  resolveStartingSpecUnits,
+  equipItemOnDoll,
+  getActiveSquadSlotCount,
+  getHeroSpecSlots,
+  investHeroStat,
+  placeConsumableInBelt,
+  resolveSelectedServantStacks,
   setHeroVisualSlot,
+  storeItemInBackpackOrChest,
+  unequipDollSlot,
   updateHeroPerkOption,
 } from './state.js';
 import {
@@ -57,6 +75,7 @@ import {
 import { drawHeroPortraitSprite } from './sprites.js';
 import { renderBattleView } from './ui/battleView.js';
 import { openConfirmModal, openHireHeroModal, showToast } from './ui/dom.js';
+import { renderHeroView } from './ui/heroView.js';
 import { renderMapView } from './ui/mapView.js';
 import { renderSummaryView } from './ui/summaryView.js';
 import { getHirePrice, getSlotPrice, renderTavernView } from './ui/tavernView.js';
@@ -65,15 +84,33 @@ import { getHirePrice, getSlotPrice, renderTavernView } from './ui/tavernView.js
 prebakeSprites();
 
 const app = {
-  screen: 'TAVERN', // 'TAVERN' | 'MAP' | 'BATTLE' | 'SUMMARY'
+  screen: 'TAVERN', // 'TAVERN' | 'HERO' | 'MAP' | 'BATTLE' | 'SUMMARY'
   save: loadSave(),
   focusedHeroId: null,
+  inspectedHeroId: null,
+  heroTab: 'progression', // 'progression' | 'chest'
+  showUnavailableSkills: true,
+  chestFilter: 'all',
+  openProgSections: {
+    stats: true,
+    melee: true,
+    ranged: true,
+    spells: true,
+    auras: true,
+    specs: true,
+  },
+  tavernZoneModal: null, // 'table' | 'counter' | 'recruiter' | 'merchant' | 'board' | 'chest' | null
+  innkeeperTab: 'heroes', // 'heroes' | 'units'
+  inspectedTavernServant: null,
   expandedPerkHeroId: null,
   mapPerkHeroId: null,
   garrisonPickHeroId: null,
   inventoryFilter: 'all',
   expedition: null,
   battle: null,
+  battleOptions: { showGrid: true, showMoveOnHover: true },
+  spellbookOpen: false,
+  inspectedBattleUnitId: null,
   combatAnimator: createCombatAnimator(),
   mapTravel: { active: false, renderX: 0, renderY: 0, hopLift: 0, facing: 1 },
   travelRafId: null,
@@ -83,6 +120,11 @@ const app = {
   unlockTimer: null,
   cleanupView: null,
 };
+
+// Отключаем стандартное контекстное меню браузера во всей игре
+window.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
 
 const rootEl = document.getElementById('app');
 
@@ -169,6 +211,8 @@ function finalizeBattleNow() {
     if (isPvp) saveProgress();
   }
 
+  app.spellbookOpen = false;
+  app.inspectedBattleUnitId = null;
   app.summary = summary;
   app.screen = 'SUMMARY';
   render();
@@ -225,11 +269,13 @@ function renderTopBar() {
   const screenName =
     app.screen === 'TAVERN'
       ? 'Таверна'
-      : app.screen === 'MAP'
-        ? 'Карта вылазки'
-        : app.screen === 'BATTLE'
-          ? 'Тактическая арена'
-          : 'Итоги';
+      : app.screen === 'HERO'
+        ? 'Экран героя'
+        : app.screen === 'MAP'
+          ? 'Карта вылазки'
+          : app.screen === 'BATTLE'
+            ? 'Тактическая арена'
+            : 'Итоги';
 
   const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
   const power = calcSquadPower(activeHeroes).total;
@@ -288,6 +334,8 @@ function render() {
         app.battle = null;
         app.summary = null;
         app.focusedHeroId = null;
+        app.inspectedHeroId = null;
+        app.tavernZoneModal = null;
         app.expandedPerkHeroId = null;
         app.mapPerkHeroId = null;
         app.garrisonPickHeroId = null;
@@ -300,6 +348,8 @@ function render() {
 
   if (app.screen === 'TAVERN') {
     app.cleanupView = renderTavernView(viewRoot, app, actions) || null;
+  } else if (app.screen === 'HERO') {
+    app.cleanupView = renderHeroView(viewRoot, app, actions) || null;
   } else if (app.screen === 'MAP') {
     app.cleanupView = renderMapView(viewRoot, app, actions) || null;
   } else if (app.screen === 'BATTLE') {
@@ -457,15 +507,73 @@ const actions = {
     const ids = app.save.activeHeroIds;
     const idx = ids.indexOf(heroId);
     if (idx !== -1) {
+      const reserveCount = app.save.heroes.filter((h) => !ids.includes(h.id)).length;
+      if (reserveCount >= app.save.tavernSlots) {
+        showToast('Нет свободных мест в резерве таверны. Купите дополнительное место у стойки трактирщика.');
+        return;
+      }
       ids.splice(idx, 1);
     } else {
-      if (ids.length >= MAX_ACTIVE_SQUAD) {
-        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} юнитов.`);
+      if (getActiveSquadSlotCount(app.save) >= MAX_ACTIVE_SQUAD) {
+        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} ячеек (герои и слуги).`);
         return;
       }
       ids.push(heroId);
     }
+    clampActiveServants(app.save);
     saveProgress();
+    render();
+  },
+
+  adjustActiveServant(typeId, delta) {
+    if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
+    if (!app.save.activeServants) app.save.activeServants = {};
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    const cap = getHeroSpecSlots(activeHeroes).byType[typeId] || 0;
+    const owned = Math.max(0, Math.floor(Number(app.save.creatureReserve[typeId] || 0)));
+    const maxTake = Math.min(cap, owned);
+    const cur = Math.max(0, Math.floor(Number(app.save.activeServants[typeId] || 0)));
+    if (cur === 0 && delta > 0 && getActiveSquadSlotCount(app.save) >= MAX_ACTIVE_SQUAD) {
+      showToast(`В отряде заняты все ${MAX_ACTIVE_SQUAD} ячеек.`);
+      return;
+    }
+    const next = Math.max(0, Math.min(maxTake, cur + Number(delta || 0)));
+    if (next === cur) {
+      if (delta > 0 && cap <= 0) {
+        showToast('Добавьте в отряд героя со специализацией на этот вид слуг.');
+      } else if (delta > 0 && cur >= cap) {
+        showToast(`Достигнут лимит отряда (${cap}) по специализациям героев.`);
+      } else if (delta > 0 && cur >= owned) {
+        showToast('В резерве таверны больше нет слуг этого вида.');
+      }
+      return;
+    }
+    if (next > 0) app.save.activeServants[typeId] = next;
+    else {
+      delete app.save.activeServants[typeId];
+      if (app.inspectedTavernServant === typeId) app.inspectedTavernServant = null;
+    }
+    sfx.click();
+    saveProgress();
+    render();
+  },
+
+  setInnkeeperTab(tab) {
+    sfx.click();
+    app.innkeeperTab = tab === 'units' ? 'units' : 'heroes';
+    render();
+  },
+
+  inspectTavernServant(typeId) {
+    sfx.click();
+    app.inspectedTavernServant = typeId || null;
+    if (typeId) app.tavernZoneModal = null;
+    render();
+  },
+
+  toggleShowUnavailableSkills() {
+    sfx.click();
+    app.showUnavailableSkills = app.showUnavailableSkills === false;
     render();
   },
 
@@ -528,46 +636,376 @@ const actions = {
     render();
   },
 
+  openTavernZone(zoneId) {
+    sfx.click();
+    app.tavernZoneModal = zoneId || null;
+    if (zoneId) app.inspectedTavernServant = null;
+    render();
+  },
+
+  openHeroScreen(heroId) {
+    sfx.click();
+    app.tavernZoneModal = null;
+    app.inspectedTavernServant = null;
+    app.inspectedHeroId = heroId;
+    app.focusedHeroId = heroId;
+    app.screen = 'HERO';
+    render();
+  },
+
+  returnToTavern() {
+    sfx.click();
+    app.screen = 'TAVERN';
+    render();
+  },
+
+  cycleInspectedHero(delta) {
+    const heroes = app.save.heroes;
+    if (!heroes.length) return;
+    const idx = Math.max(0, heroes.findIndex((h) => h.id === app.inspectedHeroId));
+    const next = (idx + delta + heroes.length) % heroes.length;
+    sfx.click();
+    app.inspectedHeroId = heroes[next].id;
+    app.focusedHeroId = heroes[next].id;
+    render();
+  },
+
+  setHeroTab(tab) {
+    sfx.click();
+    app.heroTab = tab === 'chest' ? 'chest' : 'progression';
+    render();
+  },
+
+  setChestFilter(filter) {
+    sfx.click();
+    app.chestFilter = filter || 'all';
+    render();
+  },
+
+  toggleProgSection(sectionId) {
+    if (!sectionId) return;
+    sfx.click();
+    const cur = app.openProgSections[sectionId] !== false;
+    app.openProgSections = { ...app.openProgSections, [sectionId]: !cur };
+    render();
+  },
+
+  investStatPoint(heroId, statKey) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    const res = investHeroStat(hero, statKey);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.buff();
+    saveProgress();
+    render();
+  },
+
+  heroUnequipDollSlot(heroId, slotKey) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    const res = unequipDollSlot(app.save, hero, slotKey);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.click();
+    if (res.hadRealItem) {
+      showToast(res.placed === 'backpack' ? 'Предмет убран в рюкзак.' : 'Предмет убран в сундук таверны.');
+    }
+    saveProgress();
+    render();
+  },
+
+  heroRemoveFromBelt(heroId, beltIdx) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero || !hero.belt?.[beltIdx]) return;
+    const item = hero.belt[beltIdx];
+    hero.belt[beltIdx] = null;
+    const where = storeItemInBackpackOrChest(app.save, hero, item);
+    sfx.click();
+    showToast(where === 'backpack' ? 'Перенесено в рюкзак.' : 'Перенесено в сундук таверны.');
+    saveProgress();
+    render();
+  },
+
+  heroEquipFromBackpack(heroId, bpIdx) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero || !hero.backpack?.[bpIdx]) return;
+    const item = hero.backpack[bpIdx];
+    hero.backpack[bpIdx] = null;
+    const res = equipItemOnDoll(app.save, hero, item);
+    if (!res.ok) {
+      hero.backpack[bpIdx] = item;
+      showToast(res.reason);
+      return;
+    }
+    sfx.click();
+    showToast(`${hero.name} надевает: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  heroBackpackToBelt(heroId, bpIdx) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero || !hero.backpack?.[bpIdx]) return;
+    const item = hero.backpack[bpIdx];
+    const res = placeConsumableInBelt(hero, item);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    hero.backpack[bpIdx] = null;
+    sfx.click();
+    showToast(`Добавлено на пояс: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  heroBackpackToChest(heroId, bpIdx) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero || !hero.backpack?.[bpIdx]) return;
+    const item = hero.backpack[bpIdx];
+    hero.backpack[bpIdx] = null;
+    app.save.inventory.push(item);
+    sfx.click();
+    showToast(`Убрано в сундук: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  heroEquipFromChest(heroId, itemId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    const idx = app.save.inventory.findIndex((it) => it.id === itemId);
+    if (!hero || idx === -1) return;
+    const item = app.save.inventory[idx];
+    const res = equipItemOnDoll(app.save, hero, item);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    app.save.inventory.splice(idx, 1);
+    sfx.click();
+    showToast(`${hero.name} надевает: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  heroChestToBelt(heroId, itemId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    const idx = app.save.inventory.findIndex((it) => it.id === itemId);
+    if (!hero || idx === -1) return;
+    const item = app.save.inventory[idx];
+    const res = placeConsumableInBelt(hero, item);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    app.save.inventory.splice(idx, 1);
+    sfx.click();
+    showToast(`Добавлено на пояс: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  heroChestToBackpack(heroId, itemId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    const idx = app.save.inventory.findIndex((it) => it.id === itemId);
+    if (!hero || idx === -1) return;
+    const emptyIdx = hero.backpack.findIndex((x) => !x);
+    if (emptyIdx === -1) {
+      showToast('Личный рюкзак (10/10) заполнен.');
+      return;
+    }
+    const [item] = app.save.inventory.splice(idx, 1);
+    hero.backpack[emptyIdx] = item;
+    sfx.click();
+    showToast(`В рюкзак: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
   buyTavernSlot() {
+    if (app.save.tavernSlots >= MAX_TAVERN_SLOTS) {
+      showToast(`Максимум мест в резерве таверны: ${MAX_TAVERN_SLOTS}.`);
+      return;
+    }
     const price = getSlotPrice(app.save);
     if (app.save.metaGold < price) return;
     app.save.metaGold -= price;
     app.save.tavernSlots += 1;
     sfx.coin();
-    showToast(`Куплен слот таверны (${app.save.tavernSlots}).`);
+    showToast(`Куплено +1 место в резерве таверны (${app.save.tavernSlots}/${MAX_TAVERN_SLOTS}).`);
     saveProgress();
     render();
   },
 
-  hireHero(roleId = null) {
+  buyCreatureToReserve(unitTypeId) {
+    const res = buyReserveCreature(app.save, unitTypeId);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.coin();
+    showToast(`Нанят в резерв: ${res.name} (-${res.price} зол.).`);
+    saveProgress();
+    render();
+  },
+
+  buyShopItem(itemId) {
+    const idx = (app.save.shopStock || []).findIndex((it) => it.id === itemId);
+    if (idx === -1) return;
+    const item = app.save.shopStock[idx];
+    const price = item.buyPrice || 40;
+    if (app.save.metaGold < price) {
+      showToast(`Недостаточно золота (нужно ${price}).`);
+      return;
+    }
+    app.save.metaGold -= price;
+    app.save.shopStock.splice(idx, 1);
+    app.save.inventory.push(item);
+    sfx.coin();
+    showToast(`Куплено в сундук: ${item.name}.`);
+    saveProgress();
+    render();
+  },
+
+  refreshShopStock() {
+    if (app.save.metaGold < SHOP_REFRESH_PRICE) {
+      showToast(`Недостаточно золота (нужно ${SHOP_REFRESH_PRICE}).`);
+      return;
+    }
+    app.save.metaGold -= SHOP_REFRESH_PRICE;
+    const avgLv =
+      app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
+    app.save.shopStock = generateShopStock(avgLv);
+    sfx.click();
+    showToast('Ассортимент лавки обновлён.');
+    saveProgress();
+    render();
+  },
+
+  registerTournament() {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного героя в отряд.');
+      return;
+    }
+    const power = calcSquadPower(activeHeroes).total;
+    app.save.tournament = {
+      registered: true,
+      heroIds: activeHeroes.map((h) => h.id),
+      power,
+      registeredAt: Date.now(),
+    };
+    sfx.buff();
+    showToast(`Отряд зарегистрирован в турнире (рейтинг ${power}).`);
+    saveProgress();
+    render();
+  },
+
+  unregisterTournament() {
+    app.save.tournament = createDefaultTournamentState();
+    sfx.click();
+    showToast('Заявка на турнир снята.');
+    saveProgress();
+    render();
+  },
+
+  startTournamentTestBattle() {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного героя.');
+      return;
+    }
+    const power = calcSquadPower(activeHeroes).total;
+    const pool = matchRivals(app.save.pvpRivals, power, 65);
+    const rival =
+      pool[0] ||
+      generatePvpRivals(Math.floor(Math.random() * 10000))[0];
+    if (!rival) return;
+    const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+    app.tavernZoneModal = null;
+    sfx.click();
+    app.combatAnimator = createCombatAnimator();
+    app.battle = createBattleState({
+      mode: 'pvp',
+      title: `Турнирный тест-бой: «${rival.name}»`,
+      playerHeroes: activeHeroes,
+      supportUnits: servantStacks,
+      rival,
+      lootLevel: Math.max(1, Math.round(rival.power / 140)),
+      goldReward: rival.rewardMetaGold,
+    });
+    app.screen = 'BATTLE';
+    render();
+    scheduleAiIfNeeded();
+  },
+
+  hireHero(config = null) {
     const price = getHirePrice(app.save);
-    if (app.save.heroes.length >= app.save.tavernSlots || app.save.metaGold < price) return;
+    const activeIds = app.save.activeHeroIds;
+    const reserveCount = app.save.heroes.filter((h) => !activeIds.includes(h.id)).length;
+    const hasSquadRoom = getActiveSquadSlotCount(app.save) < MAX_ACTIVE_SQUAD;
+    const hasReserveRoom = reserveCount < app.save.tavernSlots;
 
-    const availableRoles = getMissingHireRoles(app.save.heroes);
-    const hasAllRoles = availableRoles.length === ROLE_IDS.length && ROLE_IDS.every((id) => app.save.heroes.some((h) => h.role === id));
+    if (!hasSquadRoom && !hasReserveRoom) {
+      showToast('Отряд и резерв таверны заполнены. Расширьте резерв у стойки трактирщика.');
+      return;
+    }
+    if (app.save.metaGold < price) {
+      showToast(`Недостаточно золота (нужно ${price}).`);
+      return;
+    }
 
-    if (!roleId) {
+    const missingRoles = getMissingHireRoles(app.save.heroes);
+    const orderedRoleIds = [...new Set([...missingRoles, ...ROLE_IDS])];
+    const hasAllRoles = ROLE_IDS.every((id) => app.save.heroes.some((h) => h.role === id));
+
+    if (!config) {
       sfx.click();
       openHireHeroModal({
-        roleIds: availableRoles,
+        roleIds: orderedRoleIds,
         roles: ROLES,
+        presets: HERO_STAT_PRESETS,
+        startingAbilities: STARTING_ABILITY_CHOICES,
+        usedNames: app.save.heroes.map((h) => h.name),
         price,
         hasAllRoles,
+        hasSquadRoom,
+        hasReserveRoom,
         drawPortrait: (canvas, heroPreview) => drawHeroPortraitSprite(canvas, heroPreview),
-        onSelect: (chosenRoleId) => actions.hireHero(chosenRoleId),
+        onSelect: (chosenConfig) => actions.hireHero(chosenConfig),
       });
       return;
     }
 
     const avgLv =
       app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
-    const hero = createHeroOfRole(roleId, app.save.heroes, Math.max(1, avgLv - 0.3));
+    const hero =
+      typeof config === 'string'
+        ? createHeroOfRole(config, app.save.heroes, Math.max(1, avgLv - 0.3))
+        : createCustomHero(config, app.save.heroes, Math.max(1, avgLv - 0.3));
     const roleLabel = ROLES[hero.role]?.name || hero.role;
     app.save.metaGold -= price;
     app.save.heroes.push(hero);
+
+    const wantsSquad = typeof config === 'object' && config !== null ? config.joinSquad !== false : true;
+    const placedInSquad = (wantsSquad && hasSquadRoom) || (!hasReserveRoom && hasSquadRoom);
+    if (placedInSquad) {
+      app.save.activeHeroIds.push(hero.id);
+    }
+
     app.focusedHeroId = hero.id;
+    app.tavernZoneModal = null;
     sfx.coin();
-    showToast(`Нанят герой: ${hero.name} — ${roleLabel} (ур. ${hero.level}).`);
+    showToast(
+      placedInSquad
+        ? `Нанят в отряд: ${hero.name} — ${roleLabel} (ур. ${hero.level}).`
+        : `Нанят в резерв таверны: ${hero.name} — ${roleLabel} (ур. ${hero.level}).`
+    );
     saveProgress();
     render();
   },
@@ -575,16 +1013,7 @@ const actions = {
   equipItem(itemId) {
     const hero = app.save.heroes.find((h) => h.id === app.focusedHeroId);
     if (!hero) return;
-    const idx = app.save.inventory.findIndex((it) => it.id === itemId);
-    if (idx === -1) return;
-    const [item] = app.save.inventory.splice(idx, 1);
-    const prev = hero.equipment[item.slot];
-    if (prev) app.save.inventory.push(prev);
-    hero.equipment[item.slot] = item;
-    sfx.click();
-    showToast(`${hero.name} надевает: ${item.name}.`);
-    saveProgress();
-    render();
+    actions.heroEquipFromChest(hero.id, itemId);
   },
 
   unequipItem(heroId, slotKey) {
@@ -611,9 +1040,9 @@ const actions = {
     const idx = app.save.inventory.findIndex((it) => it.id === itemId);
     if (idx === -1) return;
     const [item] = app.save.inventory.splice(idx, 1);
-    app.save.metaGold += item.metaValue;
+    app.save.metaGold += item.metaValue || 10;
     sfx.coin();
-    showToast(`Продано: ${item.name} (+${item.metaValue} зол.).`);
+    showToast(`Продано: ${item.name} (+${item.metaValue || 10} зол.).`);
     saveProgress();
     render();
   },
@@ -636,13 +1065,14 @@ const actions = {
     const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
     const rival = app.save.pvpRivals.find((r) => r.id === rivalId);
     if (!activeHeroes.length || !rival) return;
+    const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     sfx.click();
     app.combatAnimator = createCombatAnimator();
     app.battle = createBattleState({
       mode: 'pvp',
       title: `PvP против «${rival.name}»`,
       playerHeroes: activeHeroes,
-      supportUnits: [],
+      supportUnits: servantStacks,
       rival,
       lootLevel: Math.max(1, Math.round(rival.power / 140)),
       goldReward: rival.rewardMetaGold,
@@ -657,14 +1087,14 @@ const actions = {
     const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
     if (activeHeroes.length === 0) return;
     if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
-    const specCap = Math.max(0, MAX_EXPEDITION_UNITS - activeHeroes.length);
-    const startingSpecUnits = resolveStartingSpecUnits(activeHeroes, app.save.creatureReserve, true, specCap);
-    if (startingSpecUnits.length > 0) {
-      saveProgress();
-      showToast(`Из резерва в отряд переведено существ: ${startingSpecUnits.length}.`);
+    clampActiveServants(app.save);
+    const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+    if (servantStacks.length > 0) {
+      const totalServants = servantStacks.reduce((a, s) => a + s.count, 0);
+      showToast(`С отрядом выходят слуги: ${totalServants} (${servantStacks.length} стек.).`);
     }
     sfx.click();
-    app.expedition = createExpedition(activeHeroes, startingSpecUnits);
+    app.expedition = createExpedition(activeHeroes, servantStacks);
     app.mapPerkHeroId = null;
     app.garrisonPickHeroId = null;
     app.mapTravel = {
@@ -924,15 +1354,101 @@ const actions = {
   },
 
   // ---------------- BATTLE ----------------
-  setBattleMode(mode) {
+  setBattleMode(mode, extra = null) {
     if (!app.battle || isCombatAnimating(app.combatAnimator)) return;
     sfx.click();
     app.battle.modeAction = mode;
+    app.battle.hoverApproach = null;
+    if (extra?.rangedMode) app.battle.activeRangedMode = extra.rangedMode;
+    if (extra?.spellId) app.battle.activeSpellId = extra.spellId;
+    render();
+  },
+
+  setBattleStance(stance) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator)) return;
+    const active = getActiveUnit(app.battle);
+    if (stance === 'ranged' && !canUnitUseRanged(active)) {
+      showToast('Текущее оружие не позволяет вести дальнюю атаку.');
+      return;
+    }
+    sfx.click();
+    app.battle.attackStance = stance === 'ranged' ? 'ranged' : 'melee';
+    app.battle.modeAction = 'move_attack';
+    app.battle.hoverApproach = null;
+    render();
+  },
+
+  toggleBattleOption(key) {
+    if (key !== 'showGrid' && key !== 'showMoveOnHover') return;
+    sfx.click();
+    app.battleOptions = {
+      ...app.battleOptions,
+      [key]: !app.battleOptions[key],
+    };
+    render();
+  },
+
+  toggleSpellbook(force = null) {
+    sfx.click();
+    app.spellbookOpen = force === null ? !app.spellbookOpen : Boolean(force);
+    render();
+  },
+
+  assignQuickSpell(heroId, slotIdx, spellId) {
+    if (slotIdx < 0 || slotIdx >= QUICK_SPELL_SLOTS || !spellId) return;
+    const realHero = app.save.heroes.find((h) => h.id === heroId);
+    if (realHero) {
+      if (!Array.isArray(realHero.quickSpells)) {
+        realHero.quickSpells = Array(QUICK_SPELL_SLOTS).fill(null);
+      }
+      // Убираем дубликат из других слотов, чтобы иконка была в одном месте
+      for (let i = 0; i < QUICK_SPELL_SLOTS; i++) {
+        if (i !== slotIdx && realHero.quickSpells[i] === spellId) realHero.quickSpells[i] = null;
+      }
+      realHero.quickSpells[slotIdx] = spellId;
+      saveProgress();
+    }
+    if (app.battle) {
+      const unit = app.battle.units.find((u) => u.sourceHeroId === heroId);
+      if (unit) {
+        if (!Array.isArray(unit.quickSpells)) {
+          unit.quickSpells = Array(QUICK_SPELL_SLOTS).fill(null);
+        }
+        for (let i = 0; i < QUICK_SPELL_SLOTS; i++) {
+          if (i !== slotIdx && unit.quickSpells[i] === spellId) unit.quickSpells[i] = null;
+        }
+        unit.quickSpells[slotIdx] = spellId;
+      }
+    }
+    sfx.click();
+    render();
+  },
+
+  clearQuickSpell(heroId, slotIdx) {
+    if (slotIdx < 0 || slotIdx >= QUICK_SPELL_SLOTS) return;
+    const realHero = app.save.heroes.find((h) => h.id === heroId);
+    if (realHero && Array.isArray(realHero.quickSpells)) {
+      realHero.quickSpells[slotIdx] = null;
+      saveProgress();
+    }
+    if (app.battle) {
+      const unit = app.battle.units.find((u) => u.sourceHeroId === heroId);
+      if (unit && Array.isArray(unit.quickSpells)) {
+        unit.quickSpells[slotIdx] = null;
+      }
+    }
+    sfx.click();
+    render();
+  },
+
+  inspectBattleUnit(unitId) {
+    app.inspectedBattleUnitId = unitId || null;
     render();
   },
 
   battleMove(q, r) {
     if (!app.battle || isCombatAnimating(app.combatAnimator) || !performMove(app.battle, q, r)) return;
+    app.battle.hoverApproach = null;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
@@ -942,8 +1458,9 @@ const actions = {
     }
   },
 
-  battleAttack(targetId) {
-    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performBasicAttack(app.battle, targetId)) return;
+  battleAttack(targetId, approachHex = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performBasicAttack(app.battle, targetId, approachHex)) return;
+    app.battle.hoverApproach = null;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
@@ -953,8 +1470,8 @@ const actions = {
     }
   },
 
-  battleRanged(targetId) {
-    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performRangedAttack(app.battle, targetId)) return;
+  battleRanged(targetId, mode = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performRangedAttack(app.battle, targetId, mode)) return;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
@@ -964,8 +1481,8 @@ const actions = {
     }
   },
 
-  battleMagic(targetId) {
-    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performMagicCast(app.battle, targetId)) return;
+  battleMagic(targetId, spellId = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performMagicCast(app.battle, targetId, spellId)) return;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
@@ -988,6 +1505,40 @@ const actions = {
 
   battleDefend() {
     if (!app.battle || isCombatAnimating(app.combatAnimator) || !performDefend(app.battle)) return;
+    flushBattleEvents();
+    if (!checkAndHandleBattleEnd()) {
+      render();
+      scheduleUnlockRefresh();
+    } else {
+      render();
+    }
+  },
+
+  battleUseConsumable(beltIndex, targetId = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator)) return;
+    const active = getActiveUnit(app.battle);
+    if (!active || active.team !== 'ally') return;
+    const item = active.belt?.[beltIndex];
+    if (!item) return;
+
+    if (item.target === 'enemy' && !targetId) {
+      app.battle.modeAction = 'consumable';
+      app.battle.activeConsumableIdx = beltIndex;
+      sfx.click();
+      render();
+      return;
+    }
+
+    const res = performUseConsumable(app.battle, beltIndex, targetId);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    const realHero = app.save.heroes.find((h) => h.id === active.sourceHeroId);
+    if (realHero && Array.isArray(active.belt)) {
+      realHero.belt = clone(active.belt);
+      saveProgress();
+    }
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();

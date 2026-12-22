@@ -1,10 +1,9 @@
 /**
- * Высокодетализированная система предзапечённых 2.5D-спрайтов в духе Heroes of Might and Magic III.
- * - Разрешение юнитов: 128×160 px на offscreen canvas со сглаживанием (imageSmoothingEnabled = true).
- * - Единый источник света сверху-слева: объёмные линейные и радиальные градиенты,
- *   металлические блики, тёплый рефлекс снизу, проработанные складки ткани.
- * - Героические пропорции 1:6.5–1:7 и выразительная стойка в три четверти.
- * - Предзапечённые силуэты для длинной косой тени по земле (вправо-вниз) и белой вспышки попадания.
+ * Высокодетализированная система статичных цельных 2D-спрайтов.
+ * - Один цельный PNG-спрайт (с автоудалением фона #FF00FF) или статичная процедурная
+ *   заглушка по архетипу/оружию.
+ * - Выравнивание строго по нижней точке опоры (центр стоп) в центре гекса.
+ * - Без нарезки на слои, без костяных пивотов и без покадровой анимации конечностей/дыхания.
  */
 
 export const UNIT_SPRITE_W = 128;
@@ -12,35 +11,19 @@ export const UNIT_SPRITE_H = 160;
 export const UNIT_FOOT_Y = 146; // единая линия стоп внутри холста 128×160
 
 /**
- * Единая таблица соответствия ключей спрайтов и файлов PNG с прозрачным фоном.
+ * Единая таблица соответствия ключей статичных спрайтов и PNG-файлов.
  */
 export const SPRITE_PATHS = {
   warrior: 'assets/sprites/warrior.png',
-  warrior_attack: 'assets/sprites/warrior_attack.png',
   healer: 'assets/sprites/healer.png',
-  healer_cast: 'assets/sprites/healer_cast.png',
   archer: 'assets/sprites/archer.png',
-  archer_attack: 'assets/sprites/archer_attack.png',
   buffer: 'assets/sprites/buffer.png',
-  buffer_cast: 'assets/sprites/buffer_cast.png',
   support_buff: 'assets/sprites/support_buff.png',
   support_debuff: 'assets/sprites/support_debuff.png',
   enemy_wolf: 'assets/sprites/enemy_wolf.png',
   enemy_bandit: 'assets/sprites/enemy_bandit.png',
   enemy_guard: 'assets/sprites/enemy_guard.png',
-  enemy_guard_attack: 'assets/sprites/enemy_guard_attack.png',
   enemy_cultist: 'assets/sprites/enemy_cultist.png',
-};
-
-/**
- * Дополнительные боевые позы (удар, выстрел, каст) для живой смены спрайта во время действия.
- */
-export const ACTION_SPRITE_MAP = {
-  warrior: { attack: 'warrior_attack' },
-  healer: { cast: 'healer_cast' },
-  archer: { attack: 'archer_attack' },
-  buffer: { cast: 'buffer_cast' },
-  enemy_guard: { attack: 'enemy_guard_attack' },
 };
 
 /**
@@ -74,19 +57,14 @@ export const UNIT_SPRITE_ID_MAP = {
  */
 export const SPRITE_TARGET_HEIGHT_SCALE = {
   warrior: 1.08,
-  warrior_attack: 1.05,
   healer: 1.04,
-  healer_cast: 1.12,
   archer: 1.06,
-  archer_attack: 1.08,
   buffer: 1.12,
-  buffer_cast: 1.16,
   support_buff: 0.82,
   support_debuff: 0.8,
   enemy_wolf: 0.78,
   enemy_bandit: 0.98,
-  enemy_guard: 1.14,
-  enemy_guard_attack: 1.18,
+  enemy_guard: 1.12,
   enemy_cultist: 1.02,
 };
 
@@ -2446,28 +2424,16 @@ function getCached(key, builder) {
   };
 }
 
-export const SPRITE_ANIM_FPS = 10;
-
-export function quantizeAnimTime(timeSec) {
-  return Math.floor(Math.max(0, timeSec) * SPRITE_ANIM_FPS) / SPRITE_ANIM_FPS;
-}
-
-const DEG = Math.PI / 180;
-let layerCompositeScratch = null;
-
-function getScratchCanvas(slot, w, h) {
+function getScratchCanvas(w, h) {
   const iw = Math.max(1, Math.ceil(w));
   const ih = Math.max(1, Math.ceil(h));
-  let cur = slot === 'flash' ? hitFlashScratch : layerCompositeScratch;
-  if (!cur) {
-    cur = createOffscreen(iw, ih);
-  } else if (cur.c.width < iw || cur.c.height < ih) {
-    cur.c.width = Math.max(cur.c.width, iw);
-    cur.c.height = Math.max(cur.c.height, ih);
+  if (!hitFlashScratch) {
+    hitFlashScratch = createOffscreen(iw, ih);
+  } else if (hitFlashScratch.c.width < iw || hitFlashScratch.c.height < ih) {
+    hitFlashScratch.c.width = Math.max(hitFlashScratch.c.width, iw);
+    hitFlashScratch.c.height = Math.max(hitFlashScratch.c.height, ih);
   }
-  if (slot === 'flash') hitFlashScratch = cur;
-  else layerCompositeScratch = cur;
-  const { c, ctx } = cur;
+  const { c, ctx } = hitFlashScratch;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -2477,11 +2443,11 @@ function getScratchCanvas(slot, w, h) {
   return { c, ctx, iw, ih };
 }
 
-function drawTintedFromScratch(targetCtx, sprite, drawX, drawY, w, h, color, alpha) {
-  const { c, ctx, iw, ih } = getScratchCanvas('flash', w, h);
+function drawHitFlash(targetCtx, sprite, drawX, drawY, w, h, alpha) {
+  const { c, ctx, iw, ih } = getScratchCanvas(w, h);
   ctx.drawImage(sprite, 0, 0, iw, ih);
   ctx.globalCompositeOperation = 'source-atop';
-  ctx.fillStyle = color;
+  ctx.fillStyle = '#fff9e6';
   ctx.fillRect(0, 0, iw, ih);
   ctx.globalCompositeOperation = 'source-over';
 
@@ -2491,10 +2457,6 @@ function drawTintedFromScratch(targetCtx, sprite, drawX, drawY, w, h, color, alp
   targetCtx.imageSmoothingQuality = 'high';
   targetCtx.drawImage(c, 0, 0, iw, ih, drawX, drawY, w, h);
   targetCtx.restore();
-}
-
-function drawHitFlash(targetCtx, sprite, drawX, drawY, w, h, alpha) {
-  drawTintedFromScratch(targetCtx, sprite, drawX, drawY, w, h, '#fff9e6', alpha);
 }
 
 /**
@@ -2719,86 +2681,7 @@ function trimTransparentImage(img) {
   };
 }
 
-/**
- * Дискретные 10 FPS позы цельного тела (idle, move, attack, cast, hit, death)
- * в духе предрендеренной 2D-анимации конца 90-х (Heroes of Might and Magic III).
- */
-export function getLayeredPoseTransforms(animState, phase, idHash = 0) {
-  const f = Math.max(0, Math.floor(phase));
-  const idleShift = ((f + (idHash % 4)) % 4 + 4) % 4;
 
-  const base = {
-    bodyX: 0,
-    bodyY: 0,
-    bodyRot: 0,
-    torsoX: 0,
-    torsoY: 0,
-    torsoRot: 0,
-    headX: 0,
-    headY: 0,
-    headRot: 0,
-    socketDX: 0,
-    socketDY: 0,
-  };
-
-  if (animState === 'move') {
-    const frames = [
-      { ...base, bodyX: 0, bodyY: 0, bodyRot: 2 * DEG, socketDX: 1, socketDY: -1 },
-      { ...base, bodyX: 1, bodyY: -4, bodyRot: 4 * DEG, socketDX: 2, socketDY: -2 },
-      { ...base, bodyX: 1, bodyY: -5, bodyRot: 3 * DEG, socketDX: 1, socketDY: -2 },
-      { ...base, bodyX: 0, bodyY: 0, bodyRot: 1 * DEG, socketDX: 0, socketDY: 0 },
-    ];
-    return frames[f % 4];
-  }
-
-  if (animState === 'attack') {
-    const frames = [
-      base,
-      { ...base, bodyX: -2, bodyY: 0, bodyRot: -4 * DEG, socketDX: -2, socketDY: -1 },
-      { ...base, bodyX: 4, bodyY: -1, bodyRot: 6 * DEG, socketDX: 3, socketDY: -1 },
-      { ...base, bodyX: 1, bodyY: 0, bodyRot: 2 * DEG, socketDX: 1, socketDY: 0 },
-    ];
-    return frames[Math.min(3, f)];
-  }
-
-  if (animState === 'cast') {
-    const frames = [
-      { ...base, bodyX: 0, bodyY: -1, bodyRot: -1 * DEG, socketDY: -2 },
-      { ...base, bodyX: -1, bodyY: -3, bodyRot: -4 * DEG, socketDX: -1, socketDY: -4 },
-      { ...base, bodyX: 2, bodyY: -2, bodyRot: 4 * DEG, socketDX: 2, socketDY: -2 },
-      { ...base, bodyX: 0, bodyY: -1, bodyRot: 1 * DEG, socketDY: -1 },
-    ];
-    return frames[Math.min(3, f)];
-  }
-
-  if (animState === 'hit') {
-    const frames = [
-      { ...base, bodyX: -5, bodyY: 0, bodyRot: -10 * DEG, socketDX: -2, socketDY: 1 },
-      { ...base, bodyX: -2, bodyY: 0, bodyRot: -4 * DEG, socketDX: -1, socketDY: 0 },
-      { ...base, bodyX: -0.5, bodyY: 0, bodyRot: -1 * DEG, socketDX: 0, socketDY: 0 },
-    ];
-    return frames[Math.min(2, f)];
-  }
-
-  if (animState === 'death') {
-    const frames = [
-      { ...base, bodyX: -3, bodyY: 0, bodyRot: -14 * DEG },
-      { ...base, bodyX: -7, bodyY: 1, bodyRot: -34 * DEG },
-      { ...base, bodyX: -11, bodyY: 3, bodyRot: -58 * DEG },
-      { ...base, bodyX: -14, bodyY: 5, bodyRot: -78 * DEG },
-    ];
-    return frames[Math.min(3, f)];
-  }
-
-  // idle (4 дискретные фазы лёгкого дыхания корпуса и сокетов)
-  const idleFrames = [
-    { ...base, bodyY: 0, socketDY: 0 },
-    { ...base, bodyY: -1, bodyRot: -0.6 * DEG, socketDY: -1 },
-    { ...base, bodyY: -2, bodyRot: 0, socketDY: -2 },
-    { ...base, bodyY: -1, bodyRot: 0.6 * DEG, socketDY: -1 },
-  ];
-  return idleFrames[idleShift];
-}
 
 let pendingFlushScheduled = false;
 const pendingFlushKeys = new Set();
@@ -2835,8 +2718,6 @@ function flushPendingPortraits(loadedKey) {
 
 // Единый кэш загруженных PNG по URL (чтобы никогда не грузить один файл дважды)
 const urlSpriteCache = new Map(); // url -> entry
-const knownBodyFiles = new Set();
-let bodyManifestLoaded = false;
 
 function loadImageByUrl(url, notifyKey = '*') {
   if (!url || typeof Image === 'undefined' || typeof document === 'undefined') return null;
@@ -2891,877 +2772,90 @@ function ensureExternalSprite(key) {
   return ready;
 }
 
-// =====================================================================
-//  ЛЁГКАЯ 2.5D-СИСТЕМА ЦЕЛЬНЫХ ТЕЛ, ДВУХ СОКЕТОВ, ОРУЖИЯ И МАУНТОВ
-// =====================================================================
-
-export const BODY_STAND_PATHS = {
-  heavy: 'assets/sprites/bodies/heavy_stand.png',
-  light: 'assets/sprites/bodies/light_stand.png',
-  robe: 'assets/sprites/bodies/robe_stand.png',
-};
-
-export const BODY_MOUNT_PATHS = {
-  heavy: 'assets/sprites/bodies/heavy_mount.png',
-  light: 'assets/sprites/bodies/light_mount.png',
-  robe: 'assets/sprites/bodies/robe_mount.png',
-};
-
-// Совместимые алиасы на случай внешних ссылок
-export const BODY_UNARMED_PATHS = BODY_STAND_PATHS;
-export const ARMOR_PATHS = BODY_STAND_PATHS;
-
-// Запасные цельные PNG героев (с головой!), если безоружный bodies/<type>_*.png ещё не добавлен
-const BODY_FALLBACK_SPRITE_KEYS = {
-  heavy: 'warrior',
-  light: 'archer',
-  robe: 'buffer',
-};
-
-export const WEAPON_PATHS = {
-  sword: 'assets/sprites/weapons/sword.png',
-  axe: 'assets/sprites/weapons/axe.png',
-  dagger: 'assets/sprites/weapons/dagger.png',
-  bow: 'assets/sprites/weapons/bow.png',
-  staff: 'assets/sprites/weapons/staff_blue.png',
-  staff_green: 'assets/sprites/weapons/staff_green.png',
-  staff_blue: 'assets/sprites/weapons/staff_blue.png',
-  shield: 'assets/sprites/weapons/shield.png',
-  tome: 'assets/sprites/weapons/tome.png',
-};
-
-export const OFFHAND_PATHS = {
-  shield: 'assets/sprites/weapons/shield.png',
-  sword: 'assets/sprites/weapons/sword.png',
-  axe: 'assets/sprites/weapons/axe.png',
-  dagger: 'assets/sprites/weapons/dagger.png',
-  tome: 'assets/sprites/weapons/tome.png',
-};
-
-export const MOUNT_PATHS = {
-  horse: 'assets/sprites/mounts/horse.png',
-  wolf: 'assets/sprites/mounts/wolf.png',
-  bear: 'assets/sprites/mounts/bear.png',
-};
-
-// Две нормализованные точки крепления (сокеты) на каждом архетипе цельного тела
-export const BODY_SOCKETS = {
-  heavy: { mainHand: { x: 0.78, y: 0.44 }, offHand: { x: 0.22, y: 0.46 }, riderCropRatio: 0.64 },
-  light: { mainHand: { x: 0.76, y: 0.44 }, offHand: { x: 0.22, y: 0.47 }, riderCropRatio: 0.64 },
-  robe: { mainHand: { x: 0.8, y: 0.43 }, offHand: { x: 0.2, y: 0.45 }, riderCropRatio: 0.66 },
-};
-
-export const ARMOR_META = BODY_SOCKETS;
-export const HERO_SOCKET_META = {
-  warrior: BODY_SOCKETS.heavy,
-  archer: BODY_SOCKETS.light,
-  healer: BODY_SOCKETS.robe,
-  buffer: BODY_SOCKETS.robe,
-};
-
-export const WEAPON_META = {
-  sword: { gripOffset: { x: 0.5, y: 0.8 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: 0.44, heightRatio: 0.62 },
-  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: 0.28, heightRatio: 0.62 },
-  dagger: { gripOffset: { x: 0.5, y: 0.76 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: 0.68, heightRatio: 0.4 },
-  bow: { gripOffset: { x: 0.28, y: 0.5 }, tipOffset: { x: 0.9, y: 0.5 }, baseAngle: 0.0, heightRatio: 0.68 },
-  staff: { gripOffset: { x: 0.5, y: 0.58 }, tipOffset: { x: 0.5, y: 0.11 }, baseAngle: 0.08, heightRatio: 0.84 },
-};
-
-export const OFFHAND_META = {
-  shield: { gripOffset: { x: 0.5, y: 0.5 }, tipOffset: { x: 0.5, y: 0.5 }, baseAngle: -0.06, heightRatio: 0.42 },
-  sword: { gripOffset: { x: 0.5, y: 0.82 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: -0.46, heightRatio: 0.56 },
-  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: -0.42, heightRatio: 0.56 },
-  dagger: { gripOffset: { x: 0.5, y: 0.78 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: -0.52, heightRatio: 0.36 },
-  tome: { gripOffset: { x: 0.68, y: 0.58 }, tipOffset: { x: 0.5, y: 0.28 }, baseAngle: -0.1, heightRatio: 0.28 },
-};
-
-export const MOUNT_META = {
-  horse: { saddleOffset: { x: 0.4, y: 0.49 }, targetHeightScale: 1.02, riderCropRatio: 0.62 },
-  wolf: { saddleOffset: { x: 0.42, y: 0.46 }, targetHeightScale: 0.86, riderCropRatio: 0.62 },
-  bear: { saddleOffset: { x: 0.39, y: 0.4 }, targetHeightScale: 0.96, riderCropRatio: 0.6 },
-};
-
-const modularProceduralCache = new Map();
-
-function ensureModularSprite(cacheKey, path) {
-  if (!path) return null;
-  // Для optional bodies/* грузим только файлы, перечисленные в assets/sprites/bodies/manifest.json (0 ошибок 404 в консоли!)
-  if (path.startsWith('assets/sprites/bodies/') && !knownBodyFiles.has(path)) {
-    return null;
-  }
-  return loadImageByUrl(path, cacheKey);
-}
-
-function loadBodyManifestOnce() {
-  if (bodyManifestLoaded || typeof fetch !== 'function') return;
-  bodyManifestLoaded = true;
-  fetch('assets/sprites/bodies/manifest.json')
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (!data || !Array.isArray(data.available)) return;
-      for (const name of data.available) {
-        if (typeof name === 'string' && name.endsWith('.png')) {
-          const full = name.startsWith('assets/') ? name : `assets/sprites/bodies/${name}`;
-          knownBodyFiles.add(full);
-          loadImageByUrl(full, '*');
-        }
-      }
-      if (knownBodyFiles.size > 0) flushPendingPortraits('*');
-    })
-    .catch(() => {
-      // ignore offline/test environment
-    });
-}
-
-// ---------- Процедурные fallback-спрайты оружия, щитов и ездовых животных ----------
-
-function bakeWeaponSword() {
-  const { c, ctx } = createOffscreen(96, 96);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  // Клинок
-  const bg = linGrad(ctx, 24, 72, 82, 12, [
-    [0, '#8d969d'],
-    [0.45, '#e8eef2'],
-    [0.6, '#b6c0c7'],
-    [1, '#ffffff'],
-  ]);
-  ctx.fillStyle = bg;
-  ctx.strokeStyle = '#252629';
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(28, 62);
-  ctx.lineTo(79, 10);
-  ctx.lineTo(86, 17);
-  ctx.lineTo(35, 69);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Дол клинка
-  ctx.strokeStyle = 'rgba(58, 66, 74, 0.55)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(36, 61);
-  ctx.lineTo(72, 24);
-  ctx.stroke();
-  // Гарда
-  const gg = linGrad(ctx, 18, 56, 46, 74, [
-    [0, '#f3d072'],
-    [0.5, '#b8882d'],
-    [1, '#6f4e18'],
-  ]);
-  ctx.fillStyle = gg;
-  ctx.strokeStyle = '#2b200d';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(20, 52);
-  ctx.lineTo(44, 76);
-  ctx.lineTo(39, 81);
-  ctx.lineTo(15, 57);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Рукоять и навершие
-  ctx.strokeStyle = '#5a3a22';
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(27, 68);
-  ctx.lineTo(15, 81);
-  ctx.stroke();
-  ctx.fillStyle = '#d9ad4e';
-  ctx.strokeStyle = '#2b200d';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.arc(13, 83, 5.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  return c;
-}
-
-function bakeWeaponAxe() {
-  const { c, ctx } = createOffscreen(96, 108);
-  // Древко
-  const sg = linGrad(ctx, 22, 92, 66, 18, [
-    [0, '#3e2718'],
-    [0.5, '#7a5130'],
-    [1, '#4c301c'],
-  ]);
-  ctx.strokeStyle = sg;
-  ctx.lineWidth = 8.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(24, 96);
-  ctx.lineTo(66, 16);
-  ctx.stroke();
-  ctx.strokeStyle = '#22150c';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-  // Топорище (двойное полулунное лезвие)
-  const ag = linGrad(ctx, 42, 10, 88, 44, [
-    [0, '#e5ebf0'],
-    [0.45, '#9ea7ae'],
-    [1, '#586066'],
-  ]);
-  ctx.fillStyle = ag;
-  ctx.strokeStyle = '#202226';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(56, 18);
-  ctx.quadraticCurveTo(80, 12, 87, 34);
-  ctx.quadraticCurveTo(82, 50, 62, 46);
-  ctx.lineTo(48, 34);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Острая светлая кромка
-  ctx.strokeStyle = '#f5fbff';
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(76, 16);
-  ctx.quadraticCurveTo(86, 30, 77, 45);
-  ctx.stroke();
-  // Бронзовая обмотка
-  ctx.fillStyle = '#c4973c';
-  ctx.strokeStyle = '#2b200d';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(45, 22, 16, 16, 3);
-  ctx.fill();
-  ctx.stroke();
-  return c;
-}
-
-function bakeWeaponDagger() {
-  const { c, ctx } = createOffscreen(72, 72);
-  const bg = linGrad(ctx, 20, 50, 62, 10, [
-    [0, '#8d969d'],
-    [0.5, '#f0f5f7'],
-    [1, '#aeb8bf'],
-  ]);
-  ctx.fillStyle = bg;
-  ctx.strokeStyle = '#202326';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(22, 42);
-  ctx.lineTo(63, 11);
-  ctx.lineTo(31, 51);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#c99b3b';
-  ctx.beginPath();
-  ctx.moveTo(15, 39);
-  ctx.lineTo(34, 57);
-  ctx.lineTo(30, 61);
-  ctx.lineTo(11, 43);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = '#4e331f';
-  ctx.lineWidth = 6;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(21, 50);
-  ctx.lineTo(11, 61);
-  ctx.stroke();
-  return c;
-}
-
-function bakeWeaponBow() {
-  const { c, ctx } = createOffscreen(80, 128);
-  // Тетива
-  ctx.strokeStyle = '#e8dfc5';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(30, 10);
-  ctx.lineTo(24, 64);
-  ctx.lineTo(30, 118);
-  ctx.stroke();
-  // Дуга лука
-  const bg = linGrad(ctx, 26, 64, 62, 64, [
-    [0, '#4d2f18'],
-    [0.5, '#9e6b3b'],
-    [1, '#613c1d'],
-  ]);
-  ctx.strokeStyle = bg;
-  ctx.lineWidth = 7.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(30, 10);
-  ctx.bezierCurveTo(64, 24, 66, 52, 45, 64);
-  ctx.bezierCurveTo(66, 76, 64, 104, 30, 118);
-  ctx.stroke();
-  ctx.strokeStyle = '#241509';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  // Кожаная обмотка хвата
-  ctx.fillStyle = '#5c3c22';
-  ctx.beginPath();
-  ctx.roundRect(40, 56, 10, 16, 3);
-  ctx.fill();
-  // Заложенная стрела
-  ctx.strokeStyle = '#825834';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(24, 64);
-  ctx.lineTo(70, 64);
-  ctx.stroke();
-  ctx.fillStyle = '#dfe6ea';
-  ctx.beginPath();
-  ctx.moveTo(76, 64);
-  ctx.lineTo(66, 59.5);
-  ctx.lineTo(66, 68.5);
-  ctx.closePath();
-  ctx.fill();
-  return c;
-}
-
-function bakeWeaponStaff() {
-  const { c, ctx } = createOffscreen(64, 136);
-  // Древко
-  const sg = linGrad(ctx, 28, 0, 36, 0, [
-    [0, '#855c37'],
-    [0.45, '#593b21'],
-    [1, '#301f12'],
-  ]);
-  ctx.fillStyle = sg;
-  ctx.strokeStyle = '#1f140b';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(28.5, 24, 7, 106, 3);
-  ctx.fill();
-  ctx.stroke();
-  // Золотая оправа
-  ctx.fillStyle = '#d9ad4e';
-  ctx.strokeStyle = '#33240d';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(22, 26);
-  ctx.quadraticCurveTo(15, 14, 24, 6);
-  ctx.lineTo(32, 16);
-  ctx.lineTo(40, 6);
-  ctx.quadraticCurveTo(49, 14, 42, 26);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Светящаяся сфера/кристалл
-  const og = radGrad(ctx, 30, 11, 2, 13, [
-    [0, '#ffffff'],
-    [0.38, '#7ad0ff'],
-    [0.8, '#3675d4'],
-    [1, 'rgba(54,117,212,0)'],
-  ]);
-  ctx.fillStyle = og;
-  ctx.beginPath();
-  ctx.arc(32, 12, 13, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#c8eeff';
-  ctx.beginPath();
-  ctx.arc(32, 12, 5.5, 0, Math.PI * 2);
-  ctx.fill();
-  return c;
-}
-
-function bakeOffhandShield() {
-  const { c, ctx } = createOffscreen(72, 84);
-  const sg = linGrad(ctx, 10, 10, 62, 74, [
-    [0, '#b5bdc4'],
-    [0.4, '#6d757c'],
-    [1, '#363b40'],
-  ]);
-  ctx.fillStyle = sg;
-  ctx.strokeStyle = '#d9ad4e';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(12, 12);
-  ctx.lineTo(60, 12);
-  ctx.quadraticCurveTo(62, 52, 36, 76);
-  ctx.quadraticCurveTo(10, 52, 12, 12);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = '#25211a';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  // Крест герба
-  ctx.fillStyle = '#e0b756';
-  ctx.fillRect(32, 20, 8, 40);
-  ctx.fillRect(20, 32, 32, 8);
-  return c;
-}
-
-function bakeOffhandTome() {
-  const { c, ctx } = createOffscreen(56, 62);
-  ctx.fillStyle = '#5c2d38';
-  ctx.strokeStyle = '#d4a84c';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.roundRect(10, 10, 36, 44, 4);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#efe5ca';
-  ctx.fillRect(14, 14, 28, 3);
-  ctx.fillStyle = '#7ac6ff';
-  ctx.beginPath();
-  ctx.arc(28, 33, 6.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#f2ca6b';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-  return c;
-}
-
-function bakeMountQuadruped(kind) {
-  const { c, ctx } = createOffscreen(180, 130);
-  const palettes = {
-    horse: { body: ['#8c6240', '#5f3f26', '#332013'], mane: '#21150e', leg: '#3d2818', saddle: '#7c2b26', trim: '#e0b34c' },
-    wolf: { body: ['#8d9299', '#5a5f66', '#2e3136'], mane: '#c4cad1', leg: '#3f434a', saddle: '#5c3c24', trim: '#c7a454' },
-    bear: { body: ['#6e4a32', '#472e1e', '#26180f'], mane: '#382214', leg: '#2e1d12', saddle: '#4c5938', trim: '#cfa74e' },
-  };
-  const pal = palettes[kind] || palettes.horse;
-  const isBear = kind === 'bear';
-  const isWolf = kind === 'wolf';
-
-  // Дальние ноги
-  ctx.strokeStyle = pal.leg;
-  ctx.lineWidth = isBear ? 18 : isWolf ? 11 : 12;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(56, 78);
-  ctx.lineTo(48, 118);
-  ctx.moveTo(118, 76);
-  ctx.lineTo(126, 118);
-  ctx.stroke();
-
-  // Хвост
-  ctx.strokeStyle = pal.mane;
-  ctx.lineWidth = isWolf ? 13 : isBear ? 10 : 11;
-  ctx.beginPath();
-  if (isWolf) {
-    ctx.moveTo(42, 62);
-    ctx.quadraticCurveTo(14, 72, 16, 86);
-  } else if (isBear) {
-    ctx.moveTo(40, 62);
-    ctx.lineTo(34, 68);
-  } else {
-    ctx.moveTo(44, 60);
-    ctx.quadraticCurveTo(22, 76, 26, 104);
-  }
-  ctx.stroke();
-
-  // Туловище
-  const bg = radGrad(ctx, 84, 52, 10, 62, [
-    [0, pal.body[0]],
-    [0.55, pal.body[1]],
-    [1, pal.body[2]],
-  ]);
-  ctx.fillStyle = bg;
-  ctx.strokeStyle = '#1b1410';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.ellipse(86, 62, isBear ? 50 : 48, isBear ? 30 : isWolf ? 21 : 24, -0.05, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Грива / загривок
-  if (isWolf || isBear) {
-    ctx.fillStyle = pal.mane;
-    ctx.beginPath();
-    ctx.ellipse(116, 48, isBear ? 22 : 18, isBear ? 18 : 14, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Шея и голова (смотрит вправо)
-  ctx.fillStyle = bg;
-  ctx.strokeStyle = '#1b1410';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  if (isWolf) {
-    ctx.moveTo(116, 44);
-    ctx.lineTo(144, 30);
-    ctx.lineTo(168, 42);
-    ctx.lineTo(164, 52);
-    ctx.lineTo(136, 56);
-    ctx.closePath();
-  } else if (isBear) {
-    ctx.moveTo(116, 36);
-    ctx.quadraticCurveTo(142, 24, 158, 44);
-    ctx.quadraticCurveTo(154, 62, 126, 64);
-    ctx.closePath();
-  } else {
-    ctx.moveTo(116, 48);
-    ctx.quadraticCurveTo(126, 16, 140, 12);
-    ctx.lineTo(164, 34);
-    ctx.lineTo(156, 44);
-    ctx.lineTo(136, 34);
-    ctx.quadraticCurveTo(136, 58, 120, 68);
-    ctx.closePath();
-  }
-  ctx.fill();
-  ctx.stroke();
-
-  // Ухо и глаз
-  ctx.fillStyle = pal.mane;
-  ctx.beginPath();
-  if (isWolf) {
-    ctx.moveTo(136, 30);
-    ctx.lineTo(142, 16);
-    ctx.lineTo(149, 30);
-  } else if (isBear) {
-    ctx.arc(138, 28, 7, 0, Math.PI * 2);
-  } else {
-    ctx.moveTo(135, 16);
-    ctx.lineTo(141, 4);
-    ctx.lineTo(145, 16);
-  }
-  ctx.fill();
-  ctx.fillStyle = '#f5d47a';
-  ctx.beginPath();
-  ctx.arc(isWolf ? 148 : isBear ? 146 : 146, isWolf ? 39 : isBear ? 40 : 25, 2.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Ближние ноги
-  ctx.strokeStyle = pal.body[1];
-  ctx.lineWidth = isBear ? 18 : isWolf ? 11 : 12;
-  ctx.beginPath();
-  ctx.moveTo(64, 78);
-  ctx.lineTo(60, 120);
-  ctx.moveTo(110, 78);
-  ctx.lineTo(118, 120);
-  ctx.stroke();
-  ctx.strokeStyle = '#1b1410';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Седло и попона
-  ctx.fillStyle = pal.saddle;
-  ctx.strokeStyle = pal.trim;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.roundRect(66, isBear ? 33 : isWolf ? 40 : 38, 40, 26, 7);
-  ctx.fill();
-  ctx.stroke();
-
-  // Уздечка/повод
-  ctx.strokeStyle = pal.trim;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(isWolf ? 158 : isBear ? 152 : 158, isWolf ? 46 : isBear ? 50 : 38);
-  ctx.quadraticCurveTo(130, 56, 102, 46);
-  ctx.stroke();
-  return c;
-}
-
-function getWeaponSpriteBundle(weaponType, unit = null) {
-  if (!weaponType || !WEAPON_META[weaponType]) return null;
-  let pathKey = weaponType;
-  if (weaponType === 'staff') {
-    const isGreen = unit?.role === 'healer';
-    pathKey = isGreen ? 'staff_green' : 'staff_blue';
-  }
-  const ext = ensureModularSprite(`weapon_${pathKey}`, WEAPON_PATHS[pathKey] || WEAPON_PATHS[weaponType]);
-  if (ext) return { sprite: ext.sprite, meta: WEAPON_META[weaponType], isExternal: true };
-
-  const key = `proc_weapon_${weaponType}`;
-  if (!modularProceduralCache.has(key)) {
-    const baked =
-      weaponType === 'axe'
-        ? bakeWeaponAxe()
-        : weaponType === 'dagger'
-          ? bakeWeaponDagger()
-          : weaponType === 'bow'
-            ? bakeWeaponBow()
-            : weaponType === 'staff'
-              ? bakeWeaponStaff()
-              : bakeWeaponSword();
-    modularProceduralCache.set(key, baked);
-  }
-  return { sprite: modularProceduralCache.get(key), meta: WEAPON_META[weaponType], isExternal: false };
-}
-
-function getOffhandSpriteBundle(itemType) {
-  if (!itemType || !OFFHAND_META[itemType]) return null;
-  const ext = ensureModularSprite(`offhand_${itemType}`, OFFHAND_PATHS[itemType]);
-  if (ext) return { sprite: ext.sprite, meta: OFFHAND_META[itemType], isExternal: true };
-
-  const key = `proc_offhand_${itemType}`;
-  if (!modularProceduralCache.has(key)) {
-    const baked =
-      itemType === 'dagger'
-        ? bakeWeaponDagger()
-        : itemType === 'sword'
-          ? bakeWeaponSword()
-          : itemType === 'axe'
-            ? bakeWeaponAxe()
-            : itemType === 'tome'
-              ? bakeOffhandTome()
-              : bakeOffhandShield();
-    modularProceduralCache.set(key, baked);
-  }
-  return { sprite: modularProceduralCache.get(key), meta: OFFHAND_META[itemType], isExternal: false };
-}
-
-function getMountSpriteBundle(mountType) {
-  if (!mountType || !MOUNT_META[mountType]) return null;
-  const ext = ensureModularSprite(`mount_${mountType}`, MOUNT_PATHS[mountType]);
-  if (ext) return { sprite: ext.sprite, meta: MOUNT_META[mountType], isExternal: true };
-
-  const key = `proc_mount_${mountType}`;
-  if (!modularProceduralCache.has(key)) {
-    modularProceduralCache.set(key, bakeMountQuadruped(mountType));
-  }
-  return { sprite: modularProceduralCache.get(key), meta: MOUNT_META[mountType], isExternal: false };
-}
-
 /**
- * 4-фазный цикл анимации ездового животного на 10 FPS и смещение седла.
+ * Статичная иконка-заглушка для стрелка, если archer.png ещё загружается или отсутствует.
  */
-export function getMountPoseTransforms(animState, phase, idHash = 0) {
-  const f = Math.max(0, Math.floor(phase));
-  const idx = animState === 'idle' ? (f + (idHash % 4)) % 4 : f % 4;
-  if (animState === 'move') {
-    const frames = [
-      { x: 0, y: 0, rot: 2 * DEG, saddleDX: 0, saddleDY: 0 },
-      { x: 2, y: -5, rot: 4.5 * DEG, saddleDX: 1, saddleDY: -5 },
-      { x: 2, y: -6, rot: 2 * DEG, saddleDX: 1, saddleDY: -6 },
-      { x: 0, y: -1, rot: -1.5 * DEG, saddleDX: 0, saddleDY: -1 },
-    ];
-    return frames[idx];
-  }
-  if (animState === 'attack') {
-    const frames = [
-      { x: 0, y: 0, rot: 0, saddleDX: 0, saddleDY: 0 },
-      { x: -2, y: -2, rot: -4 * DEG, saddleDX: -2, saddleDY: -2 },
-      { x: 4, y: -3, rot: 5 * DEG, saddleDX: 4, saddleDY: -3 },
-      { x: 1, y: 0, rot: 1 * DEG, saddleDX: 1, saddleDY: 0 },
-    ];
-    return frames[Math.min(3, f)];
-  }
-  const idleFrames = [
-    { x: 0, y: 0, rot: 0, saddleDX: 0, saddleDY: 0 },
-    { x: 0, y: -1, rot: 0.4 * DEG, saddleDX: 0, saddleDY: -1 },
-    { x: 0, y: -2, rot: 0, saddleDX: 0, saddleDY: -2 },
-    { x: 0, y: -1, rot: -0.4 * DEG, saddleDX: 0, saddleDY: -1 },
-  ];
-  return idleFrames[idx];
-}
-
-/**
- * Дискретные 4-фазные анимации оружия (10 FPS) для sword, axe, dagger (+ dual dagger), bow и staff.
- */
-export function getWeaponPoseTransforms(weaponType, offHandType, animState, phase) {
-  const f = Math.max(0, Math.min(3, Math.floor(phase)));
-  const out = {
-    mainAngle: 0,
-    mainDX: 0,
-    mainDY: 0,
-    offAngle: 0,
-    offDX: 0,
-    offDY: 0,
-    torsoExtraRot: 0,
-    drawGlow: 0,
-    bowPull: 0,
-  };
-
-  if (animState === 'attack') {
-    if (weaponType === 'sword') {
-      // -55° вверх-назад -> +65° вперёд со вспышкой в tipOffset -> возврат
-      const frames = [
-        { mainAngle: 0, mainDX: 0, mainDY: 0 },
-        { mainAngle: -55 * DEG, mainDX: -5, mainDY: -6 },
-        { mainAngle: 65 * DEG, mainDX: 9, mainDY: 2 },
-        { mainAngle: 14 * DEG, mainDX: 2, mainDY: 0 },
-      ];
-      Object.assign(out, frames[f]);
-    } else if (weaponType === 'axe') {
-      // -85° тяжёлый замах + -12° отклон торса -> +78° рубящий удар -> возврат
-      const frames = [
-        { mainAngle: 0, mainDX: 0, mainDY: 0, torsoExtraRot: 0 },
-        { mainAngle: -85 * DEG, mainDX: -6, mainDY: -10, torsoExtraRot: -12 * DEG },
-        { mainAngle: 78 * DEG, mainDX: 12, mainDY: 5, torsoExtraRot: 12 * DEG },
-        { mainAngle: 18 * DEG, mainDX: 3, mainDY: 1, torsoExtraRot: 2 * DEG },
-      ];
-      Object.assign(out, frames[f]);
-    } else if (weaponType === 'dagger') {
-      const dual = offHandType === 'dagger';
-      const frames = [
-        { mainAngle: 0, mainDX: 0, mainDY: 0, offAngle: 0, offDX: 0, offDY: 0 },
-        { mainAngle: -18 * DEG, mainDX: -4, mainDY: 2, offAngle: -12 * DEG, offDX: -2, offDY: 2 },
-        // При парных кинжалах на фазе 3 (индекс 2) идёт встречный укол из offHand!
-        { mainAngle: 18 * DEG, mainDX: 13, mainDY: -1, offAngle: dual ? 24 * DEG : 0, offDX: dual ? 14 : 0, offDY: dual ? -2 : 0 },
-        { mainAngle: 4 * DEG, mainDX: 3, mainDY: 0, offAngle: 0, offDX: 0, offDY: 0 },
-      ];
-      Object.assign(out, frames[f]);
-    } else if (weaponType === 'bow') {
-      // Разворот боком, натяжение на фазе 2 (индекс 1), выпуск на фазе 3 (индекс 2)
-      const frames = [
-        { mainAngle: -4 * DEG, mainDX: 4, mainDY: -2, bowPull: 0 },
-        { mainAngle: 0, mainDX: 6, mainDY: -3, bowPull: 1 },
-        { mainAngle: -2 * DEG, mainDX: 4, mainDY: -3, bowPull: 0.15 },
-        { mainAngle: 0, mainDX: 1, mainDY: -1, bowPull: 0 },
-      ];
-      Object.assign(out, frames[f]);
-    } else if (weaponType === 'staff') {
-      const frames = [
-        { mainAngle: -10 * DEG, mainDX: 0, mainDY: -4, drawGlow: 0.35 },
-        { mainAngle: -16 * DEG, mainDX: -2, mainDY: -8, drawGlow: 1.0 },
-        { mainAngle: 28 * DEG, mainDX: 8, mainDY: -3, drawGlow: 0.85 },
-        { mainAngle: 6 * DEG, mainDX: 2, mainDY: -1, drawGlow: 0.2 },
-      ];
-      Object.assign(out, frames[f]);
-    }
-  } else if (animState === 'cast' && weaponType === 'staff') {
-    const frames = [
-      { mainAngle: -8 * DEG, mainDX: 0, mainDY: -5, drawGlow: 0.45 },
-      { mainAngle: -18 * DEG, mainDX: -2, mainDY: -9, drawGlow: 1.0 },
-      { mainAngle: 32 * DEG, mainDX: 9, mainDY: -4, drawGlow: 0.9 },
-      { mainAngle: 4 * DEG, mainDX: 2, mainDY: -1, drawGlow: 0.25 },
-    ];
-    Object.assign(out, frames[f]);
-  }
-  return out;
-}
-
-export function computeSocketWorldPoints(drawX, drawY, w, h, p, archetype = 'heavy') {
-  const sMeta = BODY_SOCKETS[archetype] || HERO_SOCKET_META[archetype] || BODY_SOCKETS.heavy;
-  const socketDX = p?.socketDX || 0;
-  const socketDY = p?.socketDY || 0;
-  return {
-    mainHand: {
-      x: drawX + w * sMeta.mainHand.x + socketDX,
-      y: drawY + h * sMeta.mainHand.y + socketDY,
-    },
-    offHand: {
-      x: drawX + w * sMeta.offHand.x + socketDX * 0.7,
-      y: drawY + h * sMeta.offHand.y + socketDY * 0.8,
-    },
-  };
-}
-
-/**
- * Вычисляет мировую точку наконечника оружия/посоха/лука (tipOffset) для точного старта
- * стрел, рунических сфер и вспышек удара (с учётом отражения по горизонтали и маунта).
- */
-export function getUnitTipWorldOffset(unit, drawSize, animState = 'idle', animPhase = 0, facing = 1) {
-  const wt = unit?.mainHand?.weaponType;
-  if (!wt || !WEAPON_META[wt]) {
-    return { dx: facing * drawSize * 0.24, dy: -drawSize * 0.56 };
-  }
-  const bundle = resolveHeroBodyBundle(unit, animState === 'cast' ? 'cast' : 'idle');
-  const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
-  const idHash = hashStr(unit.id || unit.sourceHeroId || unit.name);
-  const lp = getLayeredPoseTransforms(animState, animPhase, idHash);
-  const wp = getWeaponPoseTransforms(wt, unit?.offHand?.itemType, animState, animPhase);
-  const archetype = normalizeBodyArchetype(unit?.armor?.armorType, unit?.role);
-  const drawX = -w * anchorXRatio;
-  const drawY = -h * footRatio;
-  const sockets = computeSocketWorldPoints(drawX, drawY, w, h, lp, archetype);
-  const wMeta = WEAPON_META[wt];
-  const wb = getWeaponSpriteBundle(wt, unit);
-  const wh = h * wMeta.heightRatio;
-  const ww = wb ? wh * (wb.sprite.width / wb.sprite.height) : wh * 0.6;
-  const vx = (wMeta.tipOffset.x - wMeta.gripOffset.x) * ww;
-  const vy = (wMeta.tipOffset.y - wMeta.gripOffset.y) * wh;
-  const ang = wMeta.baseAngle + wp.mainAngle;
-  const rx = vx * Math.cos(ang) - vy * Math.sin(ang);
-  const ry = vx * Math.sin(ang) + vy * Math.cos(ang);
-
-  let riderShiftX = 0;
-  let riderShiftY = 0;
-  const mountType = unit?.mount?.mountType;
-  const mountBundle = mountType ? getMountSpriteBundle(mountType) : null;
-  if (mountBundle && MOUNT_META[mountType]) {
-    const mMeta = mountBundle.meta;
-    const mh = drawSize * mMeta.targetHeightScale;
-    const mw = mh * (mountBundle.sprite.width / mountBundle.sprite.height);
-    const mpLag = getMountPoseTransforms(animState, Math.max(0, animPhase - 1), idHash);
-    const riderCropRatio = bundle.isUnarmedBody ? 1 : mMeta.riderCropRatio;
-    riderShiftX = mpLag.saddleDX - (0.5 - mMeta.saddleOffset.x) * mw;
-    riderShiftY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - riderCropRatio) * 0.56 + mpLag.saddleDY;
-  }
-
-  const localX = riderShiftX + sockets.mainHand.x + wp.mainDX + rx;
-  const localY = riderShiftY + sockets.mainHand.y + wp.mainDY + ry;
-  const bodyRot = lp.bodyRot || 0;
-  const rotX = bodyRot ? localX * Math.cos(bodyRot) - localY * Math.sin(bodyRot) : localX;
-  const rotY = bodyRot ? localX * Math.sin(bodyRot) + localY * Math.cos(bodyRot) : localY;
-
-  return {
-    dx: facing * (lp.bodyX + rotX),
-    dy: lp.bodyY + rotY,
-  };
-}
-
-function drawAttachedItem(ctx, bundle, anchor, extraAngle, extraDX, extraDY, refHeight, drawGlow = 0, glowColor = '#78c8ff', bowPull = 0) {
-  if (!bundle || !bundle.sprite || !bundle.sprite.width || !bundle.sprite.height) return;
-  const { sprite, meta } = bundle;
-  const ih = refHeight * meta.heightRatio;
-  const iw = ih * (sprite.width / sprite.height);
-  const gx = meta.gripOffset.x * iw;
-  const gy = meta.gripOffset.y * ih;
-  const ang = (meta.baseAngle || 0) + (extraAngle || 0);
-
+function bakeArcherFallback(tier = 0) {
+  const { c, ctx } = createOffscreen(UNIT_SPRITE_W, UNIT_SPRITE_H);
   ctx.save();
-  ctx.translate(anchor.x + (extraDX || 0), anchor.y + (extraDY || 0));
-  if (ang) ctx.rotate(ang);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(sprite, -gx, -gy, iw, ih);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  // Натянутая стрела на луке в фазе прицеливания (bowPull > 0.25)
-  if (bowPull > 0.25) {
-    const pullShift = bowPull * iw * 0.26;
-    const shaftY = 0;
-    ctx.strokeStyle = '#d9c08c';
-    ctx.lineWidth = Math.max(1.6, refHeight * 0.022);
-    ctx.beginPath();
-    ctx.moveTo(-pullShift, shaftY);
-    ctx.lineTo(iw * 0.78 - pullShift * 0.35, shaftY);
-    ctx.stroke();
-    // Наконечник стрелы
-    const tipX = iw * 0.84 - pullShift * 0.35;
-    ctx.fillStyle = '#e8eef5';
-    ctx.beginPath();
-    ctx.moveTo(tipX + 4, shaftY);
-    ctx.lineTo(tipX - 4, shaftY - 3);
-    ctx.lineTo(tipX - 4, shaftY + 3);
-    ctx.closePath();
-    ctx.fill();
-  }
+  const cloakColor = tier >= 3 ? '#2c5c40' : tier >= 1 ? '#396b47' : '#4a6b48';
+  ctx.fillStyle = cloakColor;
+  ctx.strokeStyle = '#141a13';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(46, 56);
+  ctx.lineTo(78, 56);
+  ctx.lineTo(86, 128);
+  ctx.lineTo(36, 128);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
 
-  if (drawGlow > 0.05 && meta.tipOffset) {
-    const tx = meta.tipOffset.x * iw - gx;
-    const ty = meta.tipOffset.y * ih - gy;
-    const gr = Math.max(12, ih * 0.28 * (0.7 + drawGlow * 0.5));
-    const gg = radGrad(ctx, tx, ty, 2, gr, [
-      [0, '#ffffff'],
-      [0.4, glowColor],
-      [1, 'rgba(0,0,0,0)'],
-    ]);
-    ctx.globalAlpha = Math.min(1, drawGlow * 0.92);
-    ctx.fillStyle = gg;
-    ctx.beginPath();
-    ctx.arc(tx, ty, gr, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.fillStyle = '#4a3524';
+  ctx.fillRect(48, 108, 12, 36);
+  ctx.fillRect(66, 108, 12, 36);
+  ctx.strokeRect(48, 108, 12, 36);
+  ctx.strokeRect(66, 108, 12, 36);
+
+  ctx.fillStyle = '#7c5334';
+  ctx.beginPath();
+  ctx.roundRect(45, 58, 36, 52, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#3b2818';
+  ctx.fillRect(45, 88, 36, 8);
+  ctx.fillStyle = '#dfb860';
+  ctx.fillRect(59, 87, 8, 10);
+
+  ctx.fillStyle = '#e0b892';
+  ctx.beginPath();
+  ctx.arc(63, 44, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = cloakColor;
+  ctx.beginPath();
+  ctx.arc(62, 41, 14, Math.PI * 0.92, Math.PI * 2.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#9c6e3d';
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.arc(76, 80, 32, -Math.PI * 0.44, Math.PI * 0.44);
+  ctx.stroke();
+  ctx.strokeStyle = '#e5e0cf';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(81, 49);
+  ctx.lineTo(81, 111);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#d4b882';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(64, 80);
+  ctx.lineTo(114, 80);
+  ctx.stroke();
+  ctx.fillStyle = '#e8eef5';
+  ctx.beginPath();
+  ctx.moveTo(120, 80);
+  ctx.lineTo(110, 75);
+  ctx.lineTo(110, 85);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.restore();
+  return c;
 }
 
 export function preloadExternalSprites() {
-  loadBodyManifestOnce();
   for (const key of Object.keys(SPRITE_PATHS)) {
     ensureExternalSprite(key);
-  }
-  const seenUrls = new Set();
-  for (const [k, p] of Object.entries(WEAPON_PATHS)) {
-    if (seenUrls.has(p)) continue;
-    seenUrls.add(p);
-    ensureModularSprite(`weapon_${k}`, p);
-  }
-  for (const [k, p] of Object.entries(MOUNT_PATHS)) {
-    if (seenUrls.has(p)) continue;
-    seenUrls.add(p);
-    ensureModularSprite(`mount_${k}`, p);
   }
 }
 
@@ -3806,6 +2900,9 @@ function getProceduralUnitSpriteBundle(unit) {
     unit.role === 'buffer'
   ) {
     const tier = getTierIndex(unit);
+    if (unit.role === 'archer') {
+      return getCached(`hero_archer_${tier}`, () => bakeArcherFallback(tier));
+    }
     const role = unit.role === 'healer' || unit.role === 'buffer' ? unit.role : 'warrior';
     return getCached(`hero_${role}_${tier}`, () =>
       role === 'healer' ? bakeHealer(tier) : role === 'buffer' ? bakeBuffer(tier) : bakeWarrior(tier)
@@ -3834,6 +2931,7 @@ export function prebakeSprites() {
     getCached(`hero_warrior_${t}`, () => bakeWarrior(t));
     getCached(`hero_healer_${t}`, () => bakeHealer(t));
     getCached(`hero_buffer_${t}`, () => bakeBuffer(t));
+    getCached(`hero_archer_${t}`, () => bakeArcherFallback(t));
   }
   getCached('sup_buff', () => bakeSupportBuff());
   getCached('sup_debuff', () => bakeSupportDebuff());
@@ -3854,31 +2952,13 @@ export function prebakeSprites() {
   getCached('forest_cluster', () => bakeForestCluster());
 }
 
-export function getUnitSpriteBundle(unit, pose = 'idle') {
+export function getUnitSpriteBundle(unit) {
   const baseKey = resolveUnitSpriteKey(unit);
-  const actionKey = pose && pose !== 'idle' ? ACTION_SPRITE_MAP[baseKey]?.[pose] : null;
-  if (actionKey) {
-    const actionExt = ensureExternalSprite(actionKey);
-    if (actionExt) {
-      return {
-        sprite: actionExt.sprite,
-        shadow: actionExt.shadow,
-        layers: actionExt.layers,
-        flash: null,
-        isExternal: true,
-        spriteKey: actionKey,
-        anchorXRatio: actionExt.anchorXRatio,
-        anchorYRatio: actionExt.anchorYRatio,
-      };
-    }
-  }
-
   const external = ensureExternalSprite(baseKey);
   if (external) {
     return {
       sprite: external.sprite,
       shadow: external.shadow,
-      layers: external.layers,
       flash: null,
       isExternal: true,
       spriteKey: baseKey,
@@ -3891,7 +2971,6 @@ export function getUnitSpriteBundle(unit, pose = 'idle') {
   return {
     sprite: proc.sprite,
     shadow: proc.shadow,
-    layers: null,
     flash: proc.flash,
     isExternal: false,
     spriteKey: baseKey,
@@ -3955,354 +3034,59 @@ function getUnitDrawDims(unit, bundle, drawSize) {
 }
 
 /**
- * Проход 2 (или вспомогательный вызов): длинная косая тень вправо-вниз
- * от источника света сверху-слева + мягкая контактная тень под стопами.
+ * Аккуратная статичная контактная тень под стопами юнита на центре гекса.
  */
 export function drawUnitShadow(ctx, unit, footX, footY, drawSize, opts = {}) {
-  const bundle = getUnitSpriteBundle(unit, opts.pose || 'idle');
-  const { shadow } = bundle;
-  const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
-  const facing = opts.facing ?? (unit.team === 'enemy' ? -1 : 1);
-  const idHash = hashStr(unit.id || unit.sourceHeroId || unit.name);
-  const animState = opts.animState || 'idle';
-  const lp =
-    opts.animPhase !== undefined
-      ? getLayeredPoseTransforms(animState, opts.animPhase, idHash)
-      : { bodyX: 0, bodyY: 0, bodyRot: 0 };
-  const lift = (opts.offsetY || 0) + lp.bodyY;
-  const liftFade = Math.max(0.4, 1 + lift * 0.015);
-  const shadowAlpha = opts.alpha ?? 1;
-  const totalTilt = (opts.tilt || 0) + lp.bodyRot;
+  const alpha = opts.alpha ?? 1;
+  const isSupport = unit?.unitKind === 'support';
+  const rx = drawSize * (isSupport ? 0.28 : 0.34);
+  const ry = drawSize * (isSupport ? 0.095 : 0.115);
 
   ctx.save();
-  ctx.translate(footX + (opts.offsetX || 0) + facing * lp.bodyX, footY);
-
-  // Косая тень силуэта по земле (строго вправо-вниз от солнца сверху-слева)
-  ctx.save();
-  ctx.globalAlpha = 0.28 * liftFade * shadowAlpha;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  // Проекция: стопы на (0,0), верхушка смещается вправо (+x) и вниз (+y)
-  ctx.transform(1, 0, -0.58, -0.24, 0, 0);
-  ctx.scale(facing * (opts.scaleX || 1), opts.scaleY || 1);
-  if (totalTilt) ctx.rotate(totalTilt);
-  ctx.drawImage(shadow, -w * anchorXRatio, -h * footRatio, w, h);
-  ctx.restore();
-
-  // Мягкая контактная тень прямо под стопами (шире для всадников)
-  const isMounted = Boolean(unit.mount?.mountType);
-  const shadowRx = w * (isMounted ? 0.56 : 0.42);
-  const shadowRy = Math.max(4.5, h * (isMounted ? 0.13 : 0.1));
-  ctx.globalAlpha = shadowAlpha;
-  const cg = ctx.createRadialGradient(0, 0, w * 0.06, 0, 0, shadowRx);
-  cg.addColorStop(0, `rgba(10, 14, 9, ${0.52 * liftFade})`);
-  cg.addColorStop(0.65, `rgba(12, 16, 10, ${0.22 * liftFade})`);
-  cg.addColorStop(1, 'rgba(12, 16, 10, 0)');
-  ctx.fillStyle = cg;
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.44));
+  ctx.fillStyle = '#0e130c';
   ctx.beginPath();
-  ctx.ellipse(2, 1, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+  ctx.ellipse(footX, footY, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
-
   ctx.restore();
 }
 
 /**
- * Отрисовывает 3 перекрывающихся слоя PNG-спрайта (низ, торс+руки, голова) с иерархическим
- * вращением вокруг пояса и шеи для живой спрайтовой анимации в духе HoMM3.
+ * Отрисовывает юнита как один цельный статичный 2D-спрайт, выровненный
+ * нижней точкой опоры строго на центре гекса (без нарезки, костей и дыхания).
  */
-function getDefaultArmorForRole(role) {
-  if (role === 'archer') return 'light';
-  if (role === 'healer' || role === 'buffer') return 'robe';
-  return 'heavy';
-}
+export function drawUnitSprite(ctx, unit, x, y, drawSize, _timeSec = 0, opts = {}) {
+  const bundle = getUnitSpriteBundle(unit);
+  const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
+  const facing = opts.facing ?? (unit?.team === 'enemy' ? -1 : 1);
+  const footY = opts.anchorFeet ? y : y + (opts.shadowY ?? h * 0.28);
+  const alpha = opts.alpha ?? 1;
+  const hitFlash = opts.hitFlash || 0;
 
-function normalizeBodyArchetype(raw, role) {
-  if (raw === 'heavy' || raw === 'light' || raw === 'robe') return raw;
-  if (raw === 'plate') return 'heavy';
-  if (raw === 'leather') return 'light';
-  if (raw === 'cleric_robe' || raw === 'mage_robe') return 'robe';
-  return getDefaultArmorForRole(role);
-}
-
-/**
- * Простая 4-слойная сборка юнита на арене (без нарезки тела на 9 частей):
- * 1) маунт (если надет, от копыт/лап на центре гекса);
- * 2) дальний сокет offHand (оружие или щит в защитной позиции);
- * 3) цельный спрайт тела героя (пешком или в седле маунта);
- * 4) ближний сокет mainHand с активным оружием.
- */
-function drawHeroSimpleAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash) {
-  const isHero =
-    unit?.unitKind === 'hero' ||
-    unit?.role === 'warrior' ||
-    unit?.role === 'healer' ||
-    unit?.role === 'archer' ||
-    unit?.role === 'buffer';
-  const mainWeaponType = isHero ? unit?.mainHand?.weaponType || null : null;
-  const offHandType = isHero ? unit?.offHand?.itemType || null : null;
-  const mountType = isHero ? unit?.mount?.mountType || null : null;
-  const archetype = isHero ? normalizeBodyArchetype(unit?.armor?.armorType, unit?.role) : 'heavy';
-  const socketsMeta = BODY_SOCKETS[archetype] || BODY_SOCKETS.heavy;
+  if (!opts.skipShadow) {
+    drawUnitShadow(ctx, unit, x, footY, drawSize, { alpha });
+  }
 
   const drawX = -w * anchorXRatio;
   const drawY = -h * footRatio;
 
-  const mountBundle = mountType ? getMountSpriteBundle(mountType) : null;
-  let riderShiftX = 0;
-  let riderShiftY = 0;
-  let riderCropRatio = 1;
-
-  // Слой 1: маунт (от точки опоры на центре гекса)
-  if (mountBundle) {
-    const mMeta = mountBundle.meta;
-    const mh = drawSize * mMeta.targetHeightScale;
-    const mw = mh * (mountBundle.sprite.width / mountBundle.sprite.height);
-    const mp = getMountPoseTransforms(animState, animPhase, idHash);
-    const mpLag = getMountPoseTransforms(animState, Math.max(0, animPhase - 1), idHash);
-    riderCropRatio = bundle.isUnarmedBody ? 1 : mMeta.riderCropRatio;
-    riderShiftX = mpLag.saddleDX - (0.5 - mMeta.saddleOffset.x) * mw;
-    riderShiftY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - riderCropRatio) * 0.56 + mpLag.saddleDY;
-
-    ctx.save();
-    ctx.translate(mp.x, mp.y);
-    if (mp.rot) ctx.rotate(mp.rot);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(mountBundle.sprite, -mw * 0.5, -mh, mw, mh);
-    ctx.restore();
-  }
-
-  const wp = mainWeaponType ? getWeaponPoseTransforms(mainWeaponType, offHandType, animState, animPhase) : null;
-  const socketDX = lp.socketDX || 0;
-  const socketDY = lp.socketDY || 0;
-
-  ctx.save();
-  if (riderShiftX || riderShiftY) ctx.translate(riderShiftX, riderShiftY);
-
-  const sockets = {
-    mainHand: {
-      x: drawX + w * socketsMeta.mainHand.x + socketDX,
-      y: drawY + h * socketsMeta.mainHand.y + socketDY,
-    },
-    offHand: {
-      x: drawX + w * socketsMeta.offHand.x + socketDX * 0.7,
-      y: drawY + h * socketsMeta.offHand.y + socketDY * 0.8,
-    },
-  };
-
-  // Рисуем оверлей оружия/щита всегда для безоружного тела, либо если выбран конкретный предмет
-  const showWeaponOverlay = isHero && Boolean(bundle.isUnarmedBody || mainWeaponType || offHandType);
-
-  // Слой 2: дальний сокет offHand (оружие или щит в защитной позиции)
-  if (showWeaponOverlay && offHandType) {
-    const ohBundle = getOffhandSpriteBundle(offHandType);
-    drawAttachedItem(
-      ctx,
-      ohBundle,
-      sockets.offHand,
-      wp?.offAngle || 0,
-      wp?.offDX || 0,
-      wp?.offDY || 0,
-      h
-    );
-  }
-
-  // Слой 3: цельный спрайт тела героя (на центре гекса или в седле маунта)
-  if (riderCropRatio < 1 && bundle.sprite?.height > 0) {
-    const sw = bundle.sprite.width;
-    const sh = Math.max(1, Math.round(bundle.sprite.height * riderCropRatio));
-    ctx.drawImage(bundle.sprite, 0, 0, sw, sh, drawX, drawY, w, h * riderCropRatio);
-  } else {
-    ctx.drawImage(bundle.sprite, drawX, drawY, w, h);
-  }
-
-  // Слой 4: ближний сокет mainHand с активным оружием
-  if (showWeaponOverlay && mainWeaponType) {
-    const wBundle = getWeaponSpriteBundle(mainWeaponType, unit);
-    const glowColor = unit.role === 'healer' ? '#70f2a8' : '#7ac8ff';
-    drawAttachedItem(
-      ctx,
-      wBundle,
-      sockets.mainHand,
-      wp?.mainAngle || 0,
-      wp?.mainDX || 0,
-      wp?.mainDY || 0,
-      h,
-      wp?.drawGlow || 0,
-      glowColor,
-      wp?.bowPull || 0
-    );
-  }
-
-  ctx.restore();
-}
-
-function resolveHeroBodyBundle(unit, pose = 'idle') {
-  const archetype = normalizeBodyArchetype(unit?.armor?.armorType, unit?.role);
-  const isMounted = Boolean(unit?.mount?.mountType);
-
-  // 1) Приоритет: безоружное цельное тело assets/sprites/bodies/<archetype>_(mount|stand).png
-  const bodyPath = isMounted ? BODY_MOUNT_PATHS[archetype] : BODY_STAND_PATHS[archetype];
-  const bodyReady = ensureModularSprite(`body_${archetype}_${isMounted ? 'mount' : 'stand'}`, bodyPath);
-  if (bodyReady) {
-    return {
-      sprite: bodyReady.sprite,
-      shadow: bodyReady.shadow,
-      flash: null,
-      isExternal: true,
-      isUnarmedBody: true,
-      spriteKey: `${archetype}_${isMounted ? 'mount' : 'stand'}`,
-      anchorXRatio: bodyReady.anchorXRatio,
-      anchorYRatio: bodyReady.anchorYRatio,
-    };
-  }
-
-  // 2) Fallback на уже загруженный цельный PNG героя (если выбрана другая броня — показываем подходящий архетип)
-  const defaultRoleArch = getDefaultArmorForRole(unit?.role);
-  const fallbackKey =
-    archetype !== defaultRoleArch
-      ? BODY_FALLBACK_SPRITE_KEYS[archetype] || resolveUnitSpriteKey(unit)
-      : resolveUnitSpriteKey(unit);
-  const actionKey = pose && pose !== 'idle' ? ACTION_SPRITE_MAP[fallbackKey]?.[pose] : null;
-  if (actionKey) {
-    const actionExt = ensureExternalSprite(actionKey);
-    if (actionExt) {
-      return {
-        sprite: actionExt.sprite,
-        shadow: actionExt.shadow,
-        flash: null,
-        isExternal: true,
-        isUnarmedBody: false,
-        spriteKey: actionKey,
-        anchorXRatio: actionExt.anchorXRatio,
-        anchorYRatio: actionExt.anchorYRatio,
-      };
-    }
-  }
-  const ext = ensureExternalSprite(fallbackKey);
-  if (ext) {
-    return {
-      sprite: ext.sprite,
-      shadow: ext.shadow,
-      flash: null,
-      isExternal: true,
-      isUnarmedBody: false,
-      spriteKey: fallbackKey,
-      anchorXRatio: ext.anchorXRatio,
-      anchorYRatio: ext.anchorYRatio,
-    };
-  }
-
-  // 3) Процедурный fallback
-  const proc = getProceduralUnitSpriteBundle(unit);
-  return {
-    sprite: proc.sprite,
-    shadow: proc.shadow,
-    flash: proc.flash,
-    isExternal: false,
-    isUnarmedBody: false,
-    spriteKey: fallbackKey,
-    anchorXRatio: 0.5,
-    anchorYRatio: UNIT_FOOT_Y / UNIT_SPRITE_H,
-  };
-}
-
-/**
- * Отрисовывает цельный 2.5D-спрайт (или 4-слойную сборку героя с маунтом, offHand и mainHand)
- * на частоте 10 FPS в стиле Heroes of Might and Magic III.
- */
-export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}) {
-  const isHero =
-    unit?.unitKind === 'hero' ||
-    unit?.role === 'warrior' ||
-    unit?.role === 'healer' ||
-    unit?.role === 'archer' ||
-    unit?.role === 'buffer';
-
-  const bundle = isHero
-    ? resolveHeroBodyBundle(unit, opts.pose || 'idle')
-    : getUnitSpriteBundle(unit, opts.pose || 'idle');
-
-  const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
-  const idHash = hashStr(unit.id || unit.sourceHeroId || unit.name);
-  const facing = opts.facing ?? (unit.team === 'enemy' ? -1 : 1);
-
-  const qTime = quantizeAnimTime(timeSec);
-  const animState = opts.animState || 'idle';
-  const animPhase = opts.animPhase !== undefined ? opts.animPhase : Math.floor(qTime * 3.5);
-  const lp =
-    opts.noBreath && animState === 'idle'
-      ? { bodyX: 0, bodyY: 0, bodyRot: 0, socketDX: 0, socketDY: 0 }
-      : getLayeredPoseTransforms(animState, animPhase, idHash);
-
-  const footY = opts.anchorFeet ? y : y + (opts.shadowY ?? h * 0.28);
-  const scaleX = opts.scaleX ?? 1;
-  const scaleY = opts.scaleY ?? 1;
-  const totalTilt = (opts.tilt ?? 0) + lp.bodyRot;
-  const offsetX = (opts.offsetX || 0) + facing * lp.bodyX;
-  const offsetY = (opts.offsetY || 0) + lp.bodyY;
-  const alpha = opts.alpha ?? 1;
-  const hitFlash = opts.hitFlash || 0;
-  const darken = opts.darken || 0;
-
-  if (!opts.skipShadow) {
-    drawUnitShadow(ctx, unit, x, footY, drawSize, {
-      facing,
-      pose: opts.pose || 'idle',
-      offsetX,
-      offsetY,
-      scaleX,
-      scaleY,
-      tilt: totalTilt,
-      alpha,
-    });
-  }
-
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.translate(x + offsetX, footY + offsetY);
-  ctx.scale(facing, 1);
-  if (totalTilt) ctx.rotate(totalTilt);
-  ctx.scale(scaleX, scaleY);
+  ctx.translate(x, footY);
+  if (facing < 0) ctx.scale(-1, 1);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bundle.sprite, drawX, drawY, w, h);
 
-  const hasTint = hitFlash > 0 || darken > 0;
-  if (hasTint) {
-    const padX = Math.ceil(w * 0.65 + 48);
-    const padTop = Math.ceil(h * 0.8 + 48);
-    const padBot = 24;
-    const cw = Math.ceil(w + padX * 2);
-    const ch = Math.ceil(h + padTop + padBot);
-    const { c: comp, ctx: compCtx } = getScratchCanvas('layer', cw, ch);
-    compCtx.save();
-    compCtx.translate(padX + w * anchorXRatio, padTop + h * footRatio);
-    drawHeroSimpleAssembly(compCtx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
-    compCtx.restore();
-
-    if (darken > 0) {
-      compCtx.globalCompositeOperation = 'source-atop';
-      compCtx.fillStyle = `rgba(12, 10, 10, ${Math.min(0.75, darken)})`;
-      compCtx.fillRect(0, 0, cw, ch);
-      compCtx.globalCompositeOperation = 'source-over';
-    }
-    if (hitFlash > 0) {
-      compCtx.globalCompositeOperation = 'source-atop';
-      compCtx.fillStyle = `rgba(255, 250, 232, ${Math.min(0.95, hitFlash)})`;
-      compCtx.fillRect(0, 0, cw, ch);
-      compCtx.globalCompositeOperation = 'source-over';
-    }
-    ctx.drawImage(comp, 0, 0, cw, ch, -padX - w * anchorXRatio, -padTop - h * footRatio, cw, ch);
-  } else {
-    drawHeroSimpleAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
+  if (hitFlash > 0) {
+    drawHitFlash(ctx, bundle.sprite, drawX, drawY, w, h, hitFlash);
   }
-
   ctx.restore();
 }
 
 /**
- * Карточка портрета героя в Таверне: тот же цельный PNG-спрайт (и оружие/маунт)
- * на живописном фоне с мягкой виньеткой и золотой рамкой.
+ * Карточка портрета героя в Таверне: статичный цельный PNG-спрайт (или заглушка)
+ * на живописном фоне с золотой рамкой.
  */
 export function drawHeroPortraitSprite(canvas, hero) {
   if (!canvas || !hero) return;
@@ -4335,14 +3119,11 @@ export function drawHeroPortraitSprite(canvas, hero) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(0, h - 8, w, 8);
 
-  const drawSize = hero.mount?.mountType ? Math.min(w, h) * 0.46 : Math.min(w, h) * 0.8;
+  const drawSize = Math.min(w, h) * 0.82;
   drawUnitSprite(ctx, { ...hero, unitKind: 'hero', team: 'ally' }, w / 2, h - Math.max(4, h * 0.05), drawSize, 0, {
     anchorFeet: true,
     skipShadow: true,
-    noBreath: true,
     facing: 1,
-    animState: 'idle',
-    animPhase: 0,
   });
 
   const anyLoading = [...urlSpriteCache.values()].some((e) => e.status === 'loading');
@@ -4352,7 +3133,6 @@ export function drawHeroPortraitSprite(canvas, hero) {
     pendingPortraits.delete(canvas);
   }
 
-  // Gold inner frame
   ctx.strokeStyle = 'rgba(226, 184, 88, 0.52)';
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, w - 2, h - 2);
