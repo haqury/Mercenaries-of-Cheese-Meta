@@ -1,4 +1,12 @@
-import { MAX_ACTIVE_SQUAD, MAX_EXTRACT_SLOTS, OBJECT_TYPES, SUPPORT_UNIT_TYPES } from './logic/constants.js';
+import {
+  MAX_ACTIVE_SQUAD,
+  MAX_EXPEDITION_UNITS,
+  MAX_EXTRACT_SLOTS,
+  OBJECT_TYPES,
+  ROLES,
+  ROLE_IDS,
+  SUPPORT_UNIT_TYPES,
+} from './logic/constants.js';
 import {
   buildBattleSummary,
   createBattleState,
@@ -12,7 +20,7 @@ import {
   runEnemyAiTurn,
 } from './logic/battle.js';
 import { calcSquadPower } from './logic/formulas.js';
-import { createRandomRecruit } from './logic/heroes.js';
+import { createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
 import { createExpedition, getTileMoveCost } from './logic/mapGen.js';
 import {
   assignHeroToCastle,
@@ -37,6 +45,7 @@ import {
   allocateHeroPerk,
   createEmptyCreatureReserve,
   resolveStartingSpecUnits,
+  setHeroVisualSlot,
   updateHeroPerkOption,
 } from './state.js';
 import {
@@ -45,8 +54,9 @@ import {
   isCombatAnimating,
   prebakeSprites,
 } from './render.js';
+import { drawHeroPortraitSprite } from './sprites.js';
 import { renderBattleView } from './ui/battleView.js';
-import { openConfirmModal, showToast } from './ui/dom.js';
+import { openConfirmModal, openHireHeroModal, showToast } from './ui/dom.js';
 import { renderMapView } from './ui/mapView.js';
 import { renderSummaryView } from './ui/summaryView.js';
 import { getHirePrice, getSlotPrice, renderTavernView } from './ui/tavernView.js';
@@ -450,7 +460,7 @@ const actions = {
       ids.splice(idx, 1);
     } else {
       if (ids.length >= MAX_ACTIVE_SQUAD) {
-        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} героя.`);
+        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} юнитов.`);
         return;
       }
       ids.push(heroId);
@@ -529,17 +539,35 @@ const actions = {
     render();
   },
 
-  hireHero() {
+  hireHero(roleId = null) {
     const price = getHirePrice(app.save);
     if (app.save.heroes.length >= app.save.tavernSlots || app.save.metaGold < price) return;
+
+    const availableRoles = getMissingHireRoles(app.save.heroes);
+    const hasAllRoles = availableRoles.length === ROLE_IDS.length && ROLE_IDS.every((id) => app.save.heroes.some((h) => h.role === id));
+
+    if (!roleId) {
+      sfx.click();
+      openHireHeroModal({
+        roleIds: availableRoles,
+        roles: ROLES,
+        price,
+        hasAllRoles,
+        drawPortrait: (canvas, heroPreview) => drawHeroPortraitSprite(canvas, heroPreview),
+        onSelect: (chosenRoleId) => actions.hireHero(chosenRoleId),
+      });
+      return;
+    }
+
     const avgLv =
       app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
-    const hero = createRandomRecruit(app.save.heroes, Math.max(1, avgLv - 0.3));
+    const hero = createHeroOfRole(roleId, app.save.heroes, Math.max(1, avgLv - 0.3));
+    const roleLabel = ROLES[hero.role]?.name || hero.role;
     app.save.metaGold -= price;
     app.save.heroes.push(hero);
     app.focusedHeroId = hero.id;
     sfx.coin();
-    showToast(`Нанят герой: ${hero.name} (ур. ${hero.level}).`);
+    showToast(`Нанят герой: ${hero.name} — ${roleLabel} (ур. ${hero.level}).`);
     saveProgress();
     render();
   },
@@ -565,6 +593,15 @@ const actions = {
     const item = hero.equipment[slotKey];
     hero.equipment[slotKey] = null;
     app.save.inventory.push(item);
+    sfx.click();
+    saveProgress();
+    render();
+  },
+
+  setHeroVisualEquipment(heroId, slot, value) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    setHeroVisualSlot(hero, slot, value || null);
     sfx.click();
     saveProgress();
     render();
@@ -620,7 +657,8 @@ const actions = {
     const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
     if (activeHeroes.length === 0) return;
     if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
-    const startingSpecUnits = resolveStartingSpecUnits(activeHeroes, app.save.creatureReserve, true);
+    const specCap = Math.max(0, MAX_EXPEDITION_UNITS - activeHeroes.length);
+    const startingSpecUnits = resolveStartingSpecUnits(activeHeroes, app.save.creatureReserve, true, specCap);
     if (startingSpecUnits.length > 0) {
       saveProgress();
       showToast(`Из резерва в отряд переведено существ: ${startingSpecUnits.length}.`);

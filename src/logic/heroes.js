@@ -41,9 +41,20 @@ export function createStarterRoster() {
   };
 }
 
-export function createRandomRecruit(existingHeroes, avgLevel = 1) {
-  const roleId = pick(ROLE_IDS);
+export function getMissingHireRoles(existingHeroes = []) {
+  const owned = new Set(existingHeroes.map((h) => h.role));
+  const missing = ROLE_IDS.filter((id) => !owned.has(id));
+  return missing.length > 0 ? missing : [...ROLE_IDS];
+}
+
+export function createHeroOfRole(roleId, existingHeroes = [], avgLevel = 1) {
+  const validRoleId = ROLES[roleId] ? roleId : pick(getMissingHireRoles(existingHeroes));
   const avoidNames = existingHeroes.map((h) => h.name);
   const level = Math.max(1, Math.round(avgLevel));
-  return createHero(roleId, { avoidNames, level });
+  return createHero(validRoleId, { avoidNames, level });
+}
+
+export function createRandomRecruit(existingHeroes, avgLevel = 1) {
+  const roleId = pick(getMissingHireRoles(existingHeroes));
+  return createHeroOfRole(roleId, existingHeroes, avgLevel);
 }

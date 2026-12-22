@@ -3,6 +3,7 @@ import {
   BASE_SLOT_PRICE,
   ITEM_SLOTS,
   MAX_ACTIVE_SQUAD,
+  MAX_EXPEDITION_UNITS,
   ROLES,
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
@@ -17,7 +18,22 @@ import { formatItemStats, getRarityOrder } from '../logic/items.js';
 import { matchRivals } from '../logic/pvp.js';
 import { calcTavernCastlePostYield } from '../perks.js';
 import { drawHeroPortraitSprite } from '../sprites.js';
-import { getHeroSpecSlots, resolveStartingSpecUnits } from '../state.js';
+import {
+  ARMOR_LABELS,
+  ARMOR_TYPES,
+  HELMET_LABELS,
+  HELMET_TYPES,
+  MOUNT_LABELS,
+  MOUNT_TYPES,
+  OFFHAND_LABELS,
+  OFFHAND_TYPES,
+  WEAPON_LABELS,
+  WEAPON_TYPES,
+  getHeroSpecSlots,
+  isTwoHandedWeapon,
+  normalizeHeroVisualEquipment,
+  resolveStartingSpecUnits,
+} from '../state.js';
 import { esc } from './dom.js';
 import { bindPerkDrawerEvents, renderPerkDrawerHtml } from './perkPanel.js';
 
@@ -38,7 +54,8 @@ export function renderTavernView(container, app, actions) {
   if (focusedHero) app.focusedHeroId = focusedHero.id;
 
   const specSlots = getHeroSpecSlots(activeHeroes);
-  const specPreviewUnits = resolveStartingSpecUnits(activeHeroes, save.creatureReserve, false);
+  const specCap = Math.max(0, MAX_EXPEDITION_UNITS - activeHeroes.length);
+  const specPreviewUnits = resolveStartingSpecUnits(activeHeroes, save.creatureReserve, false, specCap);
   const squadPower = calcSquadPower(activeHeroes);
   const expeditionPower =
     specPreviewUnits.length > 0 ? calcSquadPower(activeHeroes, specPreviewUnits) : squadPower;
@@ -103,7 +120,7 @@ export function renderTavernView(container, app, actions) {
                 return `
                   <article class="hero-card ${isSelected ? 'selected' : ''} ${isPosted ? 'posted' : ''} ${isFocused ? 'focused' : ''}" data-hero-id="${esc(h.id)}">
                     <div class="hero-portrait-wrap">
-                      <canvas width="56" height="56" data-portrait-id="${esc(h.id)}"></canvas>
+                      <canvas width="112" height="112" style="width:56px;height:56px;" data-portrait-id="${esc(h.id)}"></canvas>
                     </div>
                     <div style="min-width:0;">
                       <div class="hero-info-top">
@@ -164,6 +181,72 @@ export function renderTavernView(container, app, actions) {
                         })
                         .join('')}
                     </div>
+                    ${(() => {
+                      normalizeHeroVisualEquipment(h);
+                      const mainWep = h.mainHand?.weaponType || '';
+                      const offItem = h.offHand?.itemType || '';
+                      const armorVal = h.armor?.armorType || '';
+                      const helmVal = h.helmet?.helmetType || '';
+                      const mountVal = h.mount?.mountType || '';
+                      const twoHanded = isTwoHandedWeapon(h.mainHand?.weaponType);
+                      return `
+                        <div class="visual-loadout-grid">
+                          <label class="visual-slot-ctrl">
+                            <span>Рука</span>
+                            <select data-visual-slot="${esc(h.id)}:mainHand">
+                              <option value="" ${mainWep === '' ? 'selected' : ''}>Нет</option>
+                              ${WEAPON_TYPES.map((wt) => {
+                                const label = WEAPON_LABELS[wt] || wt;
+                                return `<option value="${esc(wt)}" ${mainWep === wt ? 'selected' : ''}>${esc(label)}</option>`;
+                              }).join('')}
+                            </select>
+                          </label>
+                          <label class="visual-slot-ctrl ${twoHanded ? 'is-locked' : ''}">
+                            <span>Вторая</span>
+                            <select data-visual-slot="${esc(h.id)}:offHand" ${twoHanded ? 'disabled title="Занято двуручным оружием"' : ''}>
+                              ${
+                                twoHanded
+                                  ? `<option value="" selected>Двуручное</option>`
+                                  : `<option value="" ${offItem === '' ? 'selected' : ''}>Нет</option>` +
+                                    OFFHAND_TYPES.map((ot) => {
+                                      const label = OFFHAND_LABELS[ot] || ot;
+                                      return `<option value="${esc(ot)}" ${offItem === ot ? 'selected' : ''}>${esc(label)}</option>`;
+                                    }).join('')
+                              }
+                            </select>
+                          </label>
+                          <label class="visual-slot-ctrl">
+                            <span>Верхом</span>
+                            <select data-visual-slot="${esc(h.id)}:mount">
+                              <option value="" ${mountVal === '' ? 'selected' : ''}>Пеший</option>
+                              ${MOUNT_TYPES.map((mt) => {
+                                const label = MOUNT_LABELS[mt] || mt;
+                                return `<option value="${esc(mt)}" ${mountVal === mt ? 'selected' : ''}>${esc(label)}</option>`;
+                              }).join('')}
+                            </select>
+                          </label>
+                          <label class="visual-slot-ctrl">
+                            <span>Броня</span>
+                            <select data-visual-slot="${esc(h.id)}:armor">
+                              ${ARMOR_TYPES.map((at) => {
+                                const label = ARMOR_LABELS[at] || at;
+                                return `<option value="${esc(at)}" ${armorVal === at ? 'selected' : ''}>${esc(label)}</option>`;
+                              }).join('')}
+                            </select>
+                          </label>
+                          <label class="visual-slot-ctrl visual-slot-span2">
+                            <span>Шлем</span>
+                            <select data-visual-slot="${esc(h.id)}:helmet">
+                              <option value="" ${helmVal === '' ? 'selected' : ''}>Без шлема</option>
+                              ${HELMET_TYPES.map((ht) => {
+                                const label = HELMET_LABELS[ht] || ht;
+                                return `<option value="${esc(ht)}" ${helmVal === ht ? 'selected' : ''}>${esc(label)}</option>`;
+                              }).join('')}
+                            </select>
+                          </label>
+                        </div>
+                      `;
+                    })()}
                     ${isPerkOpen ? renderPerkDrawerHtml(h, 'tavern') : ''}
                   </article>
                 `;
@@ -216,7 +299,7 @@ export function renderTavernView(container, app, actions) {
             </button>
           </div>
           <button type="button" class="btn-primary" data-action="start-expedition" ${activeHeroes.length >= 1 ? '' : 'disabled'}>
-            На вылазку (${activeHeroes.length}${specPreviewUnits.length > 0 ? `+${specPreviewUnits.length}` : ''})
+            На вылазку (${activeHeroes.length}${specPreviewUnits.length > 0 ? `+${specPreviewUnits.length}` : ''}/${MAX_EXPEDITION_UNITS})
           </button>
         </div>
       </section>
@@ -405,6 +488,12 @@ export function renderTavernView(container, app, actions) {
     btn.addEventListener('click', () => {
       const [heroId, slotKey] = btn.getAttribute('data-unequip').split(':');
       actions.unequipItem(heroId, slotKey);
+    });
+  });
+  container.querySelectorAll('[data-visual-slot]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const [heroId, slot] = sel.getAttribute('data-visual-slot').split(':');
+      actions.setHeroVisualEquipment(heroId, slot, sel.value || null);
     });
   });
   container.querySelectorAll('[data-inv-filter]').forEach((btn) => {

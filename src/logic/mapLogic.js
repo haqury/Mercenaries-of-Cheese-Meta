@@ -2,6 +2,7 @@ import {
   BASE_MOVE_POINTS,
   MAP_COLS,
   MAP_ROWS,
+  MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
   MAX_SUPPORT_UNITS,
   OBJECT_TYPES,
@@ -223,9 +224,14 @@ export function moveItemToFieldLoot(expedition, itemId) {
 export function hireSupportUnit(expedition, unitTypeId, discountPct = 0, specRank = 0) {
   const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
   if (!tpl) return { ok: false, reason: 'Неизвестный юнит.' };
-  const cap = expedition.maxSupportUnits || MAX_SUPPORT_UNITS;
-  if (expedition.supportUnits.length >= cap) {
-    return { ok: false, reason: `Лимит поддержки: ${cap} слота.` };
+  const cap = expedition.maxSupportUnits ?? MAX_SUPPORT_UNITS;
+  const totalCap = Math.max(0, MAX_EXPEDITION_UNITS - (expedition.heroes?.length || 0));
+  const effectiveCap = Math.min(cap, totalCap);
+  if (expedition.supportUnits.length >= effectiveCap) {
+    return {
+      ok: false,
+      reason: `Лимит отряда на вылазку: ${MAX_EXPEDITION_UNITS} юнитов (${expedition.heroes.length} героев + ${expedition.supportUnits.length} поддержки).`,
+    };
   }
   const finalCost = Math.max(20, Math.round(tpl.cost * (1 - discountPct)));
   if (expedition.localGold < finalCost) {

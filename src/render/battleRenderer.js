@@ -10,7 +10,7 @@ import {
 import { computeHexMetrics, hexDistance, hexKey, hexToPixel } from '../logic/hex.js';
 import { getAuraColor, getAuraRadius, getRangedAffectedHexes } from '../perks.js';
 import { getCameraShakeOffset, getUnitVisual } from '../combat.js';
-import { drawUnitShadow, drawUnitSprite } from '../sprites.js';
+import { drawUnitShadow, drawUnitSprite, getUnitTipWorldOffset } from '../sprites.js';
 
 const backdropCache = new Map();
 
@@ -449,10 +449,10 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
 
   for (const item of sorted) {
     const { unit, x, footY } = item;
-    const barW = Math.max(42, Math.min(64, radius * 1.08));
-    const barH = 5.5;
+    const barW = Math.max(36, Math.min(58, radius * 1.18));
+    const barH = 5;
     const hpLabel = `${unit.hp}/${unit.maxHp}`;
-    ctx.font = 'bold 10px system-ui, sans-serif';
+    ctx.font = 'bold 9.5px system-ui, sans-serif';
     const labelW = ctx.measureText(hpLabel).width + 8;
     const boxW = Math.max(barW + 4, labelW + 2);
     const boxH = 22;
@@ -539,7 +539,33 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
 
 // ---------- Боевые VFX (сортируются по Y в Проходе 3) ----------
 
-function collectEffectDrawables(anim, m, timeSec) {
+function resolveCasterTip(battle, anim, m, spriteDrawSize, casterId, fallbackPos, fallbackYOffset) {
+  if (battle && casterId && spriteDrawSize) {
+    const caster = battle.units.find((u) => u.id === casterId);
+    if (caster) {
+      const cVis = getUnitVisual(anim, caster);
+      const cBase = hexToPixel(cVis.q ?? caster.q, cVis.r ?? caster.r, m);
+      const cFootY = cBase.y + m.radius * 0.26;
+      const cFacing = cVis.facing ?? (caster.team === 'enemy' ? -1 : 1);
+      const tip = getUnitTipWorldOffset(
+        caster,
+        spriteDrawSize,
+        cVis.animState || 'idle',
+        cVis.animPhase ?? 0,
+        cFacing
+      );
+      if (tip) {
+        return {
+          x: cBase.x + (cVis.offsetX || 0) + tip.dx,
+          y: cFootY + (cVis.lift || 0) + tip.dy,
+        };
+      }
+    }
+  }
+  return { x: fallbackPos.x, y: fallbackPos.y - fallbackYOffset };
+}
+
+function collectEffectDrawables(anim, m, timeSec, battle = null, spriteDrawSize = 0) {
   const out = [];
   for (const ef of anim.effects) {
     if (ef.age < 0) continue;
@@ -559,62 +585,306 @@ function collectEffectDrawables(anim, m, timeSec) {
           ctx.restore();
         },
       });
+    } else if (ef.type === 'footstep') {
+      const pos = hexToPixel(ef.q, ef.r, m);
+      out.push({
+        sortY: pos.y - m.radius * 0.4,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.48;
+          ctx.fillStyle = '#1b1a12';
+          ctx.beginPath();
+          ctx.ellipse(pos.x + (ef.side || 1) * 4, pos.y + m.radius * 0.26 + (ef.side || 1) * 2.5, 5.2, 2.4, ef.facing * 0.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        },
+      });
+    } else if (ef.type === 'runeCircle') {
+      const pos = hexToPixel(ef.q, ef.r, m);
+      const fade = p < 0.18 ? p / 0.18 : p > 0.78 ? (1 - p) / 0.22 : 1;
+      out.push({
+        sortY: pos.y - m.radius * 0.18,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.translate(pos.x, pos.y + m.radius * 0.25);
+          ctx.scale(1, 0.44);
+          ctx.rotate(timeSec * 2.4);
+          ctx.globalAlpha = fade * 0.88;
+          const rad = m.radius * (0.78 + 0.14 * Math.sin(p * Math.PI));
+          ctx.strokeStyle = ef.color;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad * 0.74, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Вписанная гексаграмма
+          for (let t = 0; t < 2; t++) {
+            ctx.beginPath();
+            for (let i = 0; i < 3; i++) {
+              const a = (i * Math.PI * 2) / 3 + t * (Math.PI / 3);
+              const gx = Math.cos(a) * rad * 0.74;
+              const gy = Math.sin(a) * rad * 0.74;
+              if (i === 0) ctx.moveTo(gx, gy);
+              else ctx.lineTo(gx, gy);
+            }
+            ctx.closePath();
+            ctx.stroke();
+          }
+          ctx.restore();
+        },
+      });
+    } else if (ef.type === 'charge') {
+      const pos = hexToPixel(ef.q, ef.r, m);
+      const dist = ef.startDist * (1 - p);
+      const a = ef.startAngle + p * 2.2;
+      const cx = pos.x + Math.cos(a) * dist;
+      const cy = pos.y - m.radius * 0.48 + Math.sin(a) * dist * 0.72;
+      out.push({
+        sortY: pos.y + m.radius * 0.46,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.95;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.55;
+          ctx.fillStyle = ef.color;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        },
+      });
+    } else if (ef.type === 'healPillar') {
+      const pos = hexToPixel(ef.q, ef.r, m);
+      const fade = Math.sin(p * Math.PI);
+      out.push({
+        sortY: pos.y + m.radius * 0.28,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.globalAlpha = fade * 0.52;
+          const pw = m.radius * (0.95 - p * 0.2);
+          const ph = m.radius * 3.1;
+          const grad = ctx.createLinearGradient(pos.x, pos.y + m.radius * 0.26, pos.x, pos.y - ph);
+          grad.addColorStop(0, ef.color || '#6ef2a6');
+          grad.addColorStop(0.55, ef.color || '#6ef2a6');
+          grad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(pos.x - pw / 2, pos.y + m.radius * 0.26 - ph, pw, ph);
+
+          ctx.globalAlpha = fade * 0.45;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(pos.x - pw * 0.16, pos.y + m.radius * 0.26 - ph * 0.85, pw * 0.32, ph * 0.85);
+          ctx.restore();
+        },
+      });
     } else if (ef.type === 'slash') {
       const pos = hexToPixel(ef.to.q, ef.to.r, m);
       out.push({
-        sortY: pos.y + m.radius * 0.36,
+        sortY: pos.y + m.radius * 0.42,
         draw: (ctx) => {
           ctx.save();
-          ctx.globalAlpha = Math.sin((1 - p) * Math.PI);
-          ctx.strokeStyle = ef.isSkill ? '#ffe47a' : '#fff6e6';
-          ctx.lineWidth = ef.isSkill ? 5.5 : 4;
-          ctx.beginPath();
-          const startA = ef.facing > 0 ? -Math.PI * 0.8 : -Math.PI * 0.2;
-          const endA = ef.facing > 0 ? Math.PI * 0.35 : -Math.PI * 1.35;
-          ctx.arc(pos.x, pos.y - m.radius * 0.16, m.radius * (0.58 + p * 0.35), startA, endA, ef.facing < 0);
-          ctx.stroke();
+          const a = Math.sin((1 - p) * Math.PI);
+          ctx.globalAlpha = a;
 
-          if (p < 0.55) {
-            const fp = p / 0.55;
-            ctx.fillStyle = ef.isSkill ? '#ffe994' : '#ffffff';
-            ctx.globalAlpha = (1 - fp) * 0.85;
+          if (ef.slashStyle === 'claw') {
+            // Тройной след когтей лютоволка
+            for (let c = -1; c <= 1; c++) {
+              const ox = pos.x + c * 9;
+              const oy = pos.y - m.radius * 0.34 + c * 5;
+              ctx.strokeStyle = '#ff6b61';
+              ctx.lineWidth = 4.6 * (1 - p * 0.45);
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(ox - ef.facing * 20, oy - 16);
+              ctx.quadraticCurveTo(ox + ef.facing * 4, oy - 2, ox + ef.facing * 22, oy + 18);
+              ctx.stroke();
+              ctx.strokeStyle = '#fff5f2';
+              ctx.lineWidth = 1.9 * (1 - p * 0.4);
+              ctx.stroke();
+            }
+          } else if (ef.slashStyle === 'dagger') {
+            // Быстрый узкий укол по оси цели (без широкой дуги); встречный для offHand
+            const isOff = Boolean(ef.offHandThrust);
+            const yShift = isOff ? 7 : -6;
+            const startX = pos.x - ef.facing * m.radius * 0.72;
+            const endX = pos.x + ef.facing * m.radius * (0.28 + p * 0.46);
+            const startY = pos.y - m.radius * 0.24 + yShift + (isOff ? -3 : 3);
+            const endY = pos.y - m.radius * 0.24 + yShift + (isOff ? 3 : -3);
+
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = isOff ? '#9be0ff' : ef.isSkill ? '#ffe078' : '#e6eef5';
+            ctx.lineWidth = (ef.isSkill ? 5.2 : 3.8) * (1 - p * 0.55);
             ctx.beginPath();
-            ctx.arc(pos.x, pos.y - m.radius * 0.16, m.radius * (0.28 + fp * 0.32), 0, Math.PI * 2);
-            ctx.fill();
+            ctx.moveTo(startX + (endX - startX) * p * 0.45, startY + (endY - startY) * p * 0.45);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = (ef.isSkill ? 2.4 : 1.7) * (1 - p * 0.5);
+            ctx.beginPath();
+            ctx.moveTo(startX + (endX - startX) * p * 0.62, startY + (endY - startY) * p * 0.62);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+
+            if (p < 0.65) {
+              const fp = p / 0.65;
+              const starR = m.radius * (0.2 + fp * 0.22);
+              ctx.fillStyle = isOff ? '#dff6ff' : '#ffffff';
+              ctx.globalAlpha = (1 - fp) * 0.96;
+              ctx.beginPath();
+              ctx.moveTo(endX, endY - starR);
+              ctx.lineTo(endX + starR * 0.24, endY - starR * 0.24);
+              ctx.lineTo(endX + starR, endY);
+              ctx.lineTo(endX + starR * 0.24, endY + starR * 0.24);
+              ctx.lineTo(endX, endY + starR);
+              ctx.lineTo(endX - starR * 0.24, endY + starR * 0.24);
+              ctx.lineTo(endX - starR, endY);
+              ctx.lineTo(endX - starR * 0.24, endY - starR * 0.24);
+              ctx.closePath();
+              ctx.fill();
+            }
+          } else {
+            const isHeavy = ef.slashStyle === 'heavy';
+            const startA = ef.facing > 0 ? -Math.PI * 0.92 : -Math.PI * 0.08;
+            const endA = ef.facing > 0 ? Math.PI * 0.46 : -Math.PI * 1.46;
+            const arcR = m.radius * ((isHeavy ? 0.82 : 0.68) + p * 0.46);
+
+            // Внешний цветной след клинка
+            ctx.strokeStyle = isHeavy ? '#ff7d4f' : ef.isSkill ? '#ffbe4f' : '#f2ca7e';
+            ctx.lineWidth = (isHeavy ? 13 : ef.isSkill ? 11 : 8) * (1 - p * 0.42);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y - m.radius * 0.24, arcR, startA, endA, ef.facing < 0);
+            ctx.stroke();
+
+            // Яркая белая сердцевина дуги
+            ctx.strokeStyle = ef.isSkill ? '#fff6b8' : '#ffffff';
+            ctx.lineWidth = (isHeavy ? 5.5 : ef.isSkill ? 4.8 : 3.4) * (1 - p * 0.35);
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y - m.radius * 0.24, arcR + 1, startA, endA, ef.facing < 0);
+            ctx.stroke();
+
+            if (p < 0.58) {
+              const fp = p / 0.58;
+              const starR = m.radius * ((isHeavy ? 0.46 : 0.36) + fp * 0.45);
+              ctx.fillStyle = isHeavy ? '#ffd6a1' : ef.isSkill ? '#ffe994' : '#ffffff';
+              ctx.globalAlpha = (1 - fp) * 0.94;
+              ctx.beginPath();
+              ctx.moveTo(pos.x, pos.y - m.radius * 0.24 - starR);
+              ctx.lineTo(pos.x + starR * 0.22, pos.y - m.radius * 0.24 - starR * 0.22);
+              ctx.lineTo(pos.x + starR, pos.y - m.radius * 0.24);
+              ctx.lineTo(pos.x + starR * 0.22, pos.y - m.radius * 0.24 + starR * 0.22);
+              ctx.lineTo(pos.x, pos.y - m.radius * 0.24 + starR);
+              ctx.lineTo(pos.x - starR * 0.22, pos.y - m.radius * 0.24 + starR * 0.22);
+              ctx.lineTo(pos.x - starR, pos.y - m.radius * 0.24);
+              ctx.lineTo(pos.x - starR * 0.22, pos.y - m.radius * 0.24 - starR * 0.22);
+              ctx.closePath();
+              ctx.fill();
+            }
           }
+          ctx.restore();
+        },
+      });
+    } else if (ef.type === 'spark') {
+      const pos = hexToPixel(ef.q, ef.r, m);
+      out.push({
+        sortY: pos.y + m.radius * 0.44,
+        draw: (ctx) => {
+          const sx = pos.x + ef.vx * p;
+          const sy = pos.y - m.radius * 0.24 + ef.vy * p + p * p * 26;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p * p);
+          ctx.fillStyle = ef.color || '#fff3d6';
+          ctx.beginPath();
+          ctx.arc(sx, sy, ef.size * (1 - p * 0.55), 0, Math.PI * 2);
+          ctx.fill();
           ctx.restore();
         },
       });
     } else if (ef.type === 'projectile') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
       const b = hexToPixel(ef.to.q, ef.to.r, m);
-      const px = a.x + (b.x - a.x) * p;
-      const py = a.y - m.radius * 0.26 + (b.y - a.y) * p - Math.sin(p * Math.PI) * 16;
+      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.42);
+      const endY = b.y - m.radius * 0.36;
+      const arcH = ef.arrow ? 18 : 14;
+      const px = startPt.x + (b.x - startPt.x) * p;
+      const py = startPt.y + (endY - startPt.y) * p - Math.sin(p * Math.PI) * arcH;
+      const angle = Math.atan2(endY - startPt.y - Math.cos(p * Math.PI) * Math.PI * arcH, b.x - startPt.x);
       out.push({
-        sortY: Math.max(a.y, b.y) + m.radius * 0.4,
+        sortY: Math.max(a.y, b.y) + m.radius * 0.46,
         draw: (ctx) => {
           ctx.save();
-          ctx.strokeStyle = ef.color;
-          ctx.globalAlpha = 0.65;
-          ctx.lineWidth = 3.2;
-          ctx.beginPath();
-          ctx.moveTo(px - (b.x - a.x) * 0.12, py - (b.y - a.y) * 0.12);
-          ctx.lineTo(px, py);
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-          const glow = ctx.createRadialGradient(px, py, 1, px, py, 11);
-          glow.addColorStop(0, '#ffffff');
-          glow.addColorStop(0.45, ef.color);
-          glow.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(px, py, 11, 0, Math.PI * 2);
-          ctx.fill();
+          if (ef.arrow) {
+            // Ветровой шлейф позади стрелы
+            ctx.strokeStyle = ef.isSkill ? 'rgba(255, 224, 120, 0.7)' : 'rgba(242, 232, 200, 0.52)';
+            ctx.lineWidth = ef.isSkill ? 4 : 2.2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(px - Math.cos(angle) * 42, py - Math.sin(angle) * 42);
+            ctx.lineTo(px, py);
+            ctx.stroke();
+
+            ctx.translate(px, py);
+            ctx.rotate(angle);
+            // Древко стрелы
+            ctx.strokeStyle = ef.isSkill ? '#ffe078' : '#7a5230';
+            ctx.lineWidth = ef.isSkill ? 3.2 : 2.6;
+            ctx.beginPath();
+            ctx.moveTo(-22, 0);
+            ctx.lineTo(12, 0);
+            ctx.stroke();
+
+            // Стальной/золотой наконечник
+            ctx.fillStyle = ef.isSkill ? '#fff6bd' : '#e4eaed';
+            ctx.beginPath();
+            ctx.moveTo(19, 0);
+            ctx.lineTo(9, -4.5);
+            ctx.lineTo(11, 0);
+            ctx.lineTo(9, 4.5);
+            ctx.closePath();
+            ctx.fill();
+
+            // Оперение
+            ctx.fillStyle = ef.isSkill ? '#f29f38' : '#c95c48';
+            ctx.beginPath();
+            ctx.moveTo(-22, 0);
+            ctx.lineTo(-16, -5);
+            ctx.lineTo(-12, 0);
+            ctx.lineTo(-16, 5);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = ef.color;
+            ctx.globalAlpha = 0.72;
+            ctx.lineWidth = 4.2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(px - (b.x - a.x) * 0.16, py - (b.y - a.y) * 0.16);
+            ctx.lineTo(px, py);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            const glow = ctx.createRadialGradient(px, py, 1, px, py, 14);
+            glow.addColorStop(0, '#ffffff');
+            glow.addColorStop(0.45, ef.color);
+            glow.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(px, py, 14, 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
         },
       });
     } else if (ef.type === 'beam') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
+      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.24);
       const last = ef.hexes[ef.hexes.length - 1] || ef.from;
       const b = hexToPixel(last.q, last.r, m);
       out.push({
@@ -626,7 +896,7 @@ function collectEffectDrawables(anim, m, timeSec) {
           ctx.lineWidth = 7.5 * (1 - p * 0.5);
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(a.x, a.y - m.radius * 0.24);
+          ctx.moveTo(startPt.x, startPt.y);
           ctx.lineTo(b.x, b.y - m.radius * 0.24);
           ctx.stroke();
           ctx.strokeStyle = '#ffffff';
@@ -722,6 +992,7 @@ function collectEffectDrawables(anim, m, timeSec) {
       });
     } else if (ef.type === 'tether') {
       const a = hexToPixel(ef.from.q, ef.from.r, m);
+      const startPt = resolveCasterTip(battle, anim, m, spriteDrawSize, ef.casterId, a, m.radius * 0.25);
       const b = hexToPixel(ef.to.q, ef.to.r, m);
       out.push({
         sortY: Math.max(a.y, b.y) + m.radius * 0.34,
@@ -732,8 +1003,13 @@ function collectEffectDrawables(anim, m, timeSec) {
           ctx.lineWidth = 2.4;
           ctx.setLineDash([6, 4]);
           ctx.beginPath();
-          ctx.moveTo(a.x, a.y - m.radius * 0.25);
-          ctx.quadraticCurveTo((a.x + b.x) / 2, Math.min(a.y, b.y) - m.radius * 0.95, b.x, b.y - m.radius * 0.25);
+          ctx.moveTo(startPt.x, startPt.y);
+          ctx.quadraticCurveTo(
+            (startPt.x + b.x) / 2,
+            Math.min(startPt.y, b.y - m.radius * 0.25) - m.radius * 0.72,
+            b.x,
+            b.y - m.radius * 0.25
+          );
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.restore();
@@ -955,7 +1231,7 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
   }
 
   // Prepare unit render metrics once for Passes 2, 3 & 4
-  const spriteDrawSize = m.radius * 1.9;
+  const spriteDrawSize = m.radius * 2.05;
   const unitEntries = aliveUnits.map((u) => {
     const vis = getUnitVisual(animator, u);
     const { x, y } = hexToPixel(vis.q, vis.r, m);
@@ -963,28 +1239,146 @@ export function renderBattleCanvas(ctx, width, height, battle, animator, timeSec
     return { unit: u, vis, x, footY };
   });
 
+  const corpseEntries = (animator.corpses || [])
+    .filter((c) => c.age >= 0 && c.age < c.dur)
+    .map((c) => {
+      const { x, y } = hexToPixel(c.q, c.r, m);
+      const footY = y + m.radius * 0.26;
+      return {
+        unit: c.unit,
+        x,
+        footY,
+        facing: c.facing,
+        offsetX: 0,
+        offsetY: 0,
+        tilt: 0,
+        scaleX: 1,
+        scaleY: 1,
+        animState: 'death',
+        animPhase: c.animPhase ?? 0,
+        darken: c.darken ?? 0,
+        hitFlash: c.hitFlash ?? 0,
+        alpha: c.alpha ?? 1,
+      };
+    });
+
   // ---------------- ПРОХОД 2: Косые и контактные тени всех бойцов ----------------
   for (const e of unitEntries) {
     drawUnitShadow(ctx, e.unit, e.x, e.footY, spriteDrawSize, {
       facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
+      pose: e.vis.pose || 'idle',
+      animState: e.vis.animState || 'idle',
+      animPhase: e.vis.animPhase,
+      offsetX: e.vis.offsetX || 0,
       offsetY: e.vis.lift || 0,
+      scaleX: e.vis.scaleX ?? 1,
+      scaleY: e.vis.scaleY ?? 1,
+      tilt: e.vis.tilt || 0,
+    });
+  }
+  for (const ce of corpseEntries) {
+    drawUnitShadow(ctx, ce.unit, ce.x, ce.footY, spriteDrawSize, {
+      facing: ce.facing,
+      animState: ce.animState,
+      animPhase: ce.animPhase,
+      offsetX: ce.offsetX,
+      offsetY: ce.offsetY,
+      scaleX: ce.scaleX,
+      scaleY: ce.scaleY,
+      tilt: ce.tilt,
+      alpha: ce.alpha,
     });
   }
 
-  // ---------------- ПРОХОД 3: Спрайты бойцов и снаряды (сортировка строго по Y стоп) ----------------
+  // ---------------- ПРОХОД 3: Спрайты бойцов, шлейф ходьбы, падающие тела и снаряды ----------------
+  const moveTrailItems = [];
+  for (const e of unitEntries) {
+    if (e.vis.mode === 'move' && Array.isArray(e.vis.trail)) {
+      e.vis.trail.forEach((tr, idx) => {
+        const tp = hexToPixel(tr.q, tr.r, m);
+        const tFootY = tp.y + m.radius * 0.26;
+        const alpha = (0.14 + idx * 0.08) * Math.max(0, 1 - tr.age * 2.4);
+        if (alpha <= 0.02) return;
+        moveTrailItems.push({
+          sortY: tFootY - 1,
+          draw: (c) =>
+            drawUnitSprite(c, e.unit, tp.x, tFootY, spriteDrawSize, timeSec, {
+              anchorFeet: true,
+              skipShadow: true,
+              noBreath: true,
+              facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
+              animState: 'move',
+              animPhase: e.vis.animPhase ?? 0,
+              alpha,
+            }),
+        });
+      });
+    }
+  }
+
   const depthItems = [
+    ...moveTrailItems,
     ...unitEntries.map((e) => ({
       sortY: e.footY,
-      draw: (c) =>
+      draw: (c) => {
+        if (e.vis.castGlow > 0.02 && e.vis.castColor) {
+          c.save();
+          const gr = m.radius * (1.05 + e.vis.castGlow * 0.55);
+          const glow = c.createRadialGradient(
+            e.x,
+            e.footY - m.radius * 0.58 + (e.vis.lift || 0),
+            2,
+            e.x,
+            e.footY - m.radius * 0.58 + (e.vis.lift || 0),
+            gr
+          );
+          glow.addColorStop(0, e.vis.castColor);
+          glow.addColorStop(1, 'rgba(0,0,0,0)');
+          c.globalAlpha = 0.48 * e.vis.castGlow;
+          c.fillStyle = glow;
+          c.beginPath();
+          c.arc(e.x, e.footY - m.radius * 0.58 + (e.vis.lift || 0), gr, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
         drawUnitSprite(c, e.unit, e.x, e.footY, spriteDrawSize, timeSec, {
           anchorFeet: true,
           skipShadow: true,
+          pose: e.vis.pose || 'idle',
+          animState: e.vis.animState || 'idle',
+          animPhase: e.vis.animPhase,
           facing: e.vis.facing ?? (e.unit.team === 'enemy' ? -1 : 1),
+          offsetX: e.vis.offsetX || 0,
           offsetY: e.vis.lift || 0,
+          scaleX: e.vis.scaleX ?? 1,
+          scaleY: e.vis.scaleY ?? 1,
+          tilt: e.vis.tilt || 0,
           hitFlash: e.vis.hitFlash || 0,
+          darken: e.vis.darken || 0,
+        });
+      },
+    })),
+    ...corpseEntries.map((ce) => ({
+      sortY: ce.footY - 0.5,
+      draw: (c) =>
+        drawUnitSprite(c, ce.unit, ce.x, ce.footY, spriteDrawSize, timeSec, {
+          anchorFeet: true,
+          skipShadow: true,
+          noBreath: true,
+          animState: ce.animState,
+          animPhase: ce.animPhase,
+          facing: ce.facing,
+          offsetX: ce.offsetX,
+          offsetY: ce.offsetY,
+          scaleX: ce.scaleX,
+          scaleY: ce.scaleY,
+          tilt: ce.tilt,
+          hitFlash: ce.hitFlash,
+          darken: ce.darken,
+          alpha: ce.alpha,
         }),
     })),
-    ...collectEffectDrawables(animator, m, timeSec),
+    ...collectEffectDrawables(animator, m, timeSec, battle, spriteDrawSize),
   ];
   depthItems.sort((a, b) => a.sortY - b.sortY);
   for (const item of depthItems) item.draw(ctx);

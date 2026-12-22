@@ -4,6 +4,7 @@ import {
   ENEMY_GROUPS,
   MAP_COLS,
   MAP_ROWS,
+  MAX_EXPEDITION_UNITS,
   OBJECT_TYPES,
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
@@ -67,15 +68,20 @@ function buildEnemyGroup(scaleFactor, isCastleGuard = false) {
  * Сила нейтралов и уровень лута масштабируются от суммарного потенциала вошедших героев.
  */
 export function createExpedition(selectedHeroes, startingSpecUnits = []) {
-  const clonedHeroes = clone(selectedHeroes).map((h) => ({
-    ...h,
-    currentHpRatio: 1,
-  }));
+  const clonedHeroes = clone(selectedHeroes)
+    .slice(0, MAX_EXPEDITION_UNITS)
+    .map((h) => ({
+      ...h,
+      currentHpRatio: 1,
+    }));
 
-  const clonedSupport = clone(startingSpecUnits || []).map((u) => ({
-    ...u,
-    fromReserve: true,
-  }));
+  const maxSupportForSquad = Math.max(0, MAX_EXPEDITION_UNITS - clonedHeroes.length);
+  const clonedSupport = clone(startingSpecUnits || [])
+    .slice(0, maxSupportForSquad)
+    .map((u) => ({
+      ...u,
+      fromReserve: true,
+    }));
 
   const powerInfo = calcSquadPower(clonedHeroes, clonedSupport);
   const avgLevel = Math.max(
@@ -255,7 +261,7 @@ export function createExpedition(selectedHeroes, startingSpecUnits = []) {
     maxMovePoints: BASE_MOVE_POINTS,
     localGold: 75,
     supportUnits: clonedSupport,
-    maxSupportUnits: Math.max(2, Math.min(4, 2 + clonedSupport.length)),
+    maxSupportUnits: maxSupportForSquad,
     fieldLoot: [],
     extractSlots: [],
     capturedCastleBonusAtk: 0,

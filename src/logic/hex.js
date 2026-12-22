@@ -1,8 +1,8 @@
 import { HEX_COLS, HEX_ROWS } from './constants.js';
 
 /**
- * Гексагональная сетка 9x6 (odd-r, pointy-top).
- * Удобно рисуется под углом, как тактическая арена HoMM 3.
+ * Гексагональная сетка 15×11 (odd-r, pointy-top).
+ * Классический размер тактической арены HoMM 3.
  */
 export function inHexBounds(q, r) {
   return q >= 0 && r >= 0 && q < HEX_COLS && r < HEX_ROWS;
@@ -92,8 +92,8 @@ export function findHexStepToward(start, target, blockedSet, maxSteps) {
 }
 
 export function computeHexMetrics(canvasWidth, canvasHeight) {
-  const padX = Math.max(24, canvasWidth * 0.055);
-  const padY = Math.max(22, canvasHeight * 0.075);
+  const padX = Math.max(18, canvasWidth * 0.036);
+  const padY = Math.max(18, canvasHeight * 0.058);
   const availW = Math.max(260, canvasWidth - padX * 2);
   const availH = Math.max(180, canvasHeight - padY * 2);
 
@@ -102,7 +102,7 @@ export function computeHexMetrics(canvasWidth, canvasHeight) {
   const yScale = 0.78;
   const rByW = availW / ((HEX_COLS + 0.5) * Math.sqrt(3));
   const rByH = availH / ((HEX_ROWS * 1.5 + 0.5) * yScale);
-  const radius = Math.max(22, Math.min(rByW, rByH));
+  const radius = Math.max(14, Math.min(rByW, rByH));
 
   const hexW = Math.sqrt(3) * radius;
   const hexH = 2 * radius * yScale;
