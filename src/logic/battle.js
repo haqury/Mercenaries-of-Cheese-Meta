@@ -28,7 +28,12 @@ import {
   getRangedDamageMult,
   normalizeHeroPerks,
 } from '../perks.js';
-import { getHeroWeaponAttackMode, normalizeHeroVisualEquipment } from '../state.js';
+import {
+  getHeroVisualStatBonus,
+  getHeroWeaponAttackMode,
+  hasDualWieldAttack,
+  normalizeHeroVisualEquipment,
+} from '../state.js';
 import { clone, makeId } from './rng.js';
 
 function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
@@ -39,6 +44,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
   const maxHp = stats.hp;
   const startHp = Math.max(1, Math.round(maxHp * (hero.currentHpRatio ?? 1)));
   const attackMode = getHeroWeaponAttackMode(hero);
+  const visBonus = getHeroVisualStatBonus(hero);
   const weaponRange =
     attackMode === 'ranged'
       ? Math.max(role.range || 1, 7)
@@ -77,7 +83,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     range: weaponRange,
     skillRange: role.skillRange || weaponRange || 1,
     rangedRange: 8,
-    moveRange: role.moveRange || 5,
+    moveRange: (role.moveRange || 5) + (visBonus.moveRange || 0),
     skillName: role.skillName,
     skillDesc: role.skillDesc,
     skillCooldown: role.skillCooldown || 1,
@@ -639,15 +645,18 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   if (target.hp <= 0) target.alive = false;
 
   const weaponType = attacker.mainHand?.weaponType || null;
-  const dualDagger = weaponType === 'dagger' && attacker.offHand?.itemType === 'dagger';
+  const offHandType = attacker.offHand?.itemType || null;
+  const dualWield = !opts.isRanged && !opts.useMagic && hasDualWieldAttack(attacker);
+  const dualDagger = dualWield && weaponType === 'dagger' && offHandType === 'dagger';
+  const effectiveWeapon = opts.useOffHand && offHandType ? offHandType : weaponType;
   const slashStyle =
     attacker.enemyTypeId === 'wolf'
       ? 'claw'
-      : weaponType === 'axe' || attacker.enemyTypeId === 'dark_knight' || attacker.enemyTypeId === 'captain' || attacker.enemyTypeId === 'orc'
+      : effectiveWeapon === 'axe' || attacker.enemyTypeId === 'dark_knight' || attacker.enemyTypeId === 'captain' || attacker.enemyTypeId === 'orc'
         ? 'heavy'
-        : weaponType === 'dagger'
+        : effectiveWeapon === 'dagger'
           ? 'dagger'
-          : attacker.role === 'warrior' || weaponType === 'sword'
+          : attacker.role === 'warrior' || effectiveWeapon === 'sword'
             ? 'sword'
             : 'blade';
 
@@ -658,8 +667,10 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     targetDead: !target.alive,
     isSkill: mult > 1.05 || Boolean(opts.useMagic),
     slashStyle,
-    weaponType,
-    dualDagger,
+    weaponType: effectiveWeapon,
+    offHandType,
+    dualWield: Boolean(dualWield && !opts.useOffHand),
+    dualDagger: Boolean(dualDagger && !opts.useOffHand),
     from: { q: attacker.q, r: attacker.r },
     to: { q: target.q, r: target.r },
     text: `-${final}`,
@@ -750,7 +761,7 @@ export function performBasicAttack(battle, targetId) {
 
   if (unit.range > 1) {
     const wt = unit.mainHand?.weaponType || null;
-    const isArrow = unit.attackMode === 'ranged' || wt === 'bow' || (unit.role === 'archer' && unit.attackMode !== 'magic');
+    const isArrow = unit.attackMode === 'ranged' || wt === 'bow';
     const isMagic = unit.attackMode === 'magic' || wt === 'staff';
     const projColor = isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7';
     battle.events.push({
@@ -763,7 +774,7 @@ export function performBasicAttack(battle, targetId) {
       to: { q: target.q, r: target.r },
       color: projColor,
     });
-    performStrike(battle, unit, target, 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+    performStrike(battle, unit, target, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
       isRanged: true,
       useMagic: isMagic,
       eventType: 'ranged_hit',
@@ -771,6 +782,12 @@ export function performBasicAttack(battle, targetId) {
     });
   } else {
     performStrike(battle, unit, target, 1.0, 'ближняя атака');
+    if (target.alive && hasDualWieldAttack(unit)) {
+      performStrike(battle, unit, target, 0.45, 'второй удар', {
+        useOffHand: true,
+        color: '#ffd996',
+      });
+    }
   }
   advanceToNextTurn(battle);
   return true;
@@ -828,16 +845,18 @@ export function performMagicCast(battle, targetId) {
 
   const sub = perk.mode;
   const rank = perk.rank;
+  const staffMult = unit.mainHand?.weaponType === 'staff' ? 1.15 : 1.0;
 
   if (sub === 'strike') {
     battle.events.push({
       type: 'projectile',
       casterId: unit.id,
+      weaponType: unit.mainHand?.weaponType || null,
       from: { q: unit.q, r: unit.r },
       to: { q: target.q, r: target.r },
       color: '#b88cff',
     });
-    performStrike(battle, unit, target, 1.0 + rank * 0.2, 'ударное заклинание', {
+    performStrike(battle, unit, target, (1.0 + rank * 0.2) * staffMult, 'ударное заклинание', {
       useMagic: true,
       eventType: 'ranged_hit',
       color: '#e5bfff',
@@ -845,8 +864,8 @@ export function performMagicCast(battle, targetId) {
   } else if (sub === 'heal') {
     const stats = getEffectiveStats(unit, battle);
     const missing = Math.max(0, target.maxHp - target.hp);
-    const bonus = Math.round(rank * 9 + stats.healBonus * 0.8);
-    const { effective } = calcHealAmount(stats.mag, bonus, missing);
+    const bonus = Math.round((rank * 9 + stats.healBonus * 0.8) * staffMult);
+    const { effective } = calcHealAmount(Math.round(stats.mag * staffMult), bonus, missing);
     target.hp = Math.min(target.maxHp, target.hp + effective);
     if (unit.team === 'ally' && unit.sourceHeroId && effective > 0) {
       const rec = battle.contributions[unit.sourceHeroId];
@@ -1196,7 +1215,7 @@ export function runEnemyAiTurn(battle) {
     if (hexDistance(unit, closest) <= unit.range) {
       if (unit.range > 1) {
         const wt = unit.mainHand?.weaponType || null;
-        const isArrow = unit.attackMode === 'ranged' || wt === 'bow' || (unit.role === 'archer' && unit.attackMode !== 'magic');
+        const isArrow = unit.attackMode === 'ranged' || wt === 'bow';
         const isMagic = unit.attackMode === 'magic' || wt === 'staff';
         battle.events.push({
           type: 'projectile',
@@ -1208,7 +1227,7 @@ export function runEnemyAiTurn(battle) {
           to: { q: closest.q, r: closest.r },
           color: isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7',
         });
-        performStrike(battle, unit, closest, 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+        performStrike(battle, unit, closest, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
           isRanged: true,
           useMagic: isMagic,
           eventType: 'ranged_hit',
@@ -1216,6 +1235,12 @@ export function runEnemyAiTurn(battle) {
         });
       } else {
         performStrike(battle, unit, closest, 1.0, 'атака');
+        if (closest.alive && hasDualWieldAttack(unit)) {
+          performStrike(battle, unit, closest, 0.45, 'второй удар', {
+            useOffHand: true,
+            color: '#ffd996',
+          });
+        }
       }
     } else {
       battle.log.unshift(`${unit.name} сближается.`);

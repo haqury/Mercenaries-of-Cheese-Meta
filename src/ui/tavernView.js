@@ -20,10 +20,13 @@ import { calcTavernCastlePostYield } from '../perks.js';
 import { drawHeroPortraitSprite } from '../sprites.js';
 import {
   ARMOR_LABELS,
+  ARMOR_STAT_BONUSES,
   ARMOR_TYPES,
   HELMET_LABELS,
+  HELMET_STAT_BONUSES,
   HELMET_TYPES,
   MOUNT_LABELS,
+  MOUNT_STAT_BONUSES,
   MOUNT_TYPES,
   OFFHAND_LABELS,
   OFFHAND_TYPES,
@@ -36,6 +39,35 @@ import {
 } from '../state.js';
 import { esc } from './dom.js';
 import { bindPerkDrawerEvents, renderPerkDrawerHtml } from './perkPanel.js';
+
+function formatBonusHint(bonus) {
+  if (!bonus) return '';
+  const parts = [];
+  if (bonus.hp) parts.push(`+${bonus.hp} ОЗ`);
+  if (bonus.def) parts.push(`+${bonus.def} ЗАЩ`);
+  if (bonus.mag) parts.push(`+${bonus.mag} МАГ`);
+  if (bonus.spd) parts.push(`+${bonus.spd} СКР`);
+  if (bonus.healBonus) parts.push(`+${bonus.healBonus} ЛЕЧ`);
+  if (bonus.moveRange) parts.push(`+${bonus.moveRange} ход`);
+  return parts.join(', ');
+}
+
+function renderHelmetIconSvg(helmetType) {
+  switch (helmetType) {
+    case 'knight_helm':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.8 0 6.5 2.7 6.5 6.8v4.2c0 2.5-1.5 4.8-3.8 6L12 21l-2.7-1.5c-2.3-1.2-3.8-3.5-3.8-6V9.3C5.5 5.2 8.2 2.5 12 2.5z" fill="#9ea7b0" stroke="#2c3238" stroke-width="1.4"/><path d="M8 11h8M12 6.5v10" stroke="#262b30" stroke-width="1.5" stroke-linecap="round"/><path d="M12 2.5c1.8-.9 3.6-.5 4.7.8" fill="none" stroke="#c94b45" stroke-width="2" stroke-linecap="round"/></svg>`;
+    case 'hood':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4.6 0 7.6 3.5 7.6 8.3 0 4.4-2.1 7.8-4.5 9.2L12 18.4l-3.1 2.1c-2.4-1.4-4.5-4.8-4.5-9.2C4.4 6.5 7.4 3 12 3z" fill="#3a7d58" stroke="#183827" stroke-width="1.4"/><path d="M12 6.8c2.4 0 4 2.1 4 4.8 0 2.4-1.3 4.3-4 5.2-2.7-.9-4-2.8-4-5.2 0-2.7 1.6-4.8 4-4.8z" fill="#1e2420"/></svg>`;
+    case 'circlet':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 14.5c2.2-2.5 5-3.7 7.8-3.7s5.6 1.2 7.8 3.7l-1.3 2.5c-2-1.8-4.2-2.6-6.5-2.6s-4.5.8-6.5 2.6z" fill="#d9b25a" stroke="#5e4314" stroke-width="1.2"/><polygon points="12,6.5 14.8,11.2 12,14.8 9.2,11.2" fill="#70b8ff" stroke="#1f3e61" stroke-width="1.2"/></svg>`;
+    case 'leather_cap':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13.5C5 8.5 8 5 12 5s7 3.5 7 8.5v2.2c-1.8 1.2-4.2 1.8-7 1.8s-5.2-.6-7-1.8z" fill="#8b5e3c" stroke="#3b2616" stroke-width="1.4"/><path d="M4.5 14.2c2.1 1.3 4.7 1.9 7.5 1.9s5.4-.6 7.5-1.9" fill="none" stroke="#c8a26d" stroke-width="1.6" stroke-linecap="round"/><path d="M12 5.2v9" stroke="#5a3b22" stroke-width="1.1"/></svg>`;
+    case 'open_helm':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.2C5.5 7.4 8.3 4 12 4s6.5 3.4 6.5 8.2V17l-2.6 2-1.6-5.2h-4.6L8.1 19l-2.6-2z" fill="#a8b1ba" stroke="#2c3238" stroke-width="1.4"/><path d="M12 4v6.5" stroke="#d9b45d" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+    default:
+      return '';
+  }
+}
 
 export function getSlotPrice(save) {
   const extra = Math.max(0, save.tavernSlots - 4);
@@ -107,7 +139,8 @@ export function renderTavernView(container, app, actions) {
           <div class="roster-list">
             ${save.heroes
               .map((h) => {
-                const role = ROLES[h.role];
+                normalizeHeroVisualEquipment(h);
+                const role = ROLES[h.role] || ROLES.warrior;
                 const stats = getHeroTotalStats(h);
                 const power = calcHeroPower(h);
                 const needXp = xpToNextLevel(h.level);
@@ -117,10 +150,20 @@ export function renderTavernView(container, app, actions) {
                 const isPosted = Boolean(h.postedInCastle);
                 const isPerkOpen = app.expandedPerkHeroId === h.id;
                 const freePerks = h.perkPoints || 0;
+                const helmVal = h.helmet?.helmetType || '';
+                const helmHint = helmVal ? formatBonusHint(HELMET_STAT_BONUSES[helmVal]) : '';
+                const helmTitle = helmVal
+                  ? `Шлем: ${HELMET_LABELS[helmVal] || helmVal}${helmHint ? ` (${helmHint})` : ''}`
+                  : '';
                 return `
                   <article class="hero-card ${isSelected ? 'selected' : ''} ${isPosted ? 'posted' : ''} ${isFocused ? 'focused' : ''}" data-hero-id="${esc(h.id)}">
                     <div class="hero-portrait-wrap">
                       <canvas width="112" height="112" style="width:56px;height:56px;" data-portrait-id="${esc(h.id)}"></canvas>
+                      ${
+                        helmVal
+                          ? `<span class="hero-helmet-badge" title="${esc(helmTitle)}" aria-label="${esc(helmTitle)}">${renderHelmetIconSvg(helmVal)}</span>`
+                          : ''
+                      }
                     </div>
                     <div style="min-width:0;">
                       <div class="hero-info-top">
@@ -167,9 +210,10 @@ export function renderTavernView(container, app, actions) {
                       ${['weapon', 'armor', 'trinket']
                         .map((slotKey) => {
                           const item = h.equipment?.[slotKey];
+                          const slotName = ITEM_SLOTS[slotKey]?.name || slotKey;
                           return `
                             <div class="equip-slot" title="${item ? esc(item.name + ' (' + formatItemStats(item) + ')') : 'Пустой слот'}">
-                              <span class="equip-slot-label">${ITEM_SLOTS[slotKey].name.slice(0, 3)}.</span>
+                              <span class="equip-slot-label">${esc(slotName.slice(0, 3))}.</span>
                               ${
                                 item
                                   ? `<span class="equip-slot-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
@@ -215,7 +259,7 @@ export function renderTavernView(container, app, actions) {
                               }
                             </select>
                           </label>
-                          <label class="visual-slot-ctrl">
+                          <label class="visual-slot-ctrl" title="${esc(mountVal ? formatBonusHint(MOUNT_STAT_BONUSES[mountVal]) : 'Пеший герой')}">
                             <span>Верхом</span>
                             <select data-visual-slot="${esc(h.id)}:mount">
                               <option value="" ${mountVal === '' ? 'selected' : ''}>Пеший</option>
@@ -225,7 +269,7 @@ export function renderTavernView(container, app, actions) {
                               }).join('')}
                             </select>
                           </label>
-                          <label class="visual-slot-ctrl">
+                          <label class="visual-slot-ctrl" title="${esc(formatBonusHint(ARMOR_STAT_BONUSES[armorVal]))}">
                             <span>Броня</span>
                             <select data-visual-slot="${esc(h.id)}:armor">
                               ${ARMOR_TYPES.map((at) => {
@@ -234,7 +278,7 @@ export function renderTavernView(container, app, actions) {
                               }).join('')}
                             </select>
                           </label>
-                          <label class="visual-slot-ctrl visual-slot-span2">
+                          <label class="visual-slot-ctrl visual-slot-span2" title="${esc(helmVal ? formatBonusHint(HELMET_STAT_BONUSES[helmVal]) : 'Без шлема')}">
                             <span>Шлем</span>
                             <select data-visual-slot="${esc(h.id)}:helmet">
                               <option value="" ${helmVal === '' ? 'selected' : ''}>Без шлема</option>
@@ -265,7 +309,7 @@ export function renderTavernView(container, app, actions) {
               ${SUPPORT_TYPE_IDS.map((id) => {
                 const tpl = SUPPORT_UNIT_TYPES[id];
                 const cnt = save.creatureReserve?.[id] || 0;
-                return `<span>${esc(tpl.name)}: <strong class="${cnt > 0 ? 'emerald' : 'muted'}">${cnt}</strong></span>`;
+                return `<span>${esc(tpl?.name || id)}: <strong class="${cnt > 0 ? 'emerald' : 'muted'}">${cnt}</strong></span>`;
               }).join('')}
             </div>
             <div class="muted tabular" style="font-size:11.5px;">
@@ -342,7 +386,7 @@ export function renderTavernView(container, app, actions) {
                             <span class="item-name rarity-${esc(item.rarity)}">${esc(item.name)}</span>
                             <span class="item-meta tabular">Ур. ${item.level}</span>
                           </div>
-                          <div class="item-meta">${esc(ITEM_SLOTS[item.slot].name)} · ${esc(item.rarityName)}</div>
+                          <div class="item-meta">${esc(ITEM_SLOTS[item.slot]?.name || item.slot)} · ${esc(item.rarityName || '')}</div>
                           <div class="item-stats tabular">${esc(formatItemStats(item))}</div>
                           <div class="item-actions">
                             <button type="button" class="btn-sm btn-ghost" data-sell-item="${esc(item.id)}">
@@ -438,7 +482,7 @@ export function renderTavernView(container, app, actions) {
                                <span class="mono gold" style="font-size:12px;">${r.power}</span>
                              </div>
                              <div class="muted tabular" style="font-size:11.5px;">
-                               ${r.heroes.map((h) => `${ROLES[h.role].name} ур.${h.level}`).join(', ')}
+                               ${r.heroes.map((h) => `${(ROLES[h.role] || ROLES.warrior).name} ур.${h.level}`).join(', ')}
                                · Δ ${r.signedDiff >= 0 ? '+' : ''}${r.signedDiff}
                              </div>
                              <div class="compact-row" style="margin-top:2px;">

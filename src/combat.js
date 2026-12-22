@@ -258,6 +258,8 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
           isHeavyGuard,
           isSkill: Boolean(ev.isSkill),
           weaponType: ev.weaponType || attacker?.mainHand?.weaponType || null,
+          offHandType: ev.offHandType || attacker?.offHand?.itemType || null,
+          dualWield: Boolean(ev.dualWield || ev.dualDagger),
           dualDagger: Boolean(ev.dualDagger),
           pose: 'idle',
           animState: 'attack',
@@ -312,9 +314,11 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
       }
 
       const weaponType = ev.weaponType || attacker?.mainHand?.weaponType || null;
+      const offHandType = ev.offHandType || attacker?.offHand?.itemType || null;
       const isAxe = weaponType === 'axe';
       const isDagger = weaponType === 'dagger' || ev.slashStyle === 'dagger';
       const isDualDagger = Boolean(ev.dualDagger);
+      const isDualWield = Boolean(ev.dualWield || isDualDagger);
 
       anim.effects.push({
         type: 'slash',
@@ -329,19 +333,20 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         duration: isDagger ? 0.24 : 0.34,
         facing,
       });
-      if (isDualDagger) {
-        // Второй встречный укол из второй руки (offHand) строго на фазе 3 (индекс 2)
+      if (isDualWield) {
+        // Второй встречный удар/укол из offHand строго на фазе 3 (индекс 2)
+        const offIsDagger = offHandType === 'dagger' || isDualDagger;
         anim.effects.push({
           type: 'slash',
           from: ev.from,
           to: ev.to,
           isSkill: Boolean(ev.isSkill),
-          slashStyle: 'dagger',
-          weaponType: 'dagger',
-          dualDagger: true,
+          slashStyle: offIsDagger ? 'dagger' : offHandType === 'axe' ? 'heavy' : 'sword',
+          weaponType: offHandType || weaponType,
+          dualDagger: offIsDagger,
           offHandThrust: true,
           age: -0.44,
-          duration: 0.24,
+          duration: offIsDagger ? 0.24 : 0.3,
           facing,
         });
       }
@@ -438,8 +443,7 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
       const shooter = findBattleUnit(battle, ev.attackerId);
       const isArrow =
         shooter?.attackMode === 'ranged' ||
-        shooter?.mainHand?.weaponType === 'bow' ||
-        (shooter?.role === 'archer' && shooter?.attackMode !== 'magic');
+        shooter?.mainHand?.weaponType === 'bow';
       const hitDelay = isArrow ? 0.56 : 0.6;
       maxLockMs = Math.max(maxLockMs, ev.targetDead ? hitDelay * 1000 + 960 : hitDelay * 1000 + 420);
       const facing = ev.from && ev.to ? (ev.to.q < ev.from.q ? -1 : 1) : 1;

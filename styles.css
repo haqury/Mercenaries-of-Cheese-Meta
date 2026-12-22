@@ -370,6 +370,7 @@ button:disabled {
 }
 
 .hero-portrait-wrap {
+  position: relative;
   width: 56px;
   height: 56px;
   border-radius: var(--radius-sm);
@@ -382,6 +383,28 @@ button:disabled {
 .hero-portrait-wrap canvas {
   width: 56px;
   height: 56px;
+  display: block;
+}
+
+.hero-helmet-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  background: rgba(16, 19, 17, 0.86);
+  border: 1px solid rgba(226, 184, 88, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+
+.hero-helmet-badge svg {
+  width: 15px;
+  height: 15px;
   display: block;
 }
 

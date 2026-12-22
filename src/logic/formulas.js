@@ -1,5 +1,6 @@
 import { BUFF_XP_TRANSFER_RATIO, ROLES, SUPPORT_UNIT_TYPES } from './constants.js';
 import { countSpentPerks } from '../perks.js';
+import { getHeroVisualStatBonus } from '../state.js';
 
 export function xpToNextLevel(level) {
   const lv = Math.max(1, level);
@@ -41,13 +42,14 @@ export function getHeroTotalStats(hero) {
   const base = getHeroBaseStats(hero);
   const gear = getHeroGearStats(hero);
   const perkBonus = getHeroPerkStatBonus(hero);
+  const visBonus = getHeroVisualStatBonus(hero);
   return {
-    hp: base.hp + gear.hp,
-    atk: base.atk + gear.atk + perkBonus.atk,
-    def: base.def + gear.def + perkBonus.def,
-    mag: base.mag + gear.mag,
-    spd: Math.max(1, base.spd + gear.spd),
-    healBonus: base.healBonus + gear.healBonus,
+    hp: base.hp + gear.hp + visBonus.hp,
+    atk: base.atk + gear.atk + perkBonus.atk + visBonus.atk,
+    def: base.def + gear.def + perkBonus.def + visBonus.def,
+    mag: base.mag + gear.mag + visBonus.mag,
+    spd: Math.max(1, base.spd + gear.spd + visBonus.spd),
+    healBonus: base.healBonus + gear.healBonus + visBonus.healBonus,
   };
 }
 

@@ -2653,68 +2653,10 @@ function removeSolidMagentaBackground(imgData, w, h) {
 }
 
 /**
- * Вырезает горизонтальный слой с мягким вертикальным растушёвыванием на границах перекрытия,
- * чтобы при наклоне торса/головы не возникало резких швов и щелей.
- */
-function sliceHorizontalLayer(source, yStart, yEnd, featherTopPx, featherBottomPx) {
-  const w = source.width;
-  const sy = Math.max(0, Math.floor(yStart));
-  const ey = Math.min(source.height, Math.ceil(yEnd));
-  const sh = Math.max(1, ey - sy);
-  const { c, ctx } = createOffscreen(w, sh);
-  ctx.drawImage(source, 0, sy, w, sh, 0, 0, w, sh);
-
-  if (featherTopPx > 0 || featherBottomPx > 0) {
-    ctx.globalCompositeOperation = 'destination-in';
-    const maskG = ctx.createLinearGradient(0, 0, 0, sh);
-    if (featherTopPx > 0) {
-      maskG.addColorStop(0, 'rgba(0,0,0,0)');
-      maskG.addColorStop(Math.min(0.45, featherTopPx / sh), 'rgba(0,0,0,1)');
-    } else {
-      maskG.addColorStop(0, 'rgba(0,0,0,1)');
-    }
-    if (featherBottomPx > 0) {
-      maskG.addColorStop(Math.max(0.55, 1 - featherBottomPx / sh), 'rgba(0,0,0,1)');
-      maskG.addColorStop(1, 'rgba(0,0,0,0)');
-    } else {
-      maskG.addColorStop(1, 'rgba(0,0,0,1)');
-    }
-    ctx.fillStyle = maskG;
-    ctx.fillRect(0, 0, w, sh);
-    ctx.globalCompositeOperation = 'source-over';
-  }
-
-  return { canvas: c, syRatio: sy / source.height, shRatio: sh / source.height };
-}
-
-/**
- * Нарезает обрезанный спрайт на 3 перекрывающихся горизонтальных слоя:
- * - lower (56–100%): ноги и полы одежды, жёстко стоят на земле;
- * - torso (24–62%): торс и руки, наклон/дыхание/замах;
- * - head  (0–30%):  голова/шлем/капюшон с лёгким запаздыванием.
- */
-function buildSpriteLayers(trimmed) {
-  const h = trimmed.height;
-  const overlap = Math.max(6, Math.min(8, Math.round(h * 0.025)));
-  const lowerStart = Math.max(0, Math.round(h * 0.56) - overlap * 0.5);
-  const torsoStart = Math.max(0, Math.round(h * 0.24) - overlap * 0.5);
-  const torsoEnd = Math.min(h, Math.round(h * 0.62) + overlap * 0.5);
-  const headEnd = Math.min(h, Math.round(h * 0.30) + overlap * 0.5);
-
-  return {
-    lower: sliceHorizontalLayer(trimmed, lowerStart, h, overlap, 0),
-    torso: sliceHorizontalLayer(trimmed, torsoStart, torsoEnd, overlap, overlap),
-    head: sliceHorizontalLayer(trimmed, 0, headEnd, 0, overlap),
-    waistPivotRatio: 0.58,
-    neckPivotRatio: 0.27,
-  };
-}
-
-/**
  * Подготавливает загруженный PNG на offscreen canvas:
  * 1) при наличии сплошного пурпурного фона #FF00FF — мягко удаляет его с despill;
  * 2) обрезает пустые прозрачные поля, фиксируя anchor строго по центру нижней кромки стоп;
- * 3) строит силуэт тени и нарезает 3 перекрывающихся слоя для спрайтовой анимации.
+ * 3) строит силуэт тени (без тяжёлой нарезки тела на части).
  */
 function trimTransparentImage(img) {
   const srcW = img.naturalWidth || img.width;
@@ -2772,21 +2714,19 @@ function trimTransparentImage(img) {
   return {
     sprite: trimmed,
     shadow: buildSilhouette(trimmed, '#121710'),
-    layers: buildSpriteLayers(trimmed),
     anchorXRatio: 0.5,
     anchorYRatio: 1.0,
   };
 }
 
 /**
- * Вычисляет дискретные позы для 3 слоёв (низ, торс, голова) на частоте 10 FPS
- * в стиле предрендеренной 2D-спрайтовой анимации конца 90-х (HoMM3).
+ * Дискретные 10 FPS позы цельного тела (idle, move, attack, cast, hit, death)
+ * в духе предрендеренной 2D-анимации конца 90-х (Heroes of Might and Magic III).
  */
 export function getLayeredPoseTransforms(animState, phase, idHash = 0) {
   const f = Math.max(0, Math.floor(phase));
   const idleShift = ((f + (idHash % 4)) % 4 + 4) % 4;
 
-  // Базовая нулевая поза
   const base = {
     bodyX: 0,
     bodyY: 0,
@@ -2797,92 +2737,110 @@ export function getLayeredPoseTransforms(animState, phase, idHash = 0) {
     headX: 0,
     headY: 0,
     headRot: 0,
+    socketDX: 0,
+    socketDY: 0,
   };
 
   if (animState === 'move') {
-    // 4-фазный шаг: наклон корпуса вперёд, подскок 3–5 px
     const frames = [
-      { bodyX: 0, bodyY: 0, bodyRot: 2 * DEG, torsoX: 1, torsoY: -1, torsoRot: 5 * DEG, headX: 1, headY: -1, headRot: 3 * DEG },
-      { bodyX: 1, bodyY: -4, bodyRot: 4 * DEG, torsoX: 1.5, torsoY: -1, torsoRot: 7 * DEG, headX: 0.5, headY: -0.5, headRot: 4 * DEG },
-      { bodyX: 1, bodyY: -5, bodyRot: 3 * DEG, torsoX: 1, torsoY: -1.5, torsoRot: 5 * DEG, headX: 1, headY: -1, headRot: 2 * DEG },
-      { bodyX: 0, bodyY: 0, bodyRot: 1 * DEG, torsoX: 0, torsoY: 0.5, torsoRot: 2 * DEG, headX: 0, headY: 0.5, headRot: 0 },
+      { ...base, bodyX: 0, bodyY: 0, bodyRot: 2 * DEG, socketDX: 1, socketDY: -1 },
+      { ...base, bodyX: 1, bodyY: -4, bodyRot: 4 * DEG, socketDX: 2, socketDY: -2 },
+      { ...base, bodyX: 1, bodyY: -5, bodyRot: 3 * DEG, socketDX: 1, socketDY: -2 },
+      { ...base, bodyX: 0, bodyY: 0, bodyRot: 1 * DEG, socketDX: 0, socketDY: 0 },
     ];
     return frames[f % 4];
   }
 
   if (animState === 'attack') {
-    // 4 чёткие фазы ближнего удара:
-    // 0: стойка -> 1: отвод торса -10° -> 2: резкий выпад +14° -> 3: возврат
     const frames = [
       base,
-      { bodyX: -2, bodyY: 0, bodyRot: 0, torsoX: -2.5, torsoY: 0.5, torsoRot: -10 * DEG, headX: -2, headY: 1, headRot: -7 * DEG },
-      { bodyX: 4, bodyY: -1, bodyRot: 2 * DEG, torsoX: 3.5, torsoY: -0.5, torsoRot: 14 * DEG, headX: 2.5, headY: 0, headRot: 10 * DEG },
-      { bodyX: 1, bodyY: 0, bodyRot: 0, torsoX: 1, torsoY: 0, torsoRot: 4 * DEG, headX: 0.5, headY: 0, headRot: 2 * DEG },
+      { ...base, bodyX: -2, bodyY: 0, bodyRot: -4 * DEG, socketDX: -2, socketDY: -1 },
+      { ...base, bodyX: 4, bodyY: -1, bodyRot: 6 * DEG, socketDX: 3, socketDY: -1 },
+      { ...base, bodyX: 1, bodyY: 0, bodyRot: 2 * DEG, socketDX: 1, socketDY: 0 },
     ];
     return frames[Math.min(3, f)];
   }
 
   if (animState === 'cast') {
-    // 4 фазы заклинания:
-    // 0: подъём корпуса -> 1: отклон назад с разгоранием руны -> 2: импульс вперёд -> 3: возврат
     const frames = [
-      { bodyX: 0, bodyY: -2, bodyRot: 0, torsoX: 0, torsoY: -1.5, torsoRot: -2 * DEG, headX: 0, headY: -1, headRot: -1 * DEG },
-      { bodyX: -1, bodyY: -4, bodyRot: 0, torsoX: -1.5, torsoY: -2.5, torsoRot: -8 * DEG, headX: -1, headY: -2, headRot: -6 * DEG },
-      { bodyX: 2, bodyY: -2, bodyRot: 1 * DEG, torsoX: 2.5, torsoY: -1, torsoRot: 9 * DEG, headX: 2, headY: -1, headRot: 6 * DEG },
-      { bodyX: 0, bodyY: -1, bodyRot: 0, torsoX: 0.5, torsoY: -0.5, torsoRot: 2 * DEG, headX: 0, headY: 0, headRot: 1 * DEG },
+      { ...base, bodyX: 0, bodyY: -1, bodyRot: -1 * DEG, socketDY: -2 },
+      { ...base, bodyX: -1, bodyY: -3, bodyRot: -4 * DEG, socketDX: -1, socketDY: -4 },
+      { ...base, bodyX: 2, bodyY: -2, bodyRot: 4 * DEG, socketDX: 2, socketDY: -2 },
+      { ...base, bodyX: 0, bodyY: -1, bodyRot: 1 * DEG, socketDY: -1 },
     ];
     return frames[Math.min(3, f)];
   }
 
   if (animState === 'hit') {
-    // 3 фазы получения урона: резкий отклон торса/головы -12° и сдвиг на 4 px
     const frames = [
-      { bodyX: -4, bodyY: 0, bodyRot: 0, torsoX: -2, torsoY: 0.5, torsoRot: -12 * DEG, headX: -2, headY: 1, headRot: -12 * DEG },
-      { bodyX: -2, bodyY: 0, bodyRot: 0, torsoX: -1, torsoY: 0, torsoRot: -6 * DEG, headX: -1, headY: 0.5, headRot: -5 * DEG },
-      { bodyX: -0.5, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: 0, torsoRot: -1.5 * DEG, headX: 0, headY: 0, headRot: -1 * DEG },
+      { ...base, bodyX: -5, bodyY: 0, bodyRot: -10 * DEG, socketDX: -2, socketDY: 1 },
+      { ...base, bodyX: -2, bodyY: 0, bodyRot: -4 * DEG, socketDX: -1, socketDY: 0 },
+      { ...base, bodyX: -0.5, bodyY: 0, bodyRot: -1 * DEG, socketDX: 0, socketDY: 0 },
     ];
     return frames[Math.min(2, f)];
   }
 
   if (animState === 'death') {
-    // 4 фазы завала корпуса набок с нарастающим наклоном
     const frames = [
-      { bodyX: -3, bodyY: 0, bodyRot: -14 * DEG, torsoX: -1, torsoY: 0, torsoRot: -10 * DEG, headX: -1, headY: 0.5, headRot: -8 * DEG },
-      { bodyX: -7, bodyY: 1, bodyRot: -34 * DEG, torsoX: -1.5, torsoY: 0.5, torsoRot: -12 * DEG, headX: -1, headY: 1, headRot: -10 * DEG },
-      { bodyX: -11, bodyY: 3, bodyRot: -58 * DEG, torsoX: -1.5, torsoY: 1, torsoRot: -10 * DEG, headX: -1, headY: 1, headRot: -8 * DEG },
-      { bodyX: -14, bodyY: 5, bodyRot: -78 * DEG, torsoX: -1, torsoY: 1, torsoRot: -8 * DEG, headX: -1, headY: 1, headRot: -6 * DEG },
+      { ...base, bodyX: -3, bodyY: 0, bodyRot: -14 * DEG },
+      { ...base, bodyX: -7, bodyY: 1, bodyRot: -34 * DEG },
+      { ...base, bodyX: -11, bodyY: 3, bodyRot: -58 * DEG },
+      { ...base, bodyX: -14, bodyY: 5, bodyRot: -78 * DEG },
     ];
     return frames[Math.min(3, f)];
   }
 
-  // idle (стойка, цикл из 4 дискретных поз): ноги неподвижны, лёгкий подъём торса и головы с запаздыванием
+  // idle (4 дискретные фазы лёгкого дыхания корпуса и сокетов)
   const idleFrames = [
-    { bodyX: 0, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: 0, torsoRot: 0, headX: 0, headY: 0, headRot: 0.6 * DEG },
-    { bodyX: 0, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: -1, torsoRot: -0.9 * DEG, headX: 0, headY: 0, headRot: 0 },
-    { bodyX: 0, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: -2, torsoRot: 0, headX: 0, headY: -1.5, headRot: -0.9 * DEG },
-    { bodyX: 0, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: -1, torsoRot: 0.9 * DEG, headX: 0, headY: -2, headRot: 0 },
+    { ...base, bodyY: 0, socketDY: 0 },
+    { ...base, bodyY: -1, bodyRot: -0.6 * DEG, socketDY: -1 },
+    { ...base, bodyY: -2, bodyRot: 0, socketDY: -2 },
+    { ...base, bodyY: -1, bodyRot: 0.6 * DEG, socketDY: -1 },
   ];
   return idleFrames[idleShift];
 }
 
-function flushPendingPortraits(loadedKey) {
-  for (const [canvas, entry] of pendingPortraits.entries()) {
+let pendingFlushScheduled = false;
+const pendingFlushKeys = new Set();
+
+function runFlushPendingPortraits() {
+  pendingFlushScheduled = false;
+  const flushAll = pendingFlushKeys.has('*');
+  const keys = new Set(pendingFlushKeys);
+  pendingFlushKeys.clear();
+
+  const snapshot = Array.from(pendingPortraits.entries());
+  for (const [canvas, entry] of snapshot) {
     if (!canvas || !canvas.isConnected) {
       pendingPortraits.delete(canvas);
       continue;
     }
-    if (loadedKey === '*' || entry.spriteKey === loadedKey) {
+    if (flushAll || keys.has(entry.spriteKey)) {
       pendingPortraits.delete(canvas);
       drawHeroPortraitSprite(canvas, entry.hero);
     }
   }
 }
 
-function ensureExternalSprite(key) {
-  if (!key || !SPRITE_PATHS[key]) return null;
-  if (typeof Image === 'undefined' || typeof document === 'undefined') return null;
+function flushPendingPortraits(loadedKey) {
+  if (loadedKey) pendingFlushKeys.add(loadedKey);
+  if (pendingFlushScheduled) return;
+  pendingFlushScheduled = true;
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(runFlushPendingPortraits);
+  } else {
+    setTimeout(runFlushPendingPortraits, 16);
+  }
+}
 
-  const existing = externalSprites.get(key);
+// Единый кэш загруженных PNG по URL (чтобы никогда не грузить один файл дважды)
+const urlSpriteCache = new Map(); // url -> entry
+const knownBodyFiles = new Set();
+let bodyManifestLoaded = false;
+
+function loadImageByUrl(url, notifyKey = '*') {
+  if (!url || typeof Image === 'undefined' || typeof document === 'undefined') return null;
+  const existing = urlSpriteCache.get(url);
   if (existing) {
     return existing.status === 'ready' ? existing : null;
   }
@@ -2891,65 +2849,73 @@ function ensureExternalSprite(key) {
     status: 'loading',
     sprite: null,
     shadow: null,
-    layers: null,
     anchorXRatio: 0.5,
     anchorYRatio: 1.0,
   };
-  externalSprites.set(key, entry);
+  urlSpriteCache.set(url, entry);
 
   const img = new Image();
   img.decoding = 'async';
   img.onload = () => {
-    const processed = trimTransparentImage(img);
-    if (!processed) {
+    try {
+      const processed = trimTransparentImage(img);
+      if (!processed) {
+        entry.status = 'error';
+        flushPendingPortraits(notifyKey);
+        return;
+      }
+      entry.sprite = processed.sprite;
+      entry.shadow = processed.shadow;
+      entry.anchorXRatio = processed.anchorXRatio;
+      entry.anchorYRatio = processed.anchorYRatio;
+      entry.status = 'ready';
+      flushPendingPortraits(notifyKey);
+    } catch {
       entry.status = 'error';
-      return;
+      flushPendingPortraits(notifyKey);
     }
-    entry.sprite = processed.sprite;
-    entry.shadow = processed.shadow;
-    entry.layers = processed.layers;
-    entry.anchorXRatio = processed.anchorXRatio;
-    entry.anchorYRatio = processed.anchorYRatio;
-    entry.status = 'ready';
-    flushPendingPortraits(key);
   };
   img.onerror = () => {
     entry.status = 'error';
+    flushPendingPortraits(notifyKey);
   };
-  img.src = SPRITE_PATHS[key];
+  img.src = url;
   return null;
 }
 
+function ensureExternalSprite(key) {
+  if (!key || !SPRITE_PATHS[key]) return null;
+  const ready = loadImageByUrl(SPRITE_PATHS[key], key);
+  const entry = urlSpriteCache.get(SPRITE_PATHS[key]);
+  if (entry) externalSprites.set(key, entry);
+  return ready;
+}
+
 // =====================================================================
-//  МОДУЛЬНАЯ ЭКИПИРОВКА (mainHand, offHand, mount) И СОКЕТЫ В ДУХЕ HoMM3
+//  ЛЁГКАЯ 2.5D-СИСТЕМА ЦЕЛЬНЫХ ТЕЛ, ДВУХ СОКЕТОВ, ОРУЖИЯ И МАУНТОВ
 // =====================================================================
 
-export const BODY_UNARMED_PATHS = {
-  warrior: 'assets/sprites/armor/plate.png',
-  healer: 'assets/sprites/armor/cleric_robe.png',
-  archer: 'assets/sprites/armor/leather.png',
-  buffer: 'assets/sprites/armor/mage_robe.png',
+export const BODY_STAND_PATHS = {
+  heavy: 'assets/sprites/bodies/heavy_stand.png',
+  light: 'assets/sprites/bodies/light_stand.png',
+  robe: 'assets/sprites/bodies/robe_stand.png',
 };
 
-export const ARMOR_PATHS = {
-  plate: 'assets/sprites/armor/plate.png',
-  leather: 'assets/sprites/armor/leather.png',
-  cleric_robe: 'assets/sprites/armor/cleric_robe.png',
-  mage_robe: 'assets/sprites/armor/mage_robe.png',
+export const BODY_MOUNT_PATHS = {
+  heavy: 'assets/sprites/bodies/heavy_mount.png',
+  light: 'assets/sprites/bodies/light_mount.png',
+  robe: 'assets/sprites/bodies/robe_mount.png',
 };
 
-export const HEAD_PATHS = {
-  warrior: 'assets/sprites/heads/warrior.png',
-  archer: 'assets/sprites/heads/archer.png',
-  healer: 'assets/sprites/heads/healer.png',
-  buffer: 'assets/sprites/heads/buffer.png',
-};
+// Совместимые алиасы на случай внешних ссылок
+export const BODY_UNARMED_PATHS = BODY_STAND_PATHS;
+export const ARMOR_PATHS = BODY_STAND_PATHS;
 
-export const HELMET_PATHS = {
-  knight_helm: 'assets/sprites/helmets/knight_helm.png',
-  ranger_hood: 'assets/sprites/helmets/ranger_hood.png',
-  mage_circlet: 'assets/sprites/helmets/mage_circlet.png',
-  iron_helm: 'assets/sprites/helmets/iron_helm.png',
+// Запасные цельные PNG героев (с головой!), если безоружный bodies/<type>_*.png ещё не добавлен
+const BODY_FALLBACK_SPRITE_KEYS = {
+  heavy: 'warrior',
+  light: 'archer',
+  robe: 'buffer',
 };
 
 export const WEAPON_PATHS = {
@@ -2960,6 +2926,8 @@ export const WEAPON_PATHS = {
   staff: 'assets/sprites/weapons/staff_blue.png',
   staff_green: 'assets/sprites/weapons/staff_green.png',
   staff_blue: 'assets/sprites/weapons/staff_blue.png',
+  shield: 'assets/sprites/weapons/shield.png',
+  tome: 'assets/sprites/weapons/tome.png',
 };
 
 export const OFFHAND_PATHS = {
@@ -2976,88 +2944,73 @@ export const MOUNT_PATHS = {
   bear: 'assets/sprites/mounts/bear.png',
 };
 
-export const ARMOR_META = {
-  plate: { neck: { x: 0.49, y: 0.04 }, mainHand: { x: 0.87, y: 0.45 }, offHand: { x: 0.19, y: 0.48 }, waistPivotRatio: 0.56 },
-  leather: { neck: { x: 0.5, y: 0.045 }, mainHand: { x: 0.86, y: 0.45 }, offHand: { x: 0.18, y: 0.48 }, waistPivotRatio: 0.56 },
-  cleric_robe: { neck: { x: 0.5, y: 0.045 }, mainHand: { x: 0.85, y: 0.45 }, offHand: { x: 0.18, y: 0.48 }, waistPivotRatio: 0.58 },
-  mage_robe: { neck: { x: 0.51, y: 0.075 }, mainHand: { x: 0.88, y: 0.45 }, offHand: { x: 0.15, y: 0.47 }, waistPivotRatio: 0.58 },
+// Две нормализованные точки крепления (сокеты) на каждом архетипе цельного тела
+export const BODY_SOCKETS = {
+  heavy: { mainHand: { x: 0.78, y: 0.44 }, offHand: { x: 0.22, y: 0.46 }, riderCropRatio: 0.64 },
+  light: { mainHand: { x: 0.76, y: 0.44 }, offHand: { x: 0.22, y: 0.47 }, riderCropRatio: 0.64 },
+  robe: { mainHand: { x: 0.8, y: 0.43 }, offHand: { x: 0.2, y: 0.45 }, riderCropRatio: 0.66 },
 };
 
-export const HELMET_META = {
-  knight_helm: { heightRatio: 1.18, xOffset: -0.14, yOffset: -0.14, hideFace: true },
-  ranger_hood: { heightRatio: 1.08, xOffset: -0.02, yOffset: 0.02, hideFace: true },
-  mage_circlet: { heightRatio: 0.3, xOffset: 0.0, yOffset: 0.03, hideFace: false },
-  iron_helm: { heightRatio: 0.96, xOffset: -0.02, yOffset: -0.22, hideFace: false },
+export const ARMOR_META = BODY_SOCKETS;
+export const HERO_SOCKET_META = {
+  warrior: BODY_SOCKETS.heavy,
+  archer: BODY_SOCKETS.light,
+  healer: BODY_SOCKETS.robe,
+  buffer: BODY_SOCKETS.robe,
 };
 
 export const WEAPON_META = {
-  sword: { gripOffset: { x: 0.5, y: 0.8 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: 0.44, heightRatio: 0.74 },
-  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: 0.28, heightRatio: 0.74 },
-  dagger: { gripOffset: { x: 0.5, y: 0.76 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: 0.68, heightRatio: 0.48 },
-  bow: { gripOffset: { x: 0.28, y: 0.5 }, tipOffset: { x: 0.9, y: 0.5 }, baseAngle: 0.0, heightRatio: 0.82 },
-  staff: { gripOffset: { x: 0.5, y: 0.58 }, tipOffset: { x: 0.5, y: 0.11 }, baseAngle: 0.08, heightRatio: 1.02 },
+  sword: { gripOffset: { x: 0.5, y: 0.8 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: 0.44, heightRatio: 0.62 },
+  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: 0.28, heightRatio: 0.62 },
+  dagger: { gripOffset: { x: 0.5, y: 0.76 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: 0.68, heightRatio: 0.4 },
+  bow: { gripOffset: { x: 0.28, y: 0.5 }, tipOffset: { x: 0.9, y: 0.5 }, baseAngle: 0.0, heightRatio: 0.68 },
+  staff: { gripOffset: { x: 0.5, y: 0.58 }, tipOffset: { x: 0.5, y: 0.11 }, baseAngle: 0.08, heightRatio: 0.84 },
 };
 
 export const OFFHAND_META = {
-  shield: { gripOffset: { x: 0.5, y: 0.5 }, tipOffset: { x: 0.5, y: 0.5 }, baseAngle: 0, heightRatio: 0.48 },
-  sword: { gripOffset: { x: 0.5, y: 0.82 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: -0.46, heightRatio: 0.68 },
-  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: -0.42, heightRatio: 0.68 },
-  dagger: { gripOffset: { x: 0.5, y: 0.78 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: -0.52, heightRatio: 0.44 },
-  tome: { gripOffset: { x: 0.68, y: 0.58 }, tipOffset: { x: 0.5, y: 0.28 }, baseAngle: -0.1, heightRatio: 0.33 },
+  shield: { gripOffset: { x: 0.5, y: 0.5 }, tipOffset: { x: 0.5, y: 0.5 }, baseAngle: -0.06, heightRatio: 0.42 },
+  sword: { gripOffset: { x: 0.5, y: 0.82 }, tipOffset: { x: 0.5, y: 0.05 }, baseAngle: -0.46, heightRatio: 0.56 },
+  axe: { gripOffset: { x: 0.56, y: 0.84 }, tipOffset: { x: 0.35, y: 0.12 }, baseAngle: -0.42, heightRatio: 0.56 },
+  dagger: { gripOffset: { x: 0.5, y: 0.78 }, tipOffset: { x: 0.56, y: 0.06 }, baseAngle: -0.52, heightRatio: 0.36 },
+  tome: { gripOffset: { x: 0.68, y: 0.58 }, tipOffset: { x: 0.5, y: 0.28 }, baseAngle: -0.1, heightRatio: 0.28 },
 };
 
 export const MOUNT_META = {
-  horse: { saddleOffset: { x: 0.4, y: 0.49 }, targetHeightScale: 1.02, riderCropRatio: 0.6 },
-  wolf: { saddleOffset: { x: 0.42, y: 0.46 }, targetHeightScale: 0.86, riderCropRatio: 0.6 },
-  bear: { saddleOffset: { x: 0.39, y: 0.4 }, targetHeightScale: 0.96, riderCropRatio: 0.58 },
+  horse: { saddleOffset: { x: 0.4, y: 0.49 }, targetHeightScale: 1.02, riderCropRatio: 0.62 },
+  wolf: { saddleOffset: { x: 0.42, y: 0.46 }, targetHeightScale: 0.86, riderCropRatio: 0.62 },
+  bear: { saddleOffset: { x: 0.39, y: 0.4 }, targetHeightScale: 0.96, riderCropRatio: 0.6 },
 };
 
-export const HERO_SOCKET_META = {
-  warrior: { mainHand: { x: 0.87, y: 0.45 }, offHand: { x: 0.19, y: 0.48 } },
-  healer: { mainHand: { x: 0.85, y: 0.45 }, offHand: { x: 0.18, y: 0.48 } },
-  archer: { mainHand: { x: 0.86, y: 0.45 }, offHand: { x: 0.18, y: 0.48 } },
-  buffer: { mainHand: { x: 0.88, y: 0.45 }, offHand: { x: 0.15, y: 0.47 } },
-};
-
-const modularExternalSprites = new Map(); // cacheKey -> { status, sprite, shadow, layers, anchorXRatio, anchorYRatio }
 const modularProceduralCache = new Map();
 
 function ensureModularSprite(cacheKey, path) {
-  if (!path || typeof Image === 'undefined' || typeof document === 'undefined') return null;
-  const existing = modularExternalSprites.get(cacheKey);
-  if (existing) return existing.status === 'ready' ? existing : null;
+  if (!path) return null;
+  // Для optional bodies/* грузим только файлы, перечисленные в assets/sprites/bodies/manifest.json (0 ошибок 404 в консоли!)
+  if (path.startsWith('assets/sprites/bodies/') && !knownBodyFiles.has(path)) {
+    return null;
+  }
+  return loadImageByUrl(path, cacheKey);
+}
 
-  const entry = {
-    status: 'loading',
-    sprite: null,
-    shadow: null,
-    layers: null,
-    anchorXRatio: 0.5,
-    anchorYRatio: 1.0,
-  };
-  modularExternalSprites.set(cacheKey, entry);
-
-  const img = new Image();
-  img.decoding = 'async';
-  img.onload = () => {
-    const processed = trimTransparentImage(img);
-    if (!processed) {
-      entry.status = 'error';
-      return;
-    }
-    entry.sprite = processed.sprite;
-    entry.shadow = processed.shadow;
-    entry.layers = processed.layers;
-    entry.anchorXRatio = processed.anchorXRatio;
-    entry.anchorYRatio = processed.anchorYRatio;
-    entry.status = 'ready';
-    flushPendingPortraits('*');
-  };
-  img.onerror = () => {
-    entry.status = 'error';
-  };
-  img.src = path;
-  return null;
+function loadBodyManifestOnce() {
+  if (bodyManifestLoaded || typeof fetch !== 'function') return;
+  bodyManifestLoaded = true;
+  fetch('assets/sprites/bodies/manifest.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (!data || !Array.isArray(data.available)) return;
+      for (const name of data.available) {
+        if (typeof name === 'string' && name.endsWith('.png')) {
+          const full = name.startsWith('assets/') ? name : `assets/sprites/bodies/${name}`;
+          knownBodyFiles.add(full);
+          loadImageByUrl(full, '*');
+        }
+      }
+      if (knownBodyFiles.size > 0) flushPendingPortraits('*');
+    })
+    .catch(() => {
+      // ignore offline/test environment
+    });
 }
 
 // ---------- Процедурные fallback-спрайты оружия, щитов и ездовых животных ----------
@@ -3503,7 +3456,7 @@ function getWeaponSpriteBundle(weaponType, unit = null) {
   if (!weaponType || !WEAPON_META[weaponType]) return null;
   let pathKey = weaponType;
   if (weaponType === 'staff') {
-    const isGreen = unit?.role === 'healer' || unit?.armor?.armorType === 'cleric_robe';
+    const isGreen = unit?.role === 'healer';
     pathKey = isGreen ? 'staff_green' : 'staff_blue';
   }
   const ext = ensureModularSprite(`weapon_${pathKey}`, WEAPON_PATHS[pathKey] || WEAPON_PATHS[weaponType]);
@@ -3669,56 +3622,42 @@ export function getWeaponPoseTransforms(weaponType, offHandType, animState, phas
   return out;
 }
 
-/**
- * Преобразует локальную точку сокета на торсе той же матрицей поворота/сдвига, что и сам торс.
- */
-function transformTorsoSocketPoint(sx, sy, waistY, p, extraTorsoRot = 0) {
-  const tx = p.torsoX;
-  const ty = waistY + p.torsoY;
-  const ang = (p.torsoRot || 0) + extraTorsoRot;
-  const dx = sx - tx;
-  const dy = sy - ty;
-  const cos = Math.cos(ang);
-  const sin = Math.sin(ang);
+export function computeSocketWorldPoints(drawX, drawY, w, h, p, archetype = 'heavy') {
+  const sMeta = BODY_SOCKETS[archetype] || HERO_SOCKET_META[archetype] || BODY_SOCKETS.heavy;
+  const socketDX = p?.socketDX || 0;
+  const socketDY = p?.socketDY || 0;
   return {
-    x: tx + dx * cos - dy * sin,
-    y: ty + dx * sin + dy * cos,
-  };
-}
-
-export function computeSocketWorldPoints(drawX, drawY, w, h, waistPivotRatio, p, role, extraTorsoRot = 0) {
-  const sMeta = HERO_SOCKET_META[role] || HERO_SOCKET_META.warrior;
-  const waistY = drawY + h * waistPivotRatio;
-  const mhLocalX = drawX + w * sMeta.mainHand.x + p.torsoX;
-  const mhLocalY = drawY + h * sMeta.mainHand.y + p.torsoY;
-  const ohLocalX = drawX + w * sMeta.offHand.x + p.torsoX;
-  const ohLocalY = drawY + h * sMeta.offHand.y + p.torsoY;
-
-  return {
-    mainHand: transformTorsoSocketPoint(mhLocalX, mhLocalY, waistY, p, extraTorsoRot),
-    offHand: transformTorsoSocketPoint(ohLocalX, ohLocalY, waistY, p, extraTorsoRot),
+    mainHand: {
+      x: drawX + w * sMeta.mainHand.x + socketDX,
+      y: drawY + h * sMeta.mainHand.y + socketDY,
+    },
+    offHand: {
+      x: drawX + w * sMeta.offHand.x + socketDX * 0.7,
+      y: drawY + h * sMeta.offHand.y + socketDY * 0.8,
+    },
   };
 }
 
 /**
  * Вычисляет мировую точку наконечника оружия/посоха/лука (tipOffset) для точного старта
- * стрел, рунических сфер и вспышек удара (с учётом отражения по горизонтали).
+ * стрел, рунических сфер и вспышек удара (с учётом отражения по горизонтали и маунта).
  */
 export function getUnitTipWorldOffset(unit, drawSize, animState = 'idle', animPhase = 0, facing = 1) {
   const wt = unit?.mainHand?.weaponType;
   if (!wt || !WEAPON_META[wt]) {
     return { dx: facing * drawSize * 0.24, dy: -drawSize * 0.56 };
   }
-  const bundle = getUnitSpriteBundle(unit, animState === 'cast' ? 'cast' : 'idle');
+  const bundle = resolveHeroBodyBundle(unit, animState === 'cast' ? 'cast' : 'idle');
   const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
   const idHash = hashStr(unit.id || unit.sourceHeroId || unit.name);
   const lp = getLayeredPoseTransforms(animState, animPhase, idHash);
   const wp = getWeaponPoseTransforms(wt, unit?.offHand?.itemType, animState, animPhase);
+  const archetype = normalizeBodyArchetype(unit?.armor?.armorType, unit?.role);
   const drawX = -w * anchorXRatio;
   const drawY = -h * footRatio;
-  const sockets = computeSocketWorldPoints(drawX, drawY, w, h, bundle.layers?.waistPivotRatio ?? 0.58, lp, unit.role, wp.torsoExtraRot);
+  const sockets = computeSocketWorldPoints(drawX, drawY, w, h, lp, archetype);
   const wMeta = WEAPON_META[wt];
-  const wb = getWeaponSpriteBundle(wt);
+  const wb = getWeaponSpriteBundle(wt, unit);
   const wh = h * wMeta.heightRatio;
   const ww = wb ? wh * (wb.sprite.width / wb.sprite.height) : wh * 0.6;
   const vx = (wMeta.tipOffset.x - wMeta.gripOffset.x) * ww;
@@ -3727,21 +3666,34 @@ export function getUnitTipWorldOffset(unit, drawSize, animState = 'idle', animPh
   const rx = vx * Math.cos(ang) - vy * Math.sin(ang);
   const ry = vx * Math.sin(ang) + vy * Math.cos(ang);
 
-  let mountOffY = 0;
-  if (unit?.mount?.mountType && MOUNT_META[unit.mount.mountType]) {
-    const mMeta = MOUNT_META[unit.mount.mountType];
+  let riderShiftX = 0;
+  let riderShiftY = 0;
+  const mountType = unit?.mount?.mountType;
+  const mountBundle = mountType ? getMountSpriteBundle(mountType) : null;
+  if (mountBundle && MOUNT_META[mountType]) {
+    const mMeta = mountBundle.meta;
     const mh = drawSize * mMeta.targetHeightScale;
-    mountOffY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - mMeta.riderCropRatio) * 0.45;
+    const mw = mh * (mountBundle.sprite.width / mountBundle.sprite.height);
+    const mpLag = getMountPoseTransforms(animState, Math.max(0, animPhase - 1), idHash);
+    const riderCropRatio = bundle.isUnarmedBody ? 1 : mMeta.riderCropRatio;
+    riderShiftX = mpLag.saddleDX - (0.5 - mMeta.saddleOffset.x) * mw;
+    riderShiftY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - riderCropRatio) * 0.56 + mpLag.saddleDY;
   }
 
+  const localX = riderShiftX + sockets.mainHand.x + wp.mainDX + rx;
+  const localY = riderShiftY + sockets.mainHand.y + wp.mainDY + ry;
+  const bodyRot = lp.bodyRot || 0;
+  const rotX = bodyRot ? localX * Math.cos(bodyRot) - localY * Math.sin(bodyRot) : localX;
+  const rotY = bodyRot ? localX * Math.sin(bodyRot) + localY * Math.cos(bodyRot) : localY;
+
   return {
-    dx: facing * (sockets.mainHand.x + wp.mainDX + rx),
-    dy: sockets.mainHand.y + wp.mainDY + ry + mountOffY,
+    dx: facing * (lp.bodyX + rotX),
+    dy: lp.bodyY + rotY,
   };
 }
 
-function drawAttachedItem(ctx, bundle, anchor, extraAngle, extraDX, extraDY, refHeight, drawGlow = 0, glowColor = '#78c8ff') {
-  if (!bundle) return;
+function drawAttachedItem(ctx, bundle, anchor, extraAngle, extraDX, extraDY, refHeight, drawGlow = 0, glowColor = '#78c8ff', bowPull = 0) {
+  if (!bundle || !bundle.sprite || !bundle.sprite.width || !bundle.sprite.height) return;
   const { sprite, meta } = bundle;
   const ih = refHeight * meta.heightRatio;
   const iw = ih * (sprite.width / sprite.height);
@@ -3755,6 +3707,27 @@ function drawAttachedItem(ctx, bundle, anchor, extraAngle, extraDX, extraDY, ref
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(sprite, -gx, -gy, iw, ih);
+
+  // Натянутая стрела на луке в фазе прицеливания (bowPull > 0.25)
+  if (bowPull > 0.25) {
+    const pullShift = bowPull * iw * 0.26;
+    const shaftY = 0;
+    ctx.strokeStyle = '#d9c08c';
+    ctx.lineWidth = Math.max(1.6, refHeight * 0.022);
+    ctx.beginPath();
+    ctx.moveTo(-pullShift, shaftY);
+    ctx.lineTo(iw * 0.78 - pullShift * 0.35, shaftY);
+    ctx.stroke();
+    // Наконечник стрелы
+    const tipX = iw * 0.84 - pullShift * 0.35;
+    ctx.fillStyle = '#e8eef5';
+    ctx.beginPath();
+    ctx.moveTo(tipX + 4, shaftY);
+    ctx.lineTo(tipX - 4, shaftY - 3);
+    ctx.lineTo(tipX - 4, shaftY + 3);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   if (drawGlow > 0.05 && meta.tipOffset) {
     const tx = meta.tipOffset.x * iw - gx;
@@ -3775,15 +3748,21 @@ function drawAttachedItem(ctx, bundle, anchor, extraAngle, extraDX, extraDY, ref
 }
 
 export function preloadExternalSprites() {
+  loadBodyManifestOnce();
   for (const key of Object.keys(SPRITE_PATHS)) {
     ensureExternalSprite(key);
   }
-  for (const [k, p] of Object.entries(ARMOR_PATHS)) ensureModularSprite(`armor_${k}`, p);
-  for (const [k, p] of Object.entries(HEAD_PATHS)) ensureModularSprite(`head_${k}`, p);
-  for (const [k, p] of Object.entries(HELMET_PATHS)) ensureModularSprite(`helmet_${k}`, p);
-  for (const [k, p] of Object.entries(WEAPON_PATHS)) ensureModularSprite(`weapon_${k}`, p);
-  for (const [k, p] of Object.entries(OFFHAND_PATHS)) ensureModularSprite(`offhand_${k}`, p);
-  for (const [k, p] of Object.entries(MOUNT_PATHS)) ensureModularSprite(`mount_${k}`, p);
+  const seenUrls = new Set();
+  for (const [k, p] of Object.entries(WEAPON_PATHS)) {
+    if (seenUrls.has(p)) continue;
+    seenUrls.add(p);
+    ensureModularSprite(`weapon_${k}`, p);
+  }
+  for (const [k, p] of Object.entries(MOUNT_PATHS)) {
+    if (seenUrls.has(p)) continue;
+    seenUrls.add(p);
+    ensureModularSprite(`mount_${k}`, p);
+  }
 }
 
 export function resolveUnitSpriteKey(unit) {
@@ -4031,84 +4010,28 @@ export function drawUnitShadow(ctx, unit, footX, footY, drawSize, opts = {}) {
  * Отрисовывает 3 перекрывающихся слоя PNG-спрайта (низ, торс+руки, голова) с иерархическим
  * вращением вокруг пояса и шеи для живой спрайтовой анимации в духе HoMM3.
  */
-function drawSlicedLayers(ctx, layers, drawX, drawY, w, h, p, opts = {}) {
-  const waistY = drawY + h * layers.waistPivotRatio;
-  const neckY = drawY + h * layers.neckPivotRatio;
-  const extraTorsoRot = opts.extraTorsoRot || 0;
-  const riderCropRatio = opts.riderCropRatio || 1;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-
-  // 1. Ноги (если верхом — мягко обрезаем нижнюю кромку под посадку в седле)
-  const low = layers.lower;
-  if (riderCropRatio < 1) {
-    const srcW = low.canvas.width;
-    const srcH = Math.max(1, Math.round(low.canvas.height * riderCropRatio));
-    const drawH = h * low.shRatio * riderCropRatio;
-    ctx.drawImage(low.canvas, 0, 0, srcW, srcH, drawX, drawY + h * low.syRatio, w, drawH);
-  } else {
-    ctx.drawImage(low.canvas, drawX, drawY + h * low.syRatio, w, h * low.shRatio);
-  }
-
-  // 2. Торс и руки (вращаются вокруг пояса, несут голову)
-  ctx.save();
-  ctx.translate(p.torsoX, waistY + p.torsoY);
-  if (p.torsoRot + extraTorsoRot) ctx.rotate(p.torsoRot + extraTorsoRot);
-  ctx.translate(-p.torsoX, -waistY - p.torsoY);
-
-  const tor = layers.torso;
-  ctx.drawImage(tor.canvas, drawX + p.torsoX, drawY + h * tor.syRatio + p.torsoY, w, h * tor.shRatio);
-
-  // 3. Голова / шлем / капюшон (лёгкое запаздывание относительно торса)
-  ctx.save();
-  ctx.translate(p.headX, neckY + p.headY);
-  if (p.headRot) ctx.rotate(p.headRot);
-  ctx.translate(-p.headX, -neckY - p.headY);
-
-  const hd = layers.head;
-  ctx.drawImage(hd.canvas, drawX + p.headX, drawY + h * hd.syRatio + p.headY, w, h * hd.shRatio);
-
-  ctx.restore();
-  ctx.restore();
-}
-
-/**
- * Рисует полную 6-слойную сборку героя:
- * 1) тело ездового животного (если задан mount);
- * 2) дальний сокет (offHand: щит / фолиант / второй кинжал);
- * 3) ноги всадника (с учётом посадки в седле);
- * 4) торс героя (при езде — с запаздыванием на 1 кадр);
- * 5) голова/шлем;
- * 6) ближний сокет (mainHand с активным оружием).
- */
 function getDefaultArmorForRole(role) {
-  if (role === 'archer') return 'leather';
-  if (role === 'healer') return 'cleric_robe';
-  if (role === 'buffer') return 'mage_robe';
-  return 'plate';
+  if (role === 'archer') return 'light';
+  if (role === 'healer' || role === 'buffer') return 'robe';
+  return 'heavy';
 }
 
-function getHeroHeadBundle(role) {
-  const r = role === 'archer' || role === 'healer' || role === 'buffer' ? role : 'warrior';
-  return ensureModularSprite(`head_${r}`, HEAD_PATHS[r]);
-}
-
-function getHelmetBundle(helmetType) {
-  if (!helmetType || !HELMET_PATHS[helmetType]) return null;
-  return ensureModularSprite(`helmet_${helmetType}`, HELMET_PATHS[helmetType]);
+function normalizeBodyArchetype(raw, role) {
+  if (raw === 'heavy' || raw === 'light' || raw === 'robe') return raw;
+  if (raw === 'plate') return 'heavy';
+  if (raw === 'leather') return 'light';
+  if (raw === 'cleric_robe' || raw === 'mage_robe') return 'robe';
+  return getDefaultArmorForRole(role);
 }
 
 /**
- * 7-слойная модульная сборка героя (строго сзади -> вперёд):
- * 1) тело ездового животного (если задан mount);
- * 2) дальний сокет (offHand: щит / меч / топор / кинжал / фолиант);
- * 3) ноги брони (с обрезкой под седло);
- * 4) торс брони (при езде — с запаздыванием на 1 кадр);
- * 5) голова героя (bare head);
- * 6) шлем / капюшон / диадема;
- * 7) ближний сокет (mainHand с активным оружием).
+ * Простая 4-слойная сборка юнита на арене (без нарезки тела на 9 частей):
+ * 1) маунт (если надет, от копыт/лап на центре гекса);
+ * 2) дальний сокет offHand (оружие или щит в защитной позиции);
+ * 3) цельный спрайт тела героя (пешком или в седле маунта);
+ * 4) ближний сокет mainHand с активным оружием.
  */
-function drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash) {
+function drawHeroSimpleAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash) {
   const isHero =
     unit?.unitKind === 'hero' ||
     unit?.role === 'warrior' ||
@@ -4118,10 +4041,8 @@ function drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRat
   const mainWeaponType = isHero ? unit?.mainHand?.weaponType || null : null;
   const offHandType = isHero ? unit?.offHand?.itemType || null : null;
   const mountType = isHero ? unit?.mount?.mountType || null : null;
-  const armorType = isHero ? unit?.armor?.armorType || getDefaultArmorForRole(unit?.role) : null;
-  const helmetType = isHero ? unit?.helmet?.helmetType || null : null;
-  const isArmorModular = Boolean(bundle?.isUnarmedModular);
-  const armorMeta = isArmorModular ? ARMOR_META[armorType] || ARMOR_META.plate : null;
+  const archetype = isHero ? normalizeBodyArchetype(unit?.armor?.armorType, unit?.role) : 'heavy';
+  const socketsMeta = BODY_SOCKETS[archetype] || BODY_SOCKETS.heavy;
 
   const drawX = -w * anchorXRatio;
   const drawY = -h * footRatio;
@@ -4130,25 +4051,17 @@ function drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRat
   let riderShiftX = 0;
   let riderShiftY = 0;
   let riderCropRatio = 1;
-  let riderLp = lp;
 
-  // Слой 1: ездовое животное (от копыт/лап на центре гекса)
+  // Слой 1: маунт (от точки опоры на центре гекса)
   if (mountBundle) {
     const mMeta = mountBundle.meta;
     const mh = drawSize * mMeta.targetHeightScale;
     const mw = mh * (mountBundle.sprite.width / mountBundle.sprite.height);
     const mp = getMountPoseTransforms(animState, animPhase, idHash);
-    // Корпус всадника повторяет смещение седла с запаздыванием на 1 дискретный кадр!
     const mpLag = getMountPoseTransforms(animState, Math.max(0, animPhase - 1), idHash);
-    riderCropRatio = mMeta.riderCropRatio;
+    riderCropRatio = bundle.isUnarmedBody ? 1 : mMeta.riderCropRatio;
     riderShiftX = mpLag.saddleDX - (0.5 - mMeta.saddleOffset.x) * mw;
-    riderShiftY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - riderCropRatio) * 0.58 + mpLag.saddleDY;
-    riderLp = {
-      ...lp,
-      bodyX: lp.bodyX,
-      bodyY: 0,
-      torsoY: lp.torsoY + (mpLag.saddleDY - mp.saddleDY) * 0.45,
-    };
+    riderShiftY = -mh * (1 - mMeta.saddleOffset.y) + h * (1 - riderCropRatio) * 0.56 + mpLag.saddleDY;
 
     ctx.save();
     ctx.translate(mp.x, mp.y);
@@ -4160,92 +4073,53 @@ function drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRat
   }
 
   const wp = mainWeaponType ? getWeaponPoseTransforms(mainWeaponType, offHandType, animState, animPhase) : null;
-  const extraTorsoRot = wp?.torsoExtraRot || 0;
-  const waistRatio = armorMeta?.waistPivotRatio ?? bundle.layers?.waistPivotRatio ?? 0.58;
+  const socketDX = lp.socketDX || 0;
+  const socketDY = lp.socketDY || 0;
 
   ctx.save();
   if (riderShiftX || riderShiftY) ctx.translate(riderShiftX, riderShiftY);
 
-  const showModularOverlay = isHero && (mainWeaponType || offHandType);
-  let sockets = null;
-  if (showModularOverlay) {
-    if (armorMeta) {
-      const waistY = drawY + h * waistRatio;
-      const mhLocalX = drawX + w * armorMeta.mainHand.x + riderLp.torsoX;
-      const mhLocalY = drawY + h * armorMeta.mainHand.y + riderLp.torsoY;
-      const ohLocalX = drawX + w * armorMeta.offHand.x + riderLp.torsoX;
-      const ohLocalY = drawY + h * armorMeta.offHand.y + riderLp.torsoY;
-      sockets = {
-        mainHand: transformTorsoSocketPoint(mhLocalX, mhLocalY, waistY, riderLp, extraTorsoRot),
-        offHand: transformTorsoSocketPoint(ohLocalX, ohLocalY, waistY, riderLp, extraTorsoRot),
-      };
-    } else {
-      sockets = computeSocketWorldPoints(drawX, drawY, w, h, waistRatio, riderLp, unit.role, extraTorsoRot);
-    }
-  }
+  const sockets = {
+    mainHand: {
+      x: drawX + w * socketsMeta.mainHand.x + socketDX,
+      y: drawY + h * socketsMeta.mainHand.y + socketDY,
+    },
+    offHand: {
+      x: drawX + w * socketsMeta.offHand.x + socketDX * 0.7,
+      y: drawY + h * socketsMeta.offHand.y + socketDY * 0.8,
+    },
+  };
 
-  // Слой 2: дальний сокет (offHand — щит / меч / топор / кинжал / фолиант)
-  if (showModularOverlay && offHandType && sockets && offHandType !== 'shield') {
+  // Рисуем оверлей оружия/щита всегда для безоружного тела, либо если выбран конкретный предмет
+  const showWeaponOverlay = isHero && Boolean(bundle.isUnarmedBody || mainWeaponType || offHandType);
+
+  // Слой 2: дальний сокет offHand (оружие или щит в защитной позиции)
+  if (showWeaponOverlay && offHandType) {
     const ohBundle = getOffhandSpriteBundle(offHandType);
-    drawAttachedItem(ctx, ohBundle, sockets.offHand, wp?.offAngle || 0, wp?.offDX || 0, wp?.offDY || 0, h);
+    drawAttachedItem(
+      ctx,
+      ohBundle,
+      sockets.offHand,
+      wp?.offAngle || 0,
+      wp?.offDX || 0,
+      wp?.offDY || 0,
+      h
+    );
   }
 
-  // Слои 3, 4: тело брони (ноги с обрезкой под седло -> торс)
-  if (bundle.layers) {
-    drawSlicedLayers(ctx, bundle.layers, drawX, drawY, w, h, riderLp, {
-      extraTorsoRot,
-      riderCropRatio,
-    });
+  // Слой 3: цельный спрайт тела героя (на центре гекса или в седле маунта)
+  if (riderCropRatio < 1 && bundle.sprite?.height > 0) {
+    const sw = bundle.sprite.width;
+    const sh = Math.max(1, Math.round(bundle.sprite.height * riderCropRatio));
+    ctx.drawImage(bundle.sprite, 0, 0, sw, sh, drawX, drawY, w, h * riderCropRatio);
   } else {
     ctx.drawImage(bundle.sprite, drawX, drawY, w, h);
   }
 
-  // Слои 5, 6: голова героя и шлем / капюшон / диадема поверх неё (для модульной брони)
-  if (isArmorModular && armorMeta) {
-    const neckPt = transformTorsoSocketPoint(
-      drawX + w * armorMeta.neck.x + riderLp.torsoX,
-      drawY + h * armorMeta.neck.y + riderLp.torsoY,
-      drawY + h * waistRatio,
-      riderLp,
-      extraTorsoRot
-    );
-    const headBundle = getHeroHeadBundle(unit.role);
-    const helmBundle = helmetType ? getHelmetBundle(helmetType) : null;
-    const helmMeta = helmetType ? HELMET_META[helmetType] : null;
-    const headH = h * 0.285;
-    const headW = headBundle ? headH * (headBundle.sprite.width / headBundle.sprite.height) : headH * 0.62;
-
-    ctx.save();
-    ctx.translate(neckPt.x + riderLp.headX, neckPt.y + riderLp.headY);
-    if (riderLp.headRot || extraTorsoRot * 0.5) ctx.rotate(riderLp.headRot + extraTorsoRot * 0.5);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-
-    // Всегда рисуем голову, если не надет полностью закрытый шлем/капюшон (или пока шлем грузится)
-    if (headBundle && !(helmBundle && helmMeta?.hideFace)) {
-      ctx.drawImage(headBundle.sprite, -headW * 0.48, -headH * 0.84, headW, headH);
-    }
-    if (helmBundle && helmMeta) {
-      const hh = headH * helmMeta.heightRatio;
-      const hw = hh * (helmBundle.sprite.width / helmBundle.sprite.height);
-      const hx = -hw * 0.48 + hw * helmMeta.xOffset;
-      const hy = -headH * 0.84 + headH * helmMeta.yOffset;
-      ctx.drawImage(helmBundle.sprite, hx, hy, hw, hh);
-    }
-    ctx.restore();
-  }
-
-  // Щит держим перед корпусом (на ближнем плече/руке), чтобы золотой крест был отлично виден!
-  if (showModularOverlay && offHandType === 'shield' && sockets) {
-    const ohBundle = getOffhandSpriteBundle('shield');
-    drawAttachedItem(ctx, ohBundle, sockets.offHand, wp?.offAngle || 0, wp?.offDX || 0, wp?.offDY || 0, h);
-  }
-
-  // Слой 7: ближний сокет (mainHand с активным оружием)
-  if (showModularOverlay && mainWeaponType && sockets) {
+  // Слой 4: ближний сокет mainHand с активным оружием
+  if (showWeaponOverlay && mainWeaponType) {
     const wBundle = getWeaponSpriteBundle(mainWeaponType, unit);
-    const glowColor =
-      unit.role === 'healer' || unit?.armor?.armorType === 'cleric_robe' ? '#70f2a8' : '#7ac8ff';
+    const glowColor = unit.role === 'healer' ? '#70f2a8' : '#7ac8ff';
     drawAttachedItem(
       ctx,
       wBundle,
@@ -4255,16 +4129,87 @@ function drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRat
       wp?.mainDY || 0,
       h,
       wp?.drawGlow || 0,
-      glowColor
+      glowColor,
+      wp?.bowPull || 0
     );
   }
 
   ctx.restore();
 }
 
+function resolveHeroBodyBundle(unit, pose = 'idle') {
+  const archetype = normalizeBodyArchetype(unit?.armor?.armorType, unit?.role);
+  const isMounted = Boolean(unit?.mount?.mountType);
+
+  // 1) Приоритет: безоружное цельное тело assets/sprites/bodies/<archetype>_(mount|stand).png
+  const bodyPath = isMounted ? BODY_MOUNT_PATHS[archetype] : BODY_STAND_PATHS[archetype];
+  const bodyReady = ensureModularSprite(`body_${archetype}_${isMounted ? 'mount' : 'stand'}`, bodyPath);
+  if (bodyReady) {
+    return {
+      sprite: bodyReady.sprite,
+      shadow: bodyReady.shadow,
+      flash: null,
+      isExternal: true,
+      isUnarmedBody: true,
+      spriteKey: `${archetype}_${isMounted ? 'mount' : 'stand'}`,
+      anchorXRatio: bodyReady.anchorXRatio,
+      anchorYRatio: bodyReady.anchorYRatio,
+    };
+  }
+
+  // 2) Fallback на уже загруженный цельный PNG героя (если выбрана другая броня — показываем подходящий архетип)
+  const defaultRoleArch = getDefaultArmorForRole(unit?.role);
+  const fallbackKey =
+    archetype !== defaultRoleArch
+      ? BODY_FALLBACK_SPRITE_KEYS[archetype] || resolveUnitSpriteKey(unit)
+      : resolveUnitSpriteKey(unit);
+  const actionKey = pose && pose !== 'idle' ? ACTION_SPRITE_MAP[fallbackKey]?.[pose] : null;
+  if (actionKey) {
+    const actionExt = ensureExternalSprite(actionKey);
+    if (actionExt) {
+      return {
+        sprite: actionExt.sprite,
+        shadow: actionExt.shadow,
+        flash: null,
+        isExternal: true,
+        isUnarmedBody: false,
+        spriteKey: actionKey,
+        anchorXRatio: actionExt.anchorXRatio,
+        anchorYRatio: actionExt.anchorYRatio,
+      };
+    }
+  }
+  const ext = ensureExternalSprite(fallbackKey);
+  if (ext) {
+    return {
+      sprite: ext.sprite,
+      shadow: ext.shadow,
+      flash: null,
+      isExternal: true,
+      isUnarmedBody: false,
+      spriteKey: fallbackKey,
+      anchorXRatio: ext.anchorXRatio,
+      anchorYRatio: ext.anchorYRatio,
+    };
+  }
+
+  // 3) Процедурный fallback
+  const proc = getProceduralUnitSpriteBundle(unit);
+  return {
+    sprite: proc.sprite,
+    shadow: proc.shadow,
+    flash: proc.flash,
+    isExternal: false,
+    isUnarmedBody: false,
+    spriteKey: fallbackKey,
+    anchorXRatio: 0.5,
+    anchorYRatio: UNIT_FOOT_Y / UNIT_SPRITE_H,
+  };
+}
+
 /**
- * Отрисовывает PNG-спрайт (или полную 7-слойную модульную сборку героя с бронёй, головой, шлемом, оружием и маунтом)
- * на частоте 10 FPS в стиле предрендеренной 2D-анимации конца 90-х (HoMM3).
+ * Отрисовывает цельный 2.5D-спрайт (или 4-слойную сборку героя с маунтом, offHand и mainHand)
+ * на частоте 10 FPS в стиле Heroes of Might and Magic III.
  */
 export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}) {
   const isHero =
@@ -4274,40 +4219,11 @@ export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}
     unit?.role === 'archer' ||
     unit?.role === 'buffer';
 
-  // Приоритетно загружаем модульную броню (assets/sprites/armor/<armorType>.png);
-  // если PNG ещё грузится — используем цельный PNG героя как fallback.
-  let bundle = null;
-  if (isHero) {
-    const armorType = unit?.armor?.armorType || getDefaultArmorForRole(unit?.role);
-    const armorPath = ARMOR_PATHS[armorType];
-    if (armorPath) {
-      const armorSprite = ensureModularSprite(`armor_${armorType}`, armorPath);
-      if (armorSprite) {
-        bundle = {
-          sprite: armorSprite.sprite,
-          shadow: armorSprite.shadow,
-          layers: armorSprite.layers,
-          flash: null,
-          isExternal: true,
-          isUnarmedModular: true,
-          spriteKey: armorType,
-          anchorXRatio: armorSprite.anchorXRatio,
-          anchorYRatio: armorSprite.anchorYRatio,
-        };
-      }
-    }
-  }
-  if (!bundle) {
-    bundle = getUnitSpriteBundle(unit, opts.pose || 'idle');
-  }
+  const bundle = isHero
+    ? resolveHeroBodyBundle(unit, opts.pose || 'idle')
+    : getUnitSpriteBundle(unit, opts.pose || 'idle');
 
-  const baseDims = getUnitDrawDims(unit, bundle, drawSize);
-  // Уменьшаем высоту самой брони на ~18%, чтобы с головой и шлемом герой совпадал по росту с врагами
-  const dimsScale = bundle.isUnarmedModular ? 0.82 : 1;
-  const w = baseDims.w * dimsScale;
-  const h = baseDims.h * dimsScale;
-  const anchorXRatio = baseDims.anchorXRatio;
-  const footRatio = baseDims.footRatio;
+  const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
   const idHash = hashStr(unit.id || unit.sourceHeroId || unit.name);
   const facing = opts.facing ?? (unit.team === 'enemy' ? -1 : 1);
 
@@ -4316,7 +4232,7 @@ export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}
   const animPhase = opts.animPhase !== undefined ? opts.animPhase : Math.floor(qTime * 3.5);
   const lp =
     opts.noBreath && animState === 'idle'
-      ? { bodyX: 0, bodyY: 0, bodyRot: 0, torsoX: 0, torsoY: 0, torsoRot: 0, headX: 0, headY: 0, headRot: 0 }
+      ? { bodyX: 0, bodyY: 0, bodyRot: 0, socketDX: 0, socketDY: 0 }
       : getLayeredPoseTransforms(animState, animPhase, idHash);
 
   const footY = opts.anchorFeet ? y : y + (opts.shadowY ?? h * 0.28);
@@ -4361,7 +4277,7 @@ export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}
     const { c: comp, ctx: compCtx } = getScratchCanvas('layer', cw, ch);
     compCtx.save();
     compCtx.translate(padX + w * anchorXRatio, padTop + h * footRatio);
-    drawHeroSixLayerAssembly(compCtx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
+    drawHeroSimpleAssembly(compCtx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
     compCtx.restore();
 
     if (darken > 0) {
@@ -4378,18 +4294,20 @@ export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}
     }
     ctx.drawImage(comp, 0, 0, cw, ch, -padX - w * anchorXRatio, -padTop - h * footRatio, cw, ch);
   } else {
-    drawHeroSixLayerAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
+    drawHeroSimpleAssembly(ctx, unit, bundle, w, h, anchorXRatio, footRatio, drawSize, lp, animState, animPhase, idHash);
   }
 
   ctx.restore();
 }
 
 /**
- * Карточка портрета героя в Таверне: тот же PNG-спрайт (или процедурный fallback)
+ * Карточка портрета героя в Таверне: тот же цельный PNG-спрайт (и оружие/маунт)
  * на живописном фоне с мягкой виньеткой и золотой рамкой.
  */
 export function drawHeroPortraitSprite(canvas, hero) {
+  if (!canvas || !hero) return;
   const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
@@ -4409,60 +4327,29 @@ export function drawHeroPortraitSprite(canvas, hero) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Warm rim highlight from top-left
   ctx.fillStyle = 'rgba(255, 224, 152, 0.08)';
   ctx.beginPath();
   ctx.arc(w * 0.28, h * 0.22, w * 0.45, 0, Math.PI * 2);
   ctx.fill();
 
-  // Floor ground hint
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fillRect(0, h - 8, w, 8);
 
-  const hasModular = Boolean(
-    hero.mount?.mountType ||
-      hero.mainHand?.weaponType ||
-      hero.offHand?.itemType ||
-      hero.armor?.armorType ||
-      hero.helmet?.helmetType
-  );
-  if (hasModular) {
-    const drawSize = hero.mount?.mountType ? Math.min(w, h) * 0.44 : Math.min(w, h) * 0.72;
-    drawUnitSprite(ctx, { ...hero, unitKind: 'hero', team: 'ally' }, w / 2, h - Math.max(4, h * 0.06), drawSize, 0, {
-      anchorFeet: true,
-      skipShadow: true,
-      noBreath: true,
-      facing: 1,
-      animState: 'idle',
-      animPhase: 0,
-    });
-    // Держим портрет в очереди перерисовки, пока догружаются слои брони/головы/шлема/оружия/маунта
-    const anyLoading = [...modularExternalSprites.values()].some((e) => e.status === 'loading');
-    if (anyLoading) {
-      pendingPortraits.set(canvas, { hero, spriteKey: '*' });
-    } else {
-      pendingPortraits.delete(canvas);
-    }
+  const drawSize = hero.mount?.mountType ? Math.min(w, h) * 0.46 : Math.min(w, h) * 0.8;
+  drawUnitSprite(ctx, { ...hero, unitKind: 'hero', team: 'ally' }, w / 2, h - Math.max(4, h * 0.05), drawSize, 0, {
+    anchorFeet: true,
+    skipShadow: true,
+    noBreath: true,
+    facing: 1,
+    animState: 'idle',
+    animPhase: 0,
+  });
+
+  const anyLoading = [...urlSpriteCache.values()].some((e) => e.status === 'loading');
+  if (anyLoading) {
+    pendingPortraits.set(canvas, { hero, spriteKey: '*' });
   } else {
-    const bundle = getUnitSpriteBundle({ ...hero, unitKind: 'hero', team: 'ally' });
-    const { sprite } = bundle;
-    if (bundle.isExternal) {
-      pendingPortraits.delete(canvas);
-      const scale = Math.min((w * 0.92) / sprite.width, (h * 0.92) / sprite.height);
-      const drawW = sprite.width * scale;
-      const drawH = sprite.height * scale;
-      ctx.drawImage(sprite, (w - drawW) / 2, h - drawH - 4, drawW, drawH);
-    } else {
-      const extState = externalSprites.get(bundle.spriteKey);
-      if (extState && extState.status === 'loading') {
-        pendingPortraits.set(canvas, { hero, spriteKey: bundle.spriteKey });
-      } else {
-        pendingPortraits.delete(canvas);
-      }
-      const drawH = h * 0.96;
-      const drawW = drawH * (sprite.width / sprite.height);
-      ctx.drawImage(sprite, (w - drawW) / 2, h - drawH - 2, drawW, drawH);
-    }
+    pendingPortraits.delete(canvas);
   }
 
   // Gold inner frame
