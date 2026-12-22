@@ -1,4 +1,4 @@
-import { ALL_SUPPORT_TYPE_IDS, SUPPORT_UNIT_TYPES } from '../logic/constants.js';
+import { ALL_CREATURE_SPEC_IDS, getCreatureSpecMeta } from '../logic/constants.js';
 import {
   AURA_ELEMENTS,
   AURA_MODES,
@@ -7,6 +7,7 @@ import {
   PERK_BRANCHES,
   RANGED_MODES,
   countSpentPerks,
+  getAbilityRequirement,
   getAuraRadius,
   getMagicCooldown,
   getMeleeDebuffSpec,
@@ -65,10 +66,14 @@ function getBranchSummary(perks, branchId) {
     return `Радиус: ${rad} гекс.`;
   }
   if (branchId === 'creatureSpec') {
-    const r = perks.creatureSpec.rank;
-    const unit = SUPPORT_UNIT_TYPES[perks.creatureSpec.unitTypeId];
+    const uid = perks.creatureSpec.unitTypeId;
+    const r = perks.creatureSpecs?.[uid] ?? perks.creatureSpec.rank;
+    const meta = getCreatureSpecMeta(uid);
+    if (meta?.kind === 'enemy') {
+      return `Бродячее (ур. ${meta.creatureLevel}, нужен герой ур. ${meta.requiredHeroLevel}) · +10% урон / -8% получ.`;
+    }
     return r > 0
-      ? `+${r} старт. слот (${unit?.name || ''}), +${r * 10}% статов`
+      ? `+${r} старт. слот (${meta?.name || ''}), +${r * 10}% статов`
       : 'Перенос резерва на карту с 1 хода';
   }
   return '';
@@ -85,7 +90,7 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
       <div class="perk-drawer-head tabular">
         <span>Ветки перков · вложено ${spent}</span>
         <span class="${canInvest ? 'gold' : 'muted'}">
-          Очков: <strong>${hero.perkPoints}</strong>
+          Очков развития: <strong>${hero.perkPoints}</strong>
         </span>
       </div>
       <div class="perk-grid">
@@ -128,9 +133,13 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
               </div>
             `;
           } else if (branch.id === 'creatureSpec') {
-            const specOpts = ALL_SUPPORT_TYPE_IDS.map((id) => {
-              const t = SUPPORT_UNIT_TYPES[id];
-              return `<option value="${esc(id)}" ${id === p.creatureSpec.unitTypeId ? 'selected' : ''}>${esc(t.name)}</option>`;
+            const specOpts = ALL_CREATURE_SPEC_IDS.map((id) => {
+              const meta = getCreatureSpecMeta(id);
+              const label =
+                meta?.kind === 'enemy'
+                  ? `${meta.name} (ур. ${meta.creatureLevel} · герой ≥ ${meta.requiredHeroLevel})`
+                  : meta?.name || id;
+              return `<option value="${esc(id)}" ${id === p.creatureSpec.unitTypeId ? 'selected' : ''}>${esc(label)}</option>`;
             }).join('');
             controls = `
               <select class="perk-select" data-perk-opt="${esc(scope)}:${esc(hero.id)}:creatureSpec:unitTypeId" aria-label="Вид существ">
@@ -138,6 +147,12 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
               </select>
             `;
           }
+
+          const specReq =
+            branch.id === 'creatureSpec'
+              ? getAbilityRequirement(hero, `spec:${p.creatureSpec.unitTypeId}`)
+              : { allowed: true, requiredLevel: 1 };
+          const canAddThis = canInvest && specReq.allowed;
 
           return `
             <div class="perk-row ${rank > 0 ? 'active' : ''}">
@@ -151,10 +166,10 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
               </div>
               <button
                 type="button"
-                class="btn-sm perk-plus ${canInvest ? 'btn-primary' : ''}"
+                class="btn-sm perk-plus ${canAddThis ? 'btn-primary' : ''}"
                 data-perk-add="${esc(scope)}:${esc(hero.id)}:${esc(branch.id)}"
-                title="${esc(branch.desc)}"
-                ${canInvest ? '' : 'disabled'}
+                title="${specReq.allowed ? esc(branch.desc) : `Требуется уровень героя ≥ ${specReq.requiredLevel}`}"
+                ${canAddThis ? '' : 'disabled'}
               >+</button>
             </div>
           `;

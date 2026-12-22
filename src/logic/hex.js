@@ -120,6 +120,48 @@ export function getReachableHexes(start, maxSteps, blockedSet) {
   return visited;
 }
 
+export function findHexPath(start, target, blockedSet, maxSteps = 20) {
+  if (!start || !target) return [];
+  const startKey = hexKey(start.q, start.r);
+  const targetKey = hexKey(target.q, target.r);
+  if (startKey === targetKey) return [{ q: start.q, r: start.r }];
+
+  const parent = new Map();
+  const dist = new Map();
+  const queue = [{ q: start.q, r: start.r, d: 0 }];
+  dist.set(startKey, 0);
+  parent.set(startKey, null);
+
+  let found = false;
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur.d >= maxSteps) continue;
+    for (const n of getHexNeighbors(cur.q, cur.r)) {
+      const k = hexKey(n.q, n.r);
+      if (blockedSet.has(k) && k !== targetKey) continue;
+      if (dist.has(k)) continue;
+      dist.set(k, cur.d + 1);
+      parent.set(k, cur);
+      if (k === targetKey) {
+        found = true;
+        break;
+      }
+      queue.push({ q: n.q, r: n.r, d: cur.d + 1 });
+    }
+    if (found) break;
+  }
+
+  if (!found) return [{ q: start.q, r: start.r }, { q: target.q, r: target.r }];
+  const path = [];
+  let cur = { q: target.q, r: target.r };
+  while (cur) {
+    path.push({ q: cur.q, r: cur.r });
+    cur = parent.get(hexKey(cur.q, cur.r));
+  }
+  path.reverse();
+  return path;
+}
+
 export function findHexStepToward(start, target, blockedSet, maxSteps) {
   const reachable = getReachableHexes(start, maxSteps, blockedSet);
   let best = null;

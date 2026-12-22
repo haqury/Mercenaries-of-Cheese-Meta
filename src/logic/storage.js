@@ -13,14 +13,12 @@ export function createInitialSave() {
   const reserve = createEmptyCreatureReserve();
   reserve.banner_guard = 1;
 
-  // Добавляем по 1 расходнику в пояс стартовых героев и пару зелий в сундук
-  if (starter.heroes[0]) starter.heroes[0].belt = [createConsumable('hp_potion'), createConsumable('scroll_power'), null, null, null, null];
-  if (starter.heroes[1]) starter.heroes[1].belt = [createConsumable('mp_potion'), createConsumable('hp_potion'), null, null, null, null];
-  if (starter.heroes[2]) starter.heroes[2].belt = [createConsumable('mp_potion'), createConsumable('scroll_fire'), null, null, null, null];
+  // Добавляем стартовые расходники в пояс героя и пару зелий в сундук
+  if (starter.heroes[0]) starter.heroes[0].belt = [createConsumable('hp_potion'), createConsumable('scroll_power'), createConsumable('mp_potion'), null, null, null];
   starter.inventory.push(createConsumable('hp_potion'), createConsumable('mp_potion'), createConsumable('scroll_shield'));
 
   return migrateSaveState({
-    version: 3,
+    version: 4,
     metaGold: STARTING_META_GOLD,
     tavernSlots: INITIAL_TAVERN_SLOTS,
     heroes: starter.heroes,

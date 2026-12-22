@@ -797,14 +797,93 @@ input[type='range'] {
   line-height: 1.45;
 }
 
-/* ---------------- MAP SCREEN ---------------- */
+/* ---------------- MAP SCREEN (HoMM3 Carved Wood & Gold Frame) ---------------- */
 .map-layout {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 330px;
+  grid-template-columns: 1fr 318px;
   overflow: hidden;
+  border: 4px solid #3c2614;
+  border-radius: 6px;
+  box-shadow:
+    inset 0 0 0 1px #c89a44,
+    inset 0 0 0 3px #1c120a,
+    0 6px 24px rgba(0, 0, 0, 0.55);
+  background: #1b120b;
 }
+
+.homm-rivet {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #ffe69a 0%, #b8842e 55%, #4e3310 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 250, 210, 0.6);
+  pointer-events: none;
+  z-index: 20;
+}
+.homm-rivet.tl { top: 4px; left: 4px; }
+.homm-rivet.tr { top: 4px; right: 4px; }
+.homm-rivet.bl { bottom: 4px; left: 4px; }
+.homm-rivet.br { bottom: 4px; right: 4px; }
+
+.map-resource-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 14px;
+  background: linear-gradient(180deg, #3c2716 0%, #24170c 58%, #180f07 100%);
+  border-bottom: 2px solid #8f6828;
+  box-shadow: inset 0 1px 0 rgba(244, 206, 118, 0.3), 0 2px 6px rgba(0, 0, 0, 0.45);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.map-res-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.map-res-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  background: rgba(14, 10, 6, 0.72);
+  border: 1px solid rgba(196, 152, 72, 0.42);
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.map-res-pill.gold-pill {
+  border-color: rgba(242, 202, 107, 0.62);
+  background: linear-gradient(180deg, rgba(64, 44, 16, 0.85) 0%, rgba(28, 19, 8, 0.9) 100%);
+}
+
+.map-res-label {
+  color: #cbb996;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.map-res-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.map-res-dot.gold { background: radial-gradient(circle at 35% 35%, #fff2a6, #d99b26); box-shadow: 0 0 5px rgba(245, 202, 86, 0.6); }
+.map-res-dot.castle { background: radial-gradient(circle at 35% 35%, #9bd0ff, #3875c7); }
+.map-res-dot.loot { background: radial-gradient(circle at 35% 35%, #a2f5c0, #3aa865); }
 
 @media (max-width: 980px) {
   .map-layout {
@@ -820,8 +899,12 @@ input[type='range'] {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #121611;
+  background: #10150e;
   overflow: hidden;
+}
+
+.homm-canvas-well {
+  box-shadow: inset 0 0 0 2px #5c3e1d, inset 0 0 18px rgba(0, 0, 0, 0.65);
 }
 
 .canvas-stage canvas {
@@ -836,27 +919,43 @@ input[type='range'] {
   left: 12px;
   bottom: 12px;
   pointer-events: none;
-  padding: 6px 10px;
-  background: rgba(20, 24, 20, 0.9);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  color: var(--text-main);
-  max-width: 360px;
+  padding: 5px 10px;
+  background: linear-gradient(180deg, rgba(36, 25, 14, 0.94) 0%, rgba(18, 13, 8, 0.94) 100%);
+  border: 1px solid #b88e42;
+  border-radius: 3px;
+  font-size: 11.5px;
+  color: #f4e6c8;
+  max-width: 400px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
 }
 
 .map-sidebar {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--surface-1);
-  border-left: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, #271a10 0%, #1b120b 45%, #160f09 100%);
+  border-left: 3px solid #6e4e24;
+  box-shadow: inset 1px 0 0 rgba(235, 195, 108, 0.25);
   overflow: hidden;
+}
+
+.homm-minimap-box {
+  padding: 8px;
+  background: linear-gradient(180deg, #352313 0%, #21150c 100%);
+  border-bottom: 2px solid #8c6629;
+}
+
+.homm-minimap-frame {
+  padding: 3px;
+  border: 2px solid #a87f38;
+  border-radius: 4px;
+  background: #120d08;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 224, 144, 0.25);
 }
 
 .sidebar-section {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid rgba(196, 152, 72, 0.2);
 }
 
 .sidebar-heading {
@@ -2449,6 +2548,48 @@ input[type='range'] {
   border-left: 1px solid var(--border-subtle);
 }
 
+.battle-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-right: 4px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.battle-speed-group button {
+  padding: 2px 6px;
+  font-size: 10.5px;
+  min-width: 26px;
+}
+
+.prog-row.locked {
+  opacity: 0.62;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.prog-tier-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(223, 179, 80, 0.14);
+  border: 1px solid rgba(223, 179, 80, 0.35);
+  color: var(--gold-bright);
+}
+
+.prog-req-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(212, 92, 82, 0.16);
+  border: 1px solid rgba(228, 108, 96, 0.4);
+  color: #f3a49b;
+}
+
 .battle-stance-toggle {
   display: inline-flex;
   align-items: center;
@@ -3099,6 +3240,853 @@ input[type='range'] {
 
 .tavern-hero-badge.servant {
   background: linear-gradient(180deg, rgba(28, 48, 34, 0.95) 0%, rgba(16, 28, 20, 0.96) 100%);
+}
+
+/* ---------------- HoMM3 MAP SIZE PICKER ---------------- */
+.map-size-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+}
+
+.map-size-label {
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.map-size-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.map-size-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.map-size-btn strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--text-main);
+}
+
+.map-size-btn span {
+  font-size: 10.5px;
+  font-family: var(--font-mono, monospace);
+}
+
+.map-size-btn small {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.map-size-btn:hover {
+  border-color: rgba(242, 202, 107, 0.55);
+}
+
+.map-size-btn.active {
+  border-color: var(--gold-bright);
+  background: rgba(242, 202, 107, 0.14);
+  box-shadow: 0 0 10px rgba(242, 202, 107, 0.18);
+}
+
+.map-size-btn.active strong {
+  color: var(--gold-bright);
+}
+
+/* ---------------- HoMM3 EXPEDITION ARMY STRIP & SQUADS ---------------- */
+.map-main-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.map-main-col .canvas-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.map-minimap-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11px;
+}
+
+.map-squad-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-squad-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+  color: var(--text-soft);
+  text-align: left;
+}
+
+.map-squad-chip.active {
+  border-color: var(--gold-bright);
+  background: rgba(242, 202, 107, 0.14);
+  color: var(--gold-bright);
+}
+
+.map-army-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, #1d1711 0%, #14100b 100%);
+  min-height: 98px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.map-army-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 132px;
+  padding-right: 8px;
+  border-right: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.map-army-title-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.map-army-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-army-actions .btn-sm {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.map-army-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(78px, 1fr));
+  gap: 6px;
+  flex: 1;
+  min-width: 560px;
+}
+
+.map-army-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 4px 4px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(186, 142, 74, 0.32);
+  background: linear-gradient(180deg, rgba(44, 34, 24, 0.85) 0%, rgba(20, 16, 12, 0.94) 100%);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.map-army-slot:hover:not(.empty) {
+  border-color: var(--gold-bright);
+  transform: translateY(-1px);
+}
+
+.map-army-slot.hero {
+  border-color: rgba(242, 202, 107, 0.56);
+}
+
+.map-army-slot.support {
+  border-color: rgba(94, 184, 128, 0.44);
+}
+
+.map-army-slot.empty {
+  cursor: default;
+  justify-content: center;
+  border-style: dashed;
+  border-color: rgba(186, 142, 74, 0.18);
+  background: rgba(14, 12, 10, 0.55);
+}
+
+.map-army-slot-num {
+  font-size: 11px;
+  color: rgba(200, 180, 140, 0.3);
+}
+
+.map-army-canvas {
+  width: 44px;
+  height: 48px;
+  display: block;
+}
+
+.map-army-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  background: rgba(14, 12, 10, 0.92);
+  border: 1px solid rgba(242, 202, 107, 0.52);
+  color: var(--gold-bright);
+}
+
+.map-army-badge.perk-dot {
+  right: auto;
+  left: 3px;
+  border-color: #7ef0a6;
+  color: #7ef0a6;
+}
+
+.map-army-badge.count {
+  border-color: rgba(126, 210, 152, 0.65);
+  color: #9af2b4;
+}
+
+.map-army-name {
+  width: 100%;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-main);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-army-sub {
+  font-size: 9.5px;
+  line-height: 1.1;
+}
+
+.map-army-hp {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.map-army-hp > span {
+  display: block;
+  height: 100%;
+}
+
+.map-army-split-btn {
+  width: 100%;
+  margin-top: 1px;
+  padding: 1px 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  border-radius: 3px;
+  border: 1px solid rgba(110, 198, 138, 0.55);
+  background: rgba(54, 124, 78, 0.35);
+  color: #b7f5cb;
+}
+
+.map-army-split-btn:hover {
+  background: rgba(68, 156, 98, 0.52);
+}
+
+/* ---------------- RIGHT-CLICK SQUAD MENU MODAL ---------------- */
+.map-squad-modal {
+  width: min(640px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.map-squad-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 4px;
+}
+
+.map-squad-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-squad-hero-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+}
+
+.map-squad-portrait {
+  width: 52px;
+  height: 60px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 202, 107, 0.38);
+  background: rgba(20, 15, 10, 0.85);
+  flex-shrink: 0;
+}
+
+.map-squad-hero-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-squad-hero-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.map-squad-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.map-squad-stats strong {
+  color: var(--text-main);
+}
+
+.map-squad-hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.map-split-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-split-controls .perk-select {
+  width: auto;
+  min-width: 120px;
+  max-width: 170px;
+}
+
+.map-squad-support-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+
+.map-squad-support-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+}
+
+.map-squad-sup-canvas {
+  width: 38px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
+/* ---------------- HoMM3 SQUAD MENU & DRAG-AND-DROP SLOTS ---------------- */
+.map-army-slot[draggable="true"] {
+  cursor: grab;
+}
+
+.map-army-slot[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.map-army-slot.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.95);
+}
+
+.map-army-slot.drag-over {
+  border-color: #ffe284 !important;
+  box-shadow: 0 0 0 2px rgba(255, 226, 132, 0.72), inset 0 0 12px rgba(255, 214, 102, 0.25);
+  background: linear-gradient(180deg, rgba(84, 62, 24, 0.92) 0%, rgba(36, 26, 12, 0.95) 100%) !important;
+}
+
+.map-army-slot.selected {
+  border-color: #ffe084 !important;
+  box-shadow: 0 0 0 2px rgba(242, 202, 107, 0.65), 0 0 12px rgba(242, 202, 107, 0.28);
+  background: linear-gradient(180deg, rgba(72, 52, 22, 0.94) 0%, rgba(28, 20, 10, 0.96) 100%) !important;
+}
+
+.homm-squad-modal {
+  position: relative;
+  width: min(1140px, 96vw);
+  max-width: min(1140px, 96vw);
+  height: min(860px, 92vh);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 12px;
+  background: linear-gradient(180deg, #2c1e12 0%, #1d140c 55%, #160e08 100%);
+  border: 4px solid #4a3018;
+  border-radius: 7px;
+  box-shadow:
+    inset 0 0 0 1px #c89a44,
+    inset 0 0 0 3px #181008,
+    0 14px 44px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.homm-squad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid rgba(196, 152, 72, 0.42);
+  flex-shrink: 0;
+}
+
+.homm-squad-body {
+  display: grid;
+  grid-template-columns: minmax(380px, 1.05fr) minmax(380px, 1fr);
+  gap: 14px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+@media (max-width: 900px) {
+  .homm-squad-modal {
+    height: 92vh;
+    width: 97vw;
+    max-width: 97vw;
+  }
+  .homm-squad-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .homm-squad-right {
+    overflow: visible;
+  }
+}
+
+.homm-squad-left,
+.homm-squad-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(14, 10, 6, 0.62);
+  border: 1px solid rgba(196, 152, 72, 0.32);
+  border-radius: 5px;
+  box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.55);
+}
+
+.homm-squad-left {
+  overflow-y: auto;
+}
+
+.homm-squad-right {
+  overflow: hidden;
+}
+
+.homm-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.homm-doll-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 136px minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.homm-doll-portrait {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid rgba(202, 158, 76, 0.45);
+  background:
+    radial-gradient(circle at 50% 35%, rgba(235, 192, 104, 0.22) 0%, rgba(42, 30, 18, 0.9) 68%, rgba(16, 12, 8, 0.96) 100%);
+  min-height: 158px;
+  overflow: hidden;
+}
+
+.homm-doll-slot {
+  padding: 5px 7px !important;
+  font-size: 11px;
+  min-height: 48px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease, background 0.14s ease;
+}
+
+.homm-inv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.homm-inv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e4c686;
+}
+
+.homm-belt-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.homm-bp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.homm-bp-cell {
+  padding: 5px 6px !important;
+  min-height: 52px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease, background 0.14s ease;
+}
+
+.homm-points-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(64, 44, 16, 0.65) 0%, rgba(28, 18, 8, 0.85) 100%);
+  border: 1px solid rgba(242, 202, 107, 0.5);
+  flex-shrink: 0;
+}
+
+.homm-sec-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #dfb662;
+  border-bottom: 1px solid rgba(196, 152, 72, 0.28);
+  padding-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.homm-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.homm-stat-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(26, 19, 12, 0.86);
+  border: 1px solid rgba(186, 142, 74, 0.28);
+}
+
+.homm-stat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.homm-stat-sub {
+  font-size: 10.5px;
+  color: #ab9e87;
+  line-height: 1.25;
+}
+
+.homm-skills-list {
+  flex: 1 1 240px;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 6px;
+  overflow-y: auto;
+}
+
+.homm-prog-row {
+  padding: 7px 9px !important;
+  flex-shrink: 0;
+}
+
+.homm-support-backdrop {
+  flex: 1;
+  min-height: 290px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px;
+  border-radius: 6px;
+  border: 2px solid rgba(202, 158, 76, 0.48);
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--sup-accent, #6ec495) 28%, transparent) 0%, rgba(36, 26, 16, 0.88) 60%, rgba(12, 9, 6, 0.96) 100%);
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.65);
+}
+
+.homm-support-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.homm-support-count {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(14, 10, 6, 0.85);
+  border: 1px solid rgba(242, 202, 107, 0.55);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.homm-support-art-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 200px;
+}
+
+.homm-support-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.homm-tag {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 3px;
+  background: rgba(16, 12, 8, 0.82);
+  border: 1px solid rgba(196, 152, 72, 0.35);
+  color: #e4d4b0;
+}
+
+.homm-sup-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.homm-sup-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  background: rgba(24, 18, 12, 0.86);
+  border: 1px solid rgba(196, 152, 72, 0.25);
+  font-size: 12px;
+}
+
+.homm-squad-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 2px solid rgba(196, 152, 72, 0.42);
+  flex-shrink: 0;
+}
+
+.homm-squad-bottom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.homm-modal-strip {
+  min-width: 0;
+  width: 100%;
+}
+
+/* ---------------- LOOT DISTRIBUTION MODAL & ITEM DRAG-AND-DROP ---------------- */
+.homm-loot-tray {
+  flex: 1 1 260px;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 5px;
+  background: rgba(10, 8, 5, 0.56);
+  border: 1px dashed rgba(202, 158, 76, 0.38);
+  overflow-y: auto;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.homm-loot-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(44, 31, 18, 0.94) 0%, rgba(24, 17, 10, 0.96) 100%);
+  border: 1px solid rgba(202, 158, 76, 0.44);
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+.homm-loot-card:hover {
+  border-color: #f2ca6b;
+  box-shadow: 0 0 10px rgba(242, 202, 107, 0.22);
+}
+
+.homm-loot-card:active {
+  cursor: grabbing;
+}
+
+.homm-loot-card.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.97);
+}
+
+.homm-loot-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: rgba(12, 9, 6, 0.85);
+  border: 1px solid rgba(196, 152, 72, 0.36);
+}
+
+.homm-loot-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.homm-loot-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.homm-loot-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.homm-loot-stats {
+  font-size: 11.5px;
+  color: #dfd0b4;
+}
+
+.homm-loot-hint {
+  font-size: 10.5px;
+  color: #88d69f;
+}
+
+[data-item-drag] {
+  cursor: grab;
+}
+
+[data-item-drag]:active {
+  cursor: grabbing;
+}
+
+.is-drop-valid {
+  border-color: #6fe395 !important;
+  box-shadow: 0 0 0 1px rgba(111, 227, 149, 0.65), inset 0 0 10px rgba(84, 210, 128, 0.2) !important;
+  background: rgba(24, 58, 34, 0.48) !important;
+}
+
+.is-drop-active {
+  border-color: #ffe284 !important;
+  box-shadow: 0 0 0 2px rgba(255, 226, 132, 0.85), inset 0 0 14px rgba(255, 214, 102, 0.34) !important;
+  background: rgba(84, 62, 22, 0.72) !important;
+}
+
+.is-drop-invalid {
+  opacity: 0.42;
+}
+
+.homm-sidebar-unit-btn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
 }
 
 

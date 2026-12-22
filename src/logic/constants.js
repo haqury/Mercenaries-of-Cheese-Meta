@@ -1,11 +1,21 @@
-export const MAP_COLS = 14;
-export const MAP_ROWS = 10;
+export const MAP_SIZES = {
+  S: { id: 'S', label: 'S (36×36)', name: 'Малая', cols: 36, rows: 36, castles: 3, mines: 4, dwellings: 4, shrines: 4, chests: 10, goldPiles: 10, enemies: 16 },
+  M: { id: 'M', label: 'M (72×72)', name: 'Средняя', cols: 72, rows: 72, castles: 5, mines: 7, dwellings: 6, shrines: 6, chests: 20, goldPiles: 18, enemies: 30 },
+  L: { id: 'L', label: 'L (108×108)', name: 'Большая', cols: 108, rows: 108, castles: 7, mines: 10, dwellings: 9, shrines: 9, chests: 32, goldPiles: 28, enemies: 46 },
+  XL: { id: 'XL', label: 'XL (144×144)', name: 'Очень большая', cols: 144, rows: 144, castles: 9, mines: 14, dwellings: 12, shrines: 12, chests: 45, goldPiles: 40, enemies: 64 },
+};
+export const MAP_SIZE_IDS = Object.keys(MAP_SIZES);
+export const DEFAULT_MAP_SIZE_ID = 'M';
+
+export const MAP_COLS = MAP_SIZES.M.cols;
+export const MAP_ROWS = MAP_SIZES.M.rows;
 
 export const HEX_COLS = 15;
 export const HEX_ROWS = 11;
 
-export const INITIAL_TAVERN_SLOTS = 4;
-export const MAX_TAVERN_SLOTS = 7;
+export const INITIAL_TAVERN_SLOTS = 7;
+export const MAX_TAVERN_SLOTS = 8;
+export const MAX_TOTAL_HEROES = 8;
 export const MAX_EXPEDITION_UNITS = 7;
 export const MAX_ACTIVE_SQUAD = 7;
 export const MIN_ACTIVE_SQUAD = 1;
@@ -15,73 +25,80 @@ export const BELT_SIZE = 6;
 export const BACKPACK_SIZE = 10;
 export const BUFF_XP_TRANSFER_RATIO = 0.25;
 
-export const BASE_MOVE_POINTS = 6;
-export const STARTING_META_GOLD = 1500;
+// HoMM3-шкала очков хода: дорога = 0.75 (20 клеток), луг = 1.0 (15 клеток), лес = 1.5 (10 клеток), диагональ ×1.41
+export const BASE_MOVE_POINTS = 15;
+export const STARTING_META_GOLD = 2500;
 export const BASE_SLOT_PRICE = 100;
 export const BASE_HIRE_PRICE = 100;
 export const SHOP_REFRESH_PRICE = 35;
 
 export const STORAGE_KEY = 'citadel_extraction_tactics_v1';
 
+// Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
+export const BASE_HERO_STATS = { hp: 108, atk: 14, def: 10, ranged: 12, mag: 12, mp: 32, spd: 10, healBonus: 0 };
+export const BASE_HERO_GROWTH = { hp: 16, atk: 2.6, def: 2.2, ranged: 2.2, mag: 2.4, mp: 6, spd: 0.4, healBonus: 0 };
+
+// Образы героев — ТОЛЬКО внешность (имя/цвет/силуэт). Никаких встроенных способностей, заклинаний или бонусов статов!
 export const ROLES = {
   warrior: {
     id: 'warrior',
     name: 'Воин',
     short: 'ВОИ',
     color: '#d45a4f',
-    skillName: 'Удар и провокация',
-    skillDesc: 'Мощный удар (140%) + провокация и +30% брони на 2 хода',
-    skillCooldown: 2,
+    skillName: null,
+    skillDesc: null,
+    skillCooldown: 0,
     skillMpCost: 0,
     range: 1,
+    skillRange: 1,
     moveRange: 5,
-    baseStats: { hp: 135, atk: 24, def: 14, ranged: 10, mag: 6, mp: 20, spd: 9, healBonus: 0 },
-    growth: { hp: 22, atk: 4.5, def: 3.0, ranged: 1.5, mag: 1.0, mp: 4, spd: 0.35, healBonus: 0 },
+    baseStats: { ...BASE_HERO_STATS },
+    growth: { ...BASE_HERO_GROWTH },
   },
   healer: {
     id: 'healer',
     name: 'Клирик',
     short: 'КЛР',
     color: '#4ea86d',
-    skillName: 'Целительный свет',
-    skillDesc: 'Лечит союзника на 18 + 2.4×Магия (+бонус лечения), 6 MP',
-    skillCooldown: 1,
-    skillMpCost: 6,
+    skillName: null,
+    skillDesc: null,
+    skillCooldown: 0,
+    skillMpCost: 0,
     range: 1,
-    skillRange: 6,
+    skillRange: 1,
     moveRange: 5,
-    baseStats: { hp: 96, atk: 12, def: 9, ranged: 10, mag: 20, mp: 52, spd: 10, healBonus: 16 },
-    growth: { hp: 14, atk: 1.8, def: 2.0, ranged: 1.4, mag: 4.2, mp: 9, spd: 0.4, healBonus: 3.5 },
+    baseStats: { ...BASE_HERO_STATS },
+    growth: { ...BASE_HERO_GROWTH },
   },
   archer: {
     id: 'archer',
     name: 'Стрелок',
     short: 'СТР',
     color: '#d99642',
-    skillName: 'Прицельный выстрел',
-    skillDesc: 'Дальний выстрел (155% от Стрельбы, игнорирует 35% брони)',
-    skillCooldown: 2,
+    skillName: null,
+    skillDesc: null,
+    skillCooldown: 0,
     skillMpCost: 0,
-    range: 7,
-    skillRange: 9,
+    range: 1,
+    skillRange: 1,
     moveRange: 5,
-    baseStats: { hp: 100, atk: 16, def: 8, ranged: 24, mag: 6, mp: 24, spd: 13, healBonus: 0 },
-    growth: { hp: 15, atk: 2.4, def: 1.9, ranged: 4.6, mag: 1.0, mp: 5, spd: 0.45, healBonus: 0 },
+    baseStats: { ...BASE_HERO_STATS },
+    growth: { ...BASE_HERO_GROWTH },
   },
   buffer: {
     id: 'buffer',
     name: 'Маг',
     short: 'МАГ',
     color: '#5b93d6',
-    skillName: 'Знамя силы',
-    skillDesc: 'Даёт союзнику +35% атаки и +25% защиты на 3 хода (6 MP, 25% XP от урона)',
-    skillCooldown: 1,
-    skillMpCost: 6,
+    skillName: null,
+    skillDesc: null,
+    skillCooldown: 0,
+    skillMpCost: 0,
     range: 1,
-    skillRange: 6,
+    skillRange: 1,
     moveRange: 5,
-    baseStats: { hp: 102, atk: 12, def: 10, ranged: 10, mag: 20, mp: 60, spd: 12, healBonus: 0 },
-    growth: { hp: 15, atk: 1.8, def: 2.2, ranged: 1.4, mag: 4.0, mp: 10, spd: 0.45, healBonus: 0 },
+    baseStats: { ...BASE_HERO_STATS },
+    growth: { ...BASE_HERO_GROWTH },
   },
 };
 
@@ -383,6 +400,10 @@ export const OBJECT_TYPES = {
   START: 'start',
   ENEMY: 'enemy',
   CHEST: 'chest',
+  GOLD_PILE: 'gold_pile',
+  MINE: 'mine',
+  DWELLING: 'dwelling',
+  SHRINE: 'shrine',
   CASTLE: 'castle',
   ALTAR: 'altar',
   PORTAL: 'portal',
@@ -396,21 +417,159 @@ export const HERO_NAMES = {
 };
 
 export const CASTLE_NAMES = ['Кремень-град', 'Ясеневая башня', 'Воронье гнездо', 'Светлый дозор'];
+
+export const SHRINE_TYPES = [
+  {
+    id: 'fountain',
+    label: 'Целебный источник',
+    desc: 'Полностью восстанавливает здоровье отряда',
+    effect: 'heal_full',
+    color: '#63e3a4',
+  },
+  {
+    id: 'obelisk',
+    label: 'Обелиск отваги',
+    desc: 'Даёт +10% к атаке отряда до конца вылазки',
+    effect: 'buff_atk',
+    value: 0.1,
+    color: '#f2c15a',
+  },
+  {
+    id: 'stone',
+    label: 'Камень пути',
+    desc: 'Даёт +1 макс. ОД до конца вылазки',
+    effect: 'buff_move',
+    value: 1,
+    color: '#75c4ff',
+  },
+  {
+    id: 'ward_stone',
+    label: 'Стела стража',
+    desc: 'Даёт +12% к защите отряда до конца вылазки',
+    effect: 'buff_def',
+    value: 0.12,
+    color: '#c299f2',
+  },
+];
+
+export const DWELLING_DEFS = {
+  banner_guard: { label: 'Знаменный пост', weeklyGrowth: 2, startStock: 2 },
+  archer_servant: { label: 'Стрельбище', weeklyGrowth: 3, startStock: 3 },
+  iron_squire: { label: 'Застава стражи', weeklyGrowth: 2, startStock: 2 },
+  hex_acolyte: { label: 'Келья волхвов', weeklyGrowth: 2, startStock: 2 },
+};
+
+export function getStackSizeLabel(count) {
+  const n = Math.max(0, Math.floor(Number(count || 0)));
+  if (n <= 4) return 'Немного';
+  if (n <= 9) return 'Отряд';
+  if (n <= 19) return 'Толпа';
+  if (n <= 49) return 'Орда';
+  return 'Тьма';
+}
+
 export const ENEMY_GROUPS = [
-  { id: 'goblins', name: 'Гоблинский налёт', units: ['goblin', 'goblin', 'wolf'] },
-  { id: 'undead', name: 'Дозор склепа', units: ['skeleton', 'skeleton', 'cultist'] },
-  { id: 'raiders', name: 'Лесные разбойники', units: ['bandit', 'wolf', 'bandit'] },
-  { id: 'orcs', name: 'Отряд орков', units: ['orc', 'goblin', 'orc'] },
-  { id: 'knights', name: 'Чёрная стража', units: ['dark_knight', 'cultist', 'skeleton'] },
+  { id: 'goblins', name: 'Бродячие гоблины', stacks: ['goblin', 'goblin'] },
+  { id: 'wolves', name: 'Волчья стая', stacks: ['wolf', 'goblin'] },
+  { id: 'skeletons', name: 'Костяной дозор', stacks: ['skeleton', 'skeleton'] },
+  { id: 'raiders', name: 'Шайка разбойников', stacks: ['bandit', 'wolf'] },
+  { id: 'orcs', name: 'Налёт орков', stacks: ['orc', 'goblin'] },
+  { id: 'cult', name: 'Круг культистов', stacks: ['cultist', 'skeleton'] },
+  { id: 'dark_patrol', name: 'Патруль склепа', stacks: ['dark_knight', 'skeleton', 'cultist'] },
 ];
 
 export const ENEMY_TEMPLATES = {
-  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', hp: 58, atk: 12, def: 5, mag: 0, spd: 11, moveRange: 5, range: 1 },
-  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', hp: 64, atk: 14, def: 6, mag: 0, spd: 13, moveRange: 6, range: 1 },
-  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', hp: 62, atk: 13, def: 8, mag: 0, spd: 8, moveRange: 4, range: 1 },
-  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', hp: 74, atk: 15, def: 7, mag: 0, spd: 10, moveRange: 5, range: 1 },
-  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', hp: 96, atk: 18, def: 10, mag: 0, spd: 8, moveRange: 4, range: 1 },
-  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', hp: 62, atk: 14, def: 6, mag: 12, spd: 10, moveRange: 4, range: 5 },
-  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', hp: 118, atk: 21, def: 14, mag: 0, spd: 9, moveRange: 5, range: 1 },
-  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', hp: 128, atk: 22, def: 15, mag: 0, spd: 10, moveRange: 5, range: 1 },
+  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, isCreature: true, hp: 18, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
+  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, isCreature: true, hp: 22, atk: 6, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 18 },
+  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, isCreature: true, hp: 24, atk: 5, def: 6, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 17 },
+  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, isCreature: true, hp: 32, atk: 7, def: 5, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 25 },
+  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, isCreature: true, hp: 46, atk: 10, def: 8, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 36 },
+  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, isCreature: true, hp: 26, atk: 7, def: 4, mag: 8, spd: 10, moveRange: 4, range: 6, powerWeight: 27 },
+  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, isCreature: true, hp: 64, atk: 13, def: 11, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 54 },
+  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, isCreature: true, hp: 82, atk: 15, def: 12, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 68 },
 };
+
+// Единый реестр специализаций: все слуги таверны (с 1 ур.) + ВСЕ бродячие существа (нужен ур. героя = ур. существа × 10)
+export function getCreatureSpecKeyForEnemy(enemyId) {
+  return `enemy_${enemyId}`;
+}
+
+export function buildAllCreatureSpecs() {
+  const catalog = {};
+  for (const id of Object.keys(SUPPORT_UNIT_TYPES)) {
+    const tpl = SUPPORT_UNIT_TYPES[id];
+    const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
+    catalog[id] = {
+      id,
+      kind: 'support',
+      name: tpl.name,
+      role: tpl.role,
+      color: tpl.color,
+      cost: tpl.cost,
+      skillName: tpl.skillName,
+      creatureLevel,
+      requiredHeroLevel: 1,
+    };
+  }
+  for (const id of Object.keys(ENEMY_TEMPLATES)) {
+    const tpl = ENEMY_TEMPLATES[id];
+    const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
+    const specId = getCreatureSpecKeyForEnemy(id);
+    catalog[specId] = {
+      id: specId,
+      enemyTypeId: id,
+      kind: 'wandering',
+      name: tpl.name,
+      role: tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит',
+      color: tpl.color,
+      creatureLevel,
+      requiredHeroLevel: creatureLevel * 10,
+    };
+  }
+  return catalog;
+}
+
+export const CREATURE_SPEC_CATALOG = buildAllCreatureSpecs();
+export const ALL_CREATURE_SPEC_IDS = Object.keys(CREATURE_SPEC_CATALOG);
+
+export function getCreatureSpecMeta(specId) {
+  if (!specId) return null;
+  if (CREATURE_SPEC_CATALOG[specId]) return CREATURE_SPEC_CATALOG[specId];
+  if (SUPPORT_UNIT_TYPES[specId]) {
+    const tpl = SUPPORT_UNIT_TYPES[specId];
+    return {
+      id: specId,
+      kind: 'support',
+      name: tpl.name,
+      role: tpl.role,
+      color: tpl.color,
+      cost: tpl.cost,
+      skillName: tpl.skillName,
+      creatureLevel: Math.max(1, Math.floor(Number(tpl.tier || 1))),
+      requiredHeroLevel: 1,
+    };
+  }
+  if (specId.startsWith('enemy_')) {
+    const enemyId = specId.slice(6);
+    const tpl = ENEMY_TEMPLATES[enemyId];
+    if (tpl) {
+      const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
+      return {
+        id: specId,
+        enemyTypeId: enemyId,
+        kind: 'wandering',
+        name: tpl.name,
+        role: tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит',
+        color: tpl.color,
+        creatureLevel,
+        requiredHeroLevel: creatureLevel * 10,
+      };
+    }
+  }
+  return null;
+}
+
+export function getCreatureSpecRequiredLevel(specId) {
+  return getCreatureSpecMeta(specId)?.requiredHeroLevel || 1;
+}
+

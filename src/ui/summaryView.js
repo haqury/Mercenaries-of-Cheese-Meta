@@ -10,15 +10,18 @@ export function renderSummaryView(container, app, actions) {
   const extractFull =
     isExpeditionBattle && app.expedition && app.expedition.extractSlots.length >= MAX_EXTRACT_SLOTS;
 
+  const pendingLoot = sum.droppedItems ? sum.droppedItems.filter((d) => !d.decision).length : 0;
+  const routeToLootModal = isExpeditionBattle && sum.victory && pendingLoot > 0;
+
   const continueLabel = isExtraction
     ? 'Вернуться в таверну'
     : isPvp
       ? 'Вернуться в таверну'
       : sum.victory
-        ? 'Вернуться на карту'
+        ? routeToLootModal
+          ? `Распределить добычу (${pendingLoot})`
+          : 'Вернуться на карту'
         : 'В таверну (без добычи)';
-
-  const pendingLoot = sum.droppedItems ? sum.droppedItems.filter((d) => !d.decision).length : 0;
 
   const postBonus = sum.castlePostBonus;
   const postCreaturesText =
@@ -156,10 +159,9 @@ export function renderSummaryView(container, app, actions) {
                   <div class="compact-row" style="margin-bottom:8px;">
                     <h3 class="panel-title">Выпавшая добыча</h3>
                     ${
-                      isExpeditionBattle && app.expedition
-                        ? `<span class="muted tabular" style="font-size:12px;">
-                             Слоты выноса: <strong class="emerald">${app.expedition.extractSlots.length}/${MAX_EXTRACT_SLOTS}</strong>
-                             ${pendingLoot > 0 ? ` · Не распределено: ${pendingLoot}` : ''}
+                      isExpeditionBattle && sum.victory
+                        ? `<span class="emerald" style="font-size:12px;">
+                             Перенесётся в окно распределения (drag &amp; drop в слоты героев): <strong>${pendingLoot}</strong>
                            </span>`
                         : ''
                     }
@@ -177,26 +179,30 @@ export function renderSummaryView(container, app, actions) {
                             </div>
                             <div class="item-meta">${esc(it.rarityName)}</div>
                             <div class="item-stats tabular">${esc(formatItemStats(it))}</div>
-                            <div style="display:flex;gap:6px;margin-top:4px;">
-                              ${
-                                entry.decision
-                                  ? `<span class="${entry.decision === 'extract' ? 'emerald' : 'gold'}" style="font-size:12px;font-weight:600;">
-                                       ${
-                                         entry.decision === 'extract'
-                                           ? isPvp
-                                             ? 'Отправлено на склад'
-                                             : 'Положено в слот выноса'
-                                           : `Продано (+${sellValue} зол.)`
-                                       }
-                                     </span>`
-                                  : `<button type="button" class="btn-sm btn-emerald" data-loot-take="${idx}" ${extractFull ? 'disabled' : ''}>
-                                       ${isPvp ? 'На склад' : 'В слот выноса'}
-                                     </button>
-                                     <button type="button" class="btn-sm" data-loot-sell="${idx}">
-                                       Продать (+${sellValue})
-                                     </button>`
-                              }
-                            </div>
+                            ${
+                              isExpeditionBattle && sum.victory
+                                ? `<div class="muted" style="font-size:11.5px;margin-top:4px;">Будет доступно для переноса в слоты героя.</div>`
+                                : `<div style="display:flex;gap:6px;margin-top:4px;">
+                                     ${
+                                       entry.decision
+                                         ? `<span class="${entry.decision === 'extract' ? 'emerald' : 'gold'}" style="font-size:12px;font-weight:600;">
+                                              ${
+                                                entry.decision === 'extract'
+                                                  ? isPvp
+                                                    ? 'Отправлено на склад'
+                                                    : 'Положено в слот выноса'
+                                                  : `Продано (+${sellValue} зол.)`
+                                              }
+                                            </span>`
+                                         : `<button type="button" class="btn-sm btn-emerald" data-loot-take="${idx}" ${extractFull ? 'disabled' : ''}>
+                                              ${isPvp ? 'На склад' : 'В слот выноса'}
+                                            </button>
+                                            <button type="button" class="btn-sm" data-loot-sell="${idx}">
+                                              Продать (+${sellValue})
+                                            </button>`
+                                     }
+                                   </div>`
+                            }
                           </div>
                         `;
                       })

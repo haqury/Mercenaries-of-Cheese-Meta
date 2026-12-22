@@ -391,7 +391,7 @@ function drawZoneHoverFrame(ctx, z, hovered, save, viewWidth) {
     z.id === 'board' && save?.tournament?.registered
       ? 'Турнир ✓'
       : z.id === 'counter'
-        ? `Отряд ${activeCount}/${MAX_ACTIVE_SQUAD} · Резерв ${reserveCount}/${save?.tavernSlots || 4}`
+        ? `Отряд ${activeCount}/${MAX_ACTIVE_SQUAD} · Резерв ${reserveCount}/${save?.tavernSlots || 7}`
         : z.id === 'recruiter'
           ? `Слуги: ${Object.values(save?.creatureReserve || {}).reduce((a, b) => a + Number(b || 0), 0)}`
           : z.id === 'chest'

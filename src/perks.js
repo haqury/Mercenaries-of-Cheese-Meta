@@ -1,16 +1,52 @@
-import { SUPPORT_TYPE_IDS, SUPPORT_UNIT_TYPES } from './logic/constants.js';
+import {
+  ALL_CREATURE_SPEC_IDS,
+  SUPPORT_TYPE_IDS,
+  SUPPORT_UNIT_TYPES,
+  getCreatureSpecMeta,
+} from './logic/constants.js';
 import { getHexNeighbors, inHexBounds, offsetToCube } from './logic/hex.js';
 
 export const MELEE_DEBUFF_MODES = {
-  armor_crack: { id: 'armor_crack', name: 'Улучшенный удар: Раскол брони', short: 'Раскол брони', desc: 'Ближний удар снижает защиту цели', color: '#e69d45' },
-  weakness: { id: 'weakness', name: 'Улучшенный удар: Слабость', short: 'Слабость', desc: 'Ближний удар снижает урон цели', color: '#cf74b8' },
-  slow: { id: 'slow', name: 'Улучшенный удар: Замедление', short: 'Замедление', desc: 'Ближний удар снижает скорость цели', color: '#74b8e6' },
+  armor_crack: { id: 'armor_crack', name: 'Улучшенный удар: Раскол брони', short: 'Раскол брони', desc: 'Ближний удар снижает защиту цели', color: '#e69d45', tierRank: 1, requiredLevel: 1 },
+  weakness: { id: 'weakness', name: 'Улучшенный удар: Слабость', short: 'Слабость', desc: 'Ближний удар снижает урон цели', color: '#cf74b8', tierRank: 1, requiredLevel: 1 },
+  slow: { id: 'slow', name: 'Улучшенный удар: Замедление', short: 'Замедление', desc: 'Ближний удар снижает скорость цели', color: '#74b8e6', tierRank: 1, requiredLevel: 1 },
 };
 
 export const RANGED_MODES = {
-  line: { id: 'line', name: 'Пробивающий выстрел (линия)', short: 'Линия', desc: 'Пробивает по прямой: N гексов на N-м уровне' },
-  splash: { id: 'splash', name: 'Всплеск (по площади)', short: 'Всплеск', desc: 'Радиус поражения: N гексов на N-м уровне' },
+  line: { id: 'line', name: 'Пробивающий выстрел (линия)', short: 'Линия', desc: 'Пробивает по прямой: N гексов на N-м уровне', tierRank: 1, requiredLevel: 1 },
+  splash: { id: 'splash', name: 'Всплеск (по площади)', short: 'Всплеск', desc: 'Радиус поражения: N гексов на N-м уровне', tierRank: 1, requiredLevel: 1 },
 };
+
+// Общие активные боевые способности (доступны для изучения и прокачки всем героям!)
+export const COMBAT_SKILL_CATALOG = {
+  taunt_strike: {
+    id: 'taunt_strike',
+    group: 'melee',
+    name: 'Удар и провокация',
+    short: 'Провокация',
+    desc: 'Мощный удар (140% + 12% за ур.) + провокация и +30% брони на 2 хода',
+    cooldown: 2,
+    mpCost: 0,
+    range: 1,
+    color: '#e08b4f',
+    tierRank: 1,
+    requiredLevel: 1,
+  },
+  aimed_shot: {
+    id: 'aimed_shot',
+    group: 'ranged',
+    name: 'Прицельный выстрел',
+    short: 'Приц. выстрел',
+    desc: 'Дальний выстрел (155% + 15% за ур. от Стрельбы, игнор 35% брони)',
+    cooldown: 2,
+    mpCost: 0,
+    range: 9,
+    color: '#f2b955',
+    tierRank: 1,
+    requiredLevel: 1,
+  },
+};
+export const COMBAT_SKILL_IDS = Object.keys(COMBAT_SKILL_CATALOG);
 
 export const MAGIC_SUBTYPES = {
   strike: { id: 'strike', name: 'Удар', desc: 'Прямой магический урон' },
@@ -20,10 +56,11 @@ export const MAGIC_SUBTYPES = {
 };
 
 export const SPELL_CATALOG = {
-  fireball: { id: 'fireball', mode: 'strike', name: 'Огненный шар', short: 'Огн. шар', desc: 'Ударная магия: прямой огненный урон от МАГ', target: 'enemy', color: '#ff8a4d' },
-  healing_light: { id: 'healing_light', mode: 'heal', name: 'Целительный свет', short: 'Исцеление', desc: 'Восстановление HP союзнику от МАГ', target: 'ally', color: '#77e29a' },
-  war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2' },
-  weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7' },
+  fireball: { id: 'fireball', mode: 'strike', name: 'Огненный шар', short: 'Огн. шар', desc: 'Ударная магия: прямой огненный урон от МАГ', target: 'enemy', color: '#ff8a4d', tierRank: 1, requiredLevel: 1 },
+  healing_light: { id: 'healing_light', mode: 'heal', name: 'Целительный свет', short: 'Исцеление', desc: 'Заклинание: восстановление HP союзнику от МАГ (+бонус лечения)', target: 'ally', color: '#77e29a', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
+  war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2', tierRank: 1, requiredLevel: 1 },
+  weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7', tierRank: 1, requiredLevel: 1 },
+  banner_power: { id: 'banner_power', mode: 'class_buff', name: 'Знамя силы', short: 'Знамя силы', desc: 'Заклинание: +35% АТК и +25% ЗАЩ союзнику на 3 хода (+5% за ур., 25% XP от урона)', target: 'ally', color: '#8ab8f2', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
 };
 export const SPELL_IDS = Object.keys(SPELL_CATALOG);
 
@@ -39,6 +76,22 @@ export const CLASS_SPELL_CATALOG = {
     mpCost: 6,
     cooldown: 1,
     isClassSpell: true,
+    tierRank: 1,
+    requiredLevel: 1,
+  },
+  healing_light: {
+    id: 'healing_light',
+    mode: 'heal',
+    name: 'Целительный свет',
+    short: 'Исцеление',
+    desc: 'Заклинание: восстанавливает HP союзнику от Силы магии (6 MP)',
+    target: 'ally',
+    color: '#77e29a',
+    mpCost: 6,
+    cooldown: 1,
+    isClassSpell: true,
+    tierRank: 1,
+    requiredLevel: 1,
   },
 };
 
@@ -47,6 +100,7 @@ export const SPELL_TIER_NAMES = {
   healing_light: ['Касание света', 'Целительный свет', 'Луч исцеления', 'Благодать небес', 'Сияние жизни', 'Воскрешающий свет'],
   war_cry: ['Ободрение', 'Боевой клич', 'Песнь доблести', 'Гимн героев', 'Ярость титанов', 'Знамя победы'],
   weakness_curse: ['Сглаз', 'Проклятие слабости', 'Порча немощи', 'Печать упадка', 'Чума отчаяния', 'Рок забвения'],
+  banner_power: ['Знамя силы', 'Знамя мощи', 'Знамя отваги', 'Стяг победы', 'Стяг титанов', 'Вечное знамя'],
 };
 
 export function getSpellTierName(spellId, level = 1) {
@@ -65,9 +119,9 @@ export const AURA_MODES = {
 };
 
 export const AURA_CATALOG = {
-  valor: { id: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести', desc: 'Баф атаки и защиты союзников (радиус = уровень)', color: '#69d992' },
-  fear: { id: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха', desc: 'Дебаф атаки и защиты врагов (радиус = уровень)', color: '#c480f0' },
-  flame: { id: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени', desc: 'Огненный урон по врагам (радиус = уровень)', color: '#f0894a' },
+  valor: { id: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести', desc: 'Баф атаки и защиты союзников (радиус = уровень)', color: '#69d992', tierRank: 1, requiredLevel: 1 },
+  fear: { id: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха', desc: 'Дебаф атаки и защиты врагов (радиус = уровень)', color: '#c480f0', tierRank: 1, requiredLevel: 1 },
+  flame: { id: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени', desc: 'Огненный урон по врагам (радиус = уровень)', color: '#f0894a', tierRank: 1, requiredLevel: 1 },
 };
 export const AURA_IDS = Object.keys(AURA_CATALOG);
 
@@ -83,17 +137,20 @@ export const PERK_BRANCHES = [
   { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (N гексов на N-м уровне)' },
   { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
   { id: 'aura', name: 'Ауры', desc: 'Пассивная аура (радиус в гексах = уровень)' },
-  { id: 'creatureSpec', name: 'Специализация', desc: '+1 к суммарному лимиту слуг выбранного вида в отряде' },
+  { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (бродячие юниты: ур. героя ≥ ур. существа × 10)' },
 ];
 
 export function createDefaultPerks() {
+  const creatureSpecs = {};
+  for (const id of ALL_CREATURE_SPEC_IDS) creatureSpecs[id] = 0;
   return {
     standard: 0,
     meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
     rangedSkills: { line: 0, splash: 0 },
-    spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0 },
+    combatSkills: { taunt_strike: 0, aimed_shot: 0 },
+    spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
     auras: { valor: 0, fear: 0, flame: 0 },
-    creatureSpecs: { banner_guard: 0, hex_acolyte: 0, archer_servant: 0, iron_squire: 0, war_bard: 0 },
+    creatureSpecs,
     // Синхронизируемые поля совместимости со старым боевым и рендер-кодом
     meleeDebuff: { rank: 0, mode: 'armor_crack' },
     ranged: { rank: 0, mode: 'line' },
@@ -174,7 +231,7 @@ export function syncLegacyPerkFields(perks) {
   }
   perks.creatureSpec = {
     rank: bestSpecRank,
-    unitTypeId: SUPPORT_UNIT_TYPES[bestSpecId] ? bestSpecId : 'banner_guard',
+    unitTypeId: getCreatureSpecMeta(bestSpecId) ? bestSpecId : 'banner_guard',
   };
 }
 
@@ -206,11 +263,17 @@ export function normalizeHeroPerks(hero) {
     }
   }
 
+  const combatSkills = {
+    taunt_strike: Math.max(0, Number(cur.combatSkills?.taunt_strike || 0)),
+    aimed_shot: Math.max(0, Number(cur.combatSkills?.aimed_shot || 0)),
+  };
+
   const spells = {
     fireball: Math.max(0, Number(cur.spells?.fireball || 0)),
     healing_light: Math.max(0, Number(cur.spells?.healing_light || 0)),
     war_cry: Math.max(0, Number(cur.spells?.war_cry || 0)),
     weakness_curse: Math.max(0, Number(cur.spells?.weakness_curse || 0)),
+    banner_power: Math.max(0, Number(cur.spells?.banner_power || 0)),
   };
   if (!cur.spells && (cur.magic?.rank || 0) > 0) {
     const sid = spellIdFromMode(cur.magic.mode);
@@ -228,18 +291,27 @@ export function normalizeHeroPerks(hero) {
   }
 
   const creatureSpecs = {};
-  for (const id of Object.keys(SUPPORT_UNIT_TYPES)) {
+  for (const id of ALL_CREATURE_SPEC_IDS) {
     creatureSpecs[id] = Math.max(0, Number(cur.creatureSpecs?.[id] || 0));
   }
+  // Сохраняем ключи любых будущих специализаций из старых/новых сейвов
+  if (cur.creatureSpecs && typeof cur.creatureSpecs === 'object') {
+    for (const [id, val] of Object.entries(cur.creatureSpecs)) {
+      if (!(id in creatureSpecs)) {
+        creatureSpecs[id] = Math.max(0, Number(val || 0));
+      }
+    }
+  }
   if (!cur.creatureSpecs && (cur.creatureSpec?.rank || 0) > 0) {
-    const uid = SUPPORT_UNIT_TYPES[cur.creatureSpec.unitTypeId] ? cur.creatureSpec.unitTypeId : 'banner_guard';
-    creatureSpecs[uid] = Math.max(creatureSpecs[uid], Math.floor(Number(cur.creatureSpec.rank || 0)));
+    const uid = getCreatureSpecMeta(cur.creatureSpec.unitTypeId) ? cur.creatureSpec.unitTypeId : 'banner_guard';
+    creatureSpecs[uid] = Math.max(creatureSpecs[uid] || 0, Math.floor(Number(cur.creatureSpec.rank || 0)));
   }
 
   hero.perks = {
     standard: Math.max(0, Number(cur.standard || 0)),
     meleeSkills,
     rangedSkills,
+    combatSkills,
     spells,
     auras,
     creatureSpecs,
@@ -262,7 +334,7 @@ export function normalizeHeroPerks(hero) {
     },
     creatureSpec: {
       rank: 0,
-      unitTypeId: SUPPORT_UNIT_TYPES[cur.creatureSpec?.unitTypeId]
+      unitTypeId: getCreatureSpecMeta(cur.creatureSpec?.unitTypeId)
         ? cur.creatureSpec.unitTypeId
         : def.creatureSpec.unitTypeId,
     },
@@ -294,6 +366,7 @@ export function countSpentPerks(hero) {
       (p.standard || 0) +
       sumObj(p.meleeSkills) +
       sumObj(p.rangedSkills) +
+      sumObj(p.combatSkills) +
       sumObj(p.spells) +
       sumObj(p.auras) +
       sumObj(p.creatureSpecs)
@@ -310,15 +383,71 @@ export function countSpentPerks(hero) {
 }
 
 /**
+ * Проверяет, доступен ли герою выбранный навык/заклинание/специализация по уровню.
+ * Для бродячих юнитов необходимый уровень героя = уровень существа × 10.
+ */
+export function getAbilityRequirement(hero, branchId) {
+  const heroLv = Math.max(1, Number(hero?.level || 1));
+  if (branchId.startsWith('combat:')) {
+    const meta = COMBAT_SKILL_CATALOG[branchId.slice(7)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('melee:')) {
+    const meta = MELEE_DEBUFF_MODES[branchId.slice(6)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('ranged:')) {
+    const meta = RANGED_MODES[branchId.slice(7)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('spell:')) {
+    const meta = SPELL_CATALOG[branchId.slice(6)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('aura:')) {
+    const meta = AURA_CATALOG[branchId.slice(5)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('spec:')) {
+    const meta = getCreatureSpecMeta(branchId.slice(5));
+    const req = meta?.requiredHeroLevel || 1;
+    return {
+      allowed: heroLv >= req,
+      requiredLevel: req,
+      creatureLevel: meta?.creatureLevel || 1,
+      kind: meta?.kind || 'support',
+    };
+  }
+  return { allowed: true, requiredLevel: 1, tierRank: 1 };
+}
+
+/**
  * Прокачивает конкретный пункт развития (как старые ветки, так и отдельные
  * заклинания, ауры, удары, выстрелы и специализации через 'category:subId').
  */
 export function investPerkPoint(hero, branchId) {
   normalizeHeroPerks(hero);
-  if (hero.perkPoints <= 0) return { ok: false, reason: 'Нет свободных очков навыков.' };
+  if (hero.perkPoints <= 0) return { ok: false, reason: 'Нет свободных очков развития.' };
+
+  const req = getAbilityRequirement(hero, branchId);
+  if (!req.allowed) {
+    return {
+      ok: false,
+      reason: `Требуется уровень героя ≥ ${req.requiredLevel}${req.creatureLevel ? ` (ур. существа ${req.creatureLevel} × 10)` : ''}.`,
+    };
+  }
 
   if (branchId === 'standard') {
     hero.perks.standard += 1;
+  } else if (branchId.startsWith('combat:')) {
+    const key = branchId.slice(7);
+    if (!COMBAT_SKILL_CATALOG[key]) return { ok: false, reason: 'Неизвестная способность.' };
+    hero.perks.combatSkills[key] = (hero.perks.combatSkills[key] || 0) + 1;
   } else if (branchId.startsWith('melee:')) {
     const key = branchId.slice(6);
     if (!MELEE_DEBUFF_MODES[key]) return { ok: false, reason: 'Неизвестный удар.' };
@@ -333,7 +462,9 @@ export function investPerkPoint(hero, branchId) {
     const key = branchId.slice(6);
     if (!SPELL_CATALOG[key]) return { ok: false, reason: 'Неизвестное заклинание.' };
     hero.perks.spells[key] = (hero.perks.spells[key] || 0) + 1;
-    hero.perks.magic.mode = SPELL_CATALOG[key].mode;
+    if (SPELL_CATALOG[key].mode !== 'class_buff') {
+      hero.perks.magic.mode = SPELL_CATALOG[key].mode;
+    }
   } else if (branchId.startsWith('aura:')) {
     const key = branchId.slice(5);
     if (!AURA_CATALOG[key]) return { ok: false, reason: 'Неизвестная аура.' };
@@ -342,7 +473,8 @@ export function investPerkPoint(hero, branchId) {
     hero.perks.aura.element = AURA_CATALOG[key].element;
   } else if (branchId.startsWith('spec:')) {
     const key = branchId.slice(5);
-    if (!SUPPORT_UNIT_TYPES[key]) return { ok: false, reason: 'Неизвестный вид слуги.' };
+    const meta = getCreatureSpecMeta(key);
+    if (!meta) return { ok: false, reason: 'Неизвестный вид существа.' };
     hero.perks.creatureSpecs[key] = (hero.perks.creatureSpecs[key] || 0) + 1;
     hero.perks.creatureSpec.unitTypeId = key;
   } else if (branchId === 'meleeDebuff') {
@@ -359,6 +491,10 @@ export function investPerkPoint(hero, branchId) {
     hero.perks.auras[aid] = (hero.perks.auras[aid] || 0) + 1;
   } else if (branchId === 'creatureSpec') {
     const uid = hero.perks.creatureSpec.unitTypeId || 'banner_guard';
+    const specReq = getAbilityRequirement(hero, `spec:${uid}`);
+    if (!specReq.allowed) {
+      return { ok: false, reason: `Требуется уровень героя ≥ ${specReq.requiredLevel} (ур. существа ${specReq.creatureLevel} × 10).` };
+    }
     hero.perks.creatureSpecs[uid] = (hero.perks.creatureSpecs[uid] || 0) + 1;
   } else {
     return { ok: false, reason: 'Неизвестная ветка перков.' };
@@ -408,7 +544,7 @@ export function setPerkOption(hero, branchId, field, value) {
     hero.perks.aura.element = value;
     return true;
   }
-  if (branchId === 'creatureSpec' && field === 'unitTypeId' && SUPPORT_UNIT_TYPES[value]) {
+  if (branchId === 'creatureSpec' && field === 'unitTypeId' && getCreatureSpecMeta(value)) {
     hero.perks.creatureSpec.unitTypeId = value;
     syncLegacyPerkFields(hero.perks);
     return true;
@@ -434,15 +570,14 @@ export function getHeroActiveAuras(heroOrUnit) {
 
 export function getHeroUnlockedSpells(heroOrUnit) {
   const out = [];
-  if (heroOrUnit?.role === 'buffer') {
-    out.push({ ...CLASS_SPELL_CATALOG.banner_power, rank: 1 });
-  }
+  const added = new Set();
   const p = heroOrUnit?.perks;
-  if (!p) return out;
-  if (p.spells) {
+
+  if (p?.spells) {
     for (const id of SPELL_IDS) {
-      if ((p.spells[id] || 0) > 0) {
-        const rank = p.spells[id];
+      const rank = Math.max(0, Number(p.spells[id] || 0));
+      if (rank > 0) {
+        added.add(id);
         out.push({
           ...SPELL_CATALOG[id],
           name: getSpellTierName(id, rank),
@@ -451,17 +586,31 @@ export function getHeroUnlockedSpells(heroOrUnit) {
         });
       }
     }
-    return out;
-  }
-  if (p.magic?.rank > 0) {
+  } else if (p?.magic?.rank > 0) {
     const id = spellIdFromMode(p.magic.mode);
     const rank = p.magic.rank;
+    added.add(id);
     out.push({
       ...SPELL_CATALOG[id],
       name: getSpellTierName(id, rank),
       short: getSpellTierName(id, rank),
       rank,
     });
+  }
+
+  return out;
+}
+
+export function getHeroUnlockedCombatSkills(heroOrUnit) {
+  const out = [];
+  const p = heroOrUnit?.perks;
+  if (p?.combatSkills) {
+    for (const id of COMBAT_SKILL_IDS) {
+      const rank = Math.max(0, Number(p.combatSkills[id] || 0));
+      if (rank > 0) {
+        out.push({ ...COMBAT_SKILL_CATALOG[id], rank });
+      }
+    }
   }
   return out;
 }

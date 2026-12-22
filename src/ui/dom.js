@@ -1,4 +1,4 @@
-import { HERO_NAMES, INVESTABLE_STATS } from '../logic/constants.js';
+import { BASE_HERO_STATS, HERO_NAMES, INVESTABLE_STATS } from '../logic/constants.js';
 
 export function esc(value) {
   return String(value ?? '')
@@ -60,8 +60,8 @@ function pickRandomName(roleId, usedNames = []) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
-function computePreviewStats(role, preset) {
-  const base = role?.baseStats || { hp: 100, atk: 12, def: 8, ranged: 10, mag: 8, mp: 20 };
+function computePreviewStats(_role, preset) {
+  const base = BASE_HERO_STATS;
   const bonus = preset?.bonusStats || {};
   const perPt = {};
   for (const st of INVESTABLE_STATS) perPt[st.id] = st.perPoint;

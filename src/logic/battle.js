@@ -5,6 +5,7 @@ import {
   MAX_EXPEDITION_UNITS,
   ROLES,
   SUPPORT_UNIT_TYPES,
+  getCreatureSpecKeyForEnemy,
 } from './constants.js';
 import {
   applyHeroXp,
@@ -18,13 +19,15 @@ import {
   xpFromDebuffCast,
   xpFromHeal,
 } from './formulas.js';
-import { findHexStepToward, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey } from './hex.js';
+import { findHexPath, findHexStepToward, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey } from './hex.js';
 import { generateItem } from './items.js';
 import {
-  CLASS_SPELL_CATALOG,
+  COMBAT_SKILL_CATALOG,
   SPELL_CATALOG,
   getAuraRadius,
   getHeroActiveAuras,
+  getHeroUnlockedCombatSkills,
+  getHeroUnlockedSpells,
   getMagicCooldown,
   getMeleeDebuffSpec,
   getRangedAffectedHexes,
@@ -56,7 +59,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     attackMode === 'ranged'
       ? 24
       : attackMode === 'magic'
-        ? Math.max(role.range || 1, 7)
+        ? 7
         : 1;
 
   return {
@@ -94,13 +97,13 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     spd: stats.spd,
     healBonus: stats.healBonus,
     range: weaponRange,
-    skillRange: role.skillRange || weaponRange || 1,
-    rangedRange: attackMode === 'ranged' || role.id === 'archer' ? 24 : 12,
-    moveRange: (role.moveRange || 5) + (visBonus.moveRange || 0),
-    skillName: role.id === 'buffer' ? null : role.skillName,
-    skillDesc: role.id === 'buffer' ? null : role.skillDesc,
-    skillCooldown: role.skillCooldown || 1,
-    skillMpCost: role.id === 'buffer' ? 0 : (role.skillMpCost || 0),
+    skillRange: weaponRange,
+    rangedRange: attackMode === 'ranged' ? 24 : 12,
+    moveRange: 5 + (visBonus.moveRange || 0),
+    skillName: null,
+    skillDesc: null,
+    skillCooldown: 0,
+    skillMpCost: 0,
     cooldown: 0,
     magicCooldown: 0,
     auraSuspended: false,
@@ -170,9 +173,20 @@ function createSupportUnit(sup, q, r) {
   };
 }
 
-function createEnemyUnit(tplId, scale, q, r, index = 0) {
+function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null) {
+  const isObj = entry && typeof entry === 'object';
+  const tplId = isObj ? entry.typeId : entry;
   const tpl = ENEMY_TEMPLATES[tplId] || ENEMY_TEMPLATES.goblin;
-  const maxHp = Math.round(tpl.hp * scale);
+  const rawCount = isObj ? Number(entry.count || 1) : 1;
+  const count = Math.max(1, Math.floor(rawCount));
+  const statScale =
+    explicitStatScale != null
+      ? Math.max(0.65, Number(explicitStatScale))
+      : isObj
+        ? Math.max(0.85, Math.min(1.65, 0.9 + (Math.max(0.5, scale || 1) - 1) * 0.2))
+        : Math.max(0.6, Number(scale || 1));
+  const unitHp = Math.max(10, Math.round(tpl.hp * statScale));
+  const maxHp = unitHp * count;
   return {
     id: makeId('e'),
     sourceHeroId: null,
@@ -180,19 +194,23 @@ function createEnemyUnit(tplId, scale, q, r, index = 0) {
     name: tpl.name,
     short: tpl.short,
     role: 'enemy',
-    roleName: 'Враг',
+    roleName: tpl.tier === 3 ? 'Элита' : 'Существо',
     unitKind: 'enemy',
+    isStack: true,
+    unitHp,
+    stackCount: count,
+    initialStackCount: count,
     team: 'enemy',
     color: tpl.color,
-    level: Math.max(1, Math.round(scale * 1.4)),
+    level: Math.max(1, Math.round(tpl.tier || 1)),
     perks: null,
     q,
     r,
     hp: maxHp,
     maxHp,
-    atk: Math.round(tpl.atk * scale),
-    def: Math.round(tpl.def * scale),
-    mag: Math.round((tpl.mag || 0) * scale),
+    atk: Math.max(2, Math.round(tpl.atk * statScale)),
+    def: Math.max(0, Math.round(tpl.def * statScale)),
+    mag: Math.round((tpl.mag || 0) * statScale),
     spd: tpl.spd,
     healBonus: 0,
     range: tpl.range || 1,
@@ -251,8 +269,9 @@ export function getEffectiveStats(unit, battle = null) {
 
   if (unit.defending) defMult += 0.35;
 
-  // Слуги работают как стеки HoMM3: сила атаки масштабируется числом живых существ в стеке
-  const stackMult = unit.unitKind === 'support' && unit.unitHp > 0 ? Math.max(1, getAliveStackCount(unit)) : 1;
+  // Слуги и бродячие враги работают как стеки HoMM3: сила атаки масштабируется числом живых существ
+  const isStackedUnit = (unit.unitKind === 'support' || unit.isStack) && unit.unitHp > 0;
+  const stackMult = isStackedUnit ? Math.max(1, getAliveStackCount(unit)) : 1;
 
   return {
     atk: Math.max(2, Math.round(unit.atk * stackMult * Math.max(0.35, atkMult))),
@@ -324,27 +343,108 @@ export function createBattleState(config) {
     return { q: fallbackCols[0] ?? 0, r: 0 };
   };
 
-  const allyHeroRows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
-  const heroUnits = config.playerHeroes.slice(0, MAX_EXPEDITION_UNITS).map((h, i) => {
-    const preferredCols = h.role === 'warrior' ? [1, 2, 0] : [0, 1, 2];
-    const rowOrder = [allyHeroRows[i % allyHeroRows.length], ...allyHeroRows];
-    const pos = pickSpawnHex(preferredCols, rowOrder, [0, 1, 2]);
-    return createHeroUnit(h, 'ally', pos.q, pos.r, config.castleAtkPct || 0, config.castleDefPct || 0);
-  });
-  units.push(...heroUnits);
+  // Раскладка 7 ячеек отряда сверху вниз по левому краю поля боя (как в Heroes of Might and Magic III)
+  const SLOT_TO_HEX_ROW = [0, 2, 4, 5, 6, 8, 10];
+  const makeRowFallbackOrder = (targetRow) => {
+    const rows = [targetRow];
+    for (let d = 1; d < HEX_ROWS; d++) {
+      if (targetRow - d >= 0) rows.push(targetRow - d);
+      if (targetRow + d < HEX_ROWS) rows.push(targetRow + d);
+    }
+    return rows;
+  };
 
-  const supportRows = [0, 10, 2, 8, 4, 6, 5, 3, 7, 1, 9];
-  (config.supportUnits || []).forEach((s, i) => {
-    const rowOrder = [supportRows[i % supportRows.length], ...supportRows];
-    const pos = pickSpawnHex([0, 1, 2, 3], rowOrder, [0, 1, 2, 3]);
-    units.push(createSupportUnit(s, pos.q, pos.r));
+  const heroList = (config.playerHeroes || []).slice(0, MAX_EXPEDITION_UNITS);
+  const supportList = config.supportUnits || [];
+  const heroUnits = [];
+
+  const spawnAllyHero = (h, slotIdx) => {
+    const mode = getHeroWeaponAttackMode(h);
+    const preferredCols = mode === 'melee' ? [1, 0, 2] : [0, 1, 2];
+    const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
+    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2]);
+    const u = createHeroUnit(h, 'ally', pos.q, pos.r, config.castleAtkPct || 0, config.castleDefPct || 0);
+    u.slotIdx = slotIdx;
+    heroUnits.push(u);
+    units.push(u);
+  };
+
+  const spawnAllySupport = (s, slotIdx) => {
+    const tpl = SUPPORT_UNIT_TYPES[s.typeId];
+    const isRanged = tpl?.skillType === 'ranged_volley' || (tpl?.range || 1) > 1;
+    const preferredCols = isRanged ? [0, 1, 2] : [1, 0, 2];
+    const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
+    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2, 3]);
+    const u = createSupportUnit(s, pos.q, pos.r);
+    u.slotIdx = slotIdx;
+    units.push(u);
+  };
+
+  const placedHeroIds = new Set();
+  const placedSupportKeys = new Set();
+  const slotOrder = Array.isArray(config.slotOrder) ? config.slotOrder : null;
+  const heroById = new Map(heroList.map((h) => [h.id, h]));
+  const supportById = new Map();
+  supportList.forEach((s, idx) => {
+    const key = s?.id || `idx:${idx}`;
+    supportById.set(key, s);
+  });
+
+  if (slotOrder) {
+    for (let slotIdx = 0; slotIdx < MAX_EXPEDITION_UNITS; slotIdx++) {
+      const token = slotOrder[slotIdx];
+      if (typeof token !== 'string') continue;
+      if (token.startsWith('hero:')) {
+        const hid = token.slice(5);
+        const h = heroById.get(hid);
+        if (h && !placedHeroIds.has(h.id)) {
+          placedHeroIds.add(h.id);
+          spawnAllyHero(h, slotIdx);
+        }
+      } else if (token.startsWith('support:')) {
+        const sid = token.slice(8);
+        const s = supportById.get(sid);
+        if (s && !placedSupportKeys.has(sid)) {
+          placedSupportKeys.add(sid);
+          spawnAllySupport(s, slotIdx);
+        }
+      }
+    }
+  }
+
+  // Размещаем оставшихся героев и слуг, если slotOrder не был передан или был неполным
+  let nextFreeSlot = 0;
+  const takeFreeSlot = () => {
+    while (nextFreeSlot < MAX_EXPEDITION_UNITS && typeof slotOrder?.[nextFreeSlot] === 'string') {
+      const tok = slotOrder[nextFreeSlot];
+      const valid =
+        (tok.startsWith('hero:') && placedHeroIds.has(tok.slice(5))) ||
+        (tok.startsWith('support:') && placedSupportKeys.has(tok.slice(8)));
+      if (!valid) break;
+      nextFreeSlot += 1;
+    }
+    const chosen = Math.min(MAX_EXPEDITION_UNITS - 1, nextFreeSlot);
+    nextFreeSlot += 1;
+    return chosen;
+  };
+
+  for (const h of heroList) {
+    if (placedHeroIds.has(h.id)) continue;
+    placedHeroIds.add(h.id);
+    spawnAllyHero(h, takeFreeSlot());
+  }
+  supportList.forEach((s, idx) => {
+    const key = s?.id || `idx:${idx}`;
+    if (placedSupportKeys.has(key)) return;
+    placedSupportKeys.add(key);
+    spawnAllySupport(s, takeFreeSlot());
   });
 
   if (config.mode === 'pvp' && config.rival) {
     const enemyRows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
     config.rival.heroes.slice(0, MAX_EXPEDITION_UNITS).forEach((h, i) => {
       const preferredCols =
-        h.role === 'warrior'
+        getHeroWeaponAttackMode(h) === 'melee'
           ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 1]
           : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
       const rowOrder = [enemyRows[i % enemyRows.length], ...enemyRows];
@@ -353,7 +453,10 @@ export function createBattleState(config) {
     });
   } else if (config.enemyGroup) {
     const rows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
-    config.enemyGroup.units.forEach((tplId, i) => {
+    const groupUnits = Array.isArray(config.enemyGroup.units) ? config.enemyGroup.units : [];
+    const statScale = config.enemyGroup.statScale ?? null;
+    groupUnits.forEach((entry, i) => {
+      const tplId = entry && typeof entry === 'object' ? entry.typeId : entry;
       const isRanged = tplId === 'cultist';
       const preferredCols = isRanged
         ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
@@ -362,7 +465,7 @@ export function createBattleState(config) {
           : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
       const rowOrder = [rows[i % rows.length], ...rows];
       const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3]);
-      units.push(createEnemyUnit(tplId, config.enemyGroup.scale || 1, pos.q, pos.r, i));
+      units.push(createEnemyUnit(entry, config.enemyGroup.scale || 1, pos.q, pos.r, i, statScale));
     });
   }
 
@@ -384,6 +487,8 @@ export function createBattleState(config) {
     attackStance: 'melee', // 'melee' | 'ranged'
     activeSpellId: null,
     activeRangedMode: null,
+    activeCombatSkillId: null,
+    hoverStancePreview: null, // 'melee' | 'ranged' | null
     selectedHex: null,
     hoverHex: null,
     hoverApproach: null, // { targetId, q, r }
@@ -464,7 +569,6 @@ export function canUnitUseRanged(unit) {
   return (
     wt === 'bow' ||
     wt === 'staff' ||
-    unit.role === 'archer' ||
     unit.supportTypeId === 'archer_servant' ||
     unit.attackMode === 'ranged' ||
     unit.attackMode === 'magic' ||
@@ -524,7 +628,16 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
     ? Math.round(dStats.def * 0.45)
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = isRanged && !useMagic ? getRangedPenalty(battle, attacker, target) : null;
-  const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0);
+  let specMult = 1.0;
+  if (attacker.unitKind === 'hero' && target.enemyTypeId && attacker.perks?.creatureSpecs) {
+    const r = Number(attacker.perks.creatureSpecs[getCreatureSpecKeyForEnemy(target.enemyTypeId)] || 0);
+    if (r > 0) specMult *= 1 + r * 0.1;
+  }
+  if (target.unitKind === 'hero' && attacker.enemyTypeId && target.perks?.creatureSpecs) {
+    const r = Number(target.perks.creatureSpecs[getCreatureSpecKeyForEnemy(attacker.enemyTypeId)] || 0);
+    if (r > 0) specMult *= Math.max(0.4, 1 - r * 0.08);
+  }
+  const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, mult);
   return { raw, absorbed, final, penalty };
 }
@@ -698,7 +811,7 @@ export function advanceToNextTurn(battle, initial = false) {
 
     battle.activeUnitId = next.id;
     battle.modeAction = 'move_attack';
-    battle.attackStance = canUnitUseRanged(next) && (next.mainHand?.weaponType === 'bow' || next.role === 'archer' || next.supportTypeId === 'archer_servant' || next.mainHand?.weaponType === 'staff')
+    battle.attackStance = canUnitUseRanged(next) && (next.mainHand?.weaponType === 'bow' || next.supportTypeId === 'archer_servant' || next.mainHand?.weaponType === 'staff')
       ? 'ranged'
       : 'melee';
     battle.hoverApproach = null;
@@ -758,26 +871,16 @@ function resolveRangedSelection(battle, unit, forcedMode = null) {
 function resolveSpellSelection(battle, unit, forcedSpellId = null) {
   if (!unit) return null;
   const pickId = forcedSpellId || battle?.activeSpellId || null;
-  if (pickId === 'banner_power' && unit.role === 'buffer') {
-    return { ...CLASS_SPELL_CATALOG.banner_power, rank: 1 };
-  }
   if (unit.perks) {
     const spellsMap = unit.perks.spells;
-    if (forcedSpellId && SPELL_CATALOG[forcedSpellId]) {
-      const rank = spellsMap ? Number(spellsMap[forcedSpellId] || 0) : (unit.perks.magic?.rank || 0);
+    if (pickId && SPELL_CATALOG[pickId]) {
+      const rank = spellsMap ? Number(spellsMap[pickId] || 0) : 0;
       if (rank > 0) {
-        const name = getSpellTierName(forcedSpellId, rank);
-        return { id: forcedSpellId, ...SPELL_CATALOG[forcedSpellId], name, short: name, rank };
+        const name = getSpellTierName(pickId, rank);
+        return { id: pickId, ...SPELL_CATALOG[pickId], name, short: name, rank };
       }
     }
-    if (battle?.activeSpellId && SPELL_CATALOG[battle.activeSpellId]) {
-      const rank = spellsMap ? Number(spellsMap[battle.activeSpellId] || 0) : 0;
-      if (rank > 0) {
-        const name = getSpellTierName(battle.activeSpellId, rank);
-        return { id: battle.activeSpellId, ...SPELL_CATALOG[battle.activeSpellId], name, short: name, rank };
-      }
-    }
-    if (unit.perks.magic?.rank > 0) {
+    if (!forcedSpellId && !battle?.activeSpellId && unit.perks.magic?.rank > 0) {
       const fallbackId =
         unit.perks.magic.mode === 'heal'
           ? 'healing_light'
@@ -791,9 +894,6 @@ function resolveSpellSelection(battle, unit, forcedSpellId = null) {
       const name = getSpellTierName(fallbackId, rank);
       return { id: fallbackId, ...meta, name, short: name, rank };
     }
-  }
-  if (unit.role === 'buffer') {
-    return { ...CLASS_SPELL_CATALOG.banner_power, rank: 1 };
   }
   return null;
 }
@@ -839,33 +939,27 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
   return battle.units.filter((u) => u.alive && u.team !== unit.team);
 }
 
-export function getValidSkillTargets(battle, unit) {
+function resolveCombatSkill(battle, unit, forcedSkillId = null) {
+  if (!unit || unit.unitKind !== 'hero') return null;
+  const unlocked = getHeroUnlockedCombatSkills(unit);
+  if (!unlocked.length) return null;
+  const pickId = forcedSkillId || battle?.activeCombatSkillId || null;
+  if (pickId) {
+    const found = unlocked.find((s) => s.id === pickId);
+    if (found) return found;
+  }
+  return unlocked[0];
+}
+
+export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
   if (!unit || !unit.alive || unit.cooldown > 0) return [];
   if (unit.unitKind === 'hero') {
-    if (unit.role === 'warrior') {
-      return battle.units.filter(
-        (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= unit.range
-      );
-    }
-    if (unit.role === 'healer') {
-      return battle.units.filter(
-        (u) => u.alive && u.team === unit.team && hexDistance(unit, u) <= (unit.skillRange || 4)
-      );
-    }
-    if (unit.role === 'archer') {
-      return battle.units.filter(
-        (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= (unit.skillRange || 9)
-      );
-    }
-    if (unit.role === 'buffer') {
-      return battle.units.filter(
-        (u) =>
-          u.alive &&
-          u.team === unit.team &&
-          u.unitKind === 'hero' &&
-          hexDistance(unit, u) <= (unit.skillRange || 4)
-      );
-    }
+    const skill = resolveCombatSkill(battle, unit, forcedSkillId);
+    if (!skill) return [];
+    const maxR = skill.id === 'taunt_strike' ? 1 : Math.max(unit.skillRange || 9, skill.range || 9);
+    return battle.units.filter(
+      (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= maxR
+    );
   }
   if (unit.unitKind === 'support') {
     if (unit.skillType === 'ranged_volley') {
@@ -924,11 +1018,26 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     ? Math.round(dStats.def * 0.45)
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = opts.isRanged && !opts.useMagic ? getRangedPenalty(battle, attacker, target) : null;
-  const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0);
+  let specMult = 1.0;
+  if (attacker.unitKind === 'hero' && target.enemyTypeId && attacker.perks?.creatureSpecs) {
+    const r = Number(attacker.perks.creatureSpecs[getCreatureSpecKeyForEnemy(target.enemyTypeId)] || 0);
+    if (r > 0) specMult *= 1 + r * 0.1;
+  }
+  if (target.unitKind === 'hero' && attacker.enemyTypeId && target.perks?.creatureSpecs) {
+    const r = Number(target.perks.creatureSpecs[getCreatureSpecKeyForEnemy(attacker.enemyTypeId)] || 0);
+    if (r > 0) specMult *= Math.max(0.4, 1 - r * 0.08);
+  }
+  const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, effectiveMult);
+
+  const isTargetStacked = (target.unitKind === 'support' || target.isStack) && target.unitHp > 0;
+  const prevAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
 
   target.hp = Math.max(0, target.hp - final);
   if (target.hp <= 0) target.alive = false;
+
+  const nextAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
+  const killedUnits = isTargetStacked ? Math.max(0, prevAliveCount - nextAliveCount) : 0;
 
   const weaponType = attacker.mainHand?.weaponType || null;
   const offHandType = attacker.offHand?.itemType || null;
@@ -942,9 +1051,13 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
         ? 'heavy'
         : effectiveWeapon === 'dagger'
           ? 'dagger'
-          : attacker.role === 'warrior' || effectiveWeapon === 'sword'
+          : effectiveWeapon === 'sword'
             ? 'sword'
             : 'blade';
+
+  const subParts = [];
+  if (killedUnits > 0) subParts.push(`-${killedUnits} ед.`);
+  if (absorbed > 0) subParts.push(`погл. ${absorbed}`);
 
   battle.events.push({
     type: opts.eventType || 'attack',
@@ -960,9 +1073,9 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     from: { q: attacker.q, r: attacker.r },
     to: { q: target.q, r: target.r },
     text: `-${final}`,
-    subText: absorbed > 0 ? `погл. ${absorbed}` : null,
+    subText: subParts.length ? subParts.join(' · ') : null,
     color: opts.color || (mult > 1.05 ? '#ffe378' : '#fff8ec'),
-    subColor: '#b7bcc2',
+    subColor: killedUnits > 0 ? '#ffd98a' : '#b7bcc2',
   });
 
   if (attacker.team === 'ally' && attacker.unitKind === 'hero' && attacker.sourceHeroId) {
@@ -1024,11 +1137,15 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   }
 
   const penaltyNote = penalty?.label ? ` [${penalty.label}]` : '';
-  const killText = target.alive ? '' : ' (повержен)';
+  const killText = !target.alive
+    ? ' (отряд повержен)'
+    : killedUnits > 0
+      ? ` (пало: ${killedUnits} ед.)`
+      : '';
   battle.log.unshift(
     `${attacker.name}: ${label} по ${target.name} → ${final} урона (погл. ${absorbed})${penaltyNote}${killText}.`
   );
-  return { raw, absorbed, final, penalty };
+  return { raw, absorbed, final, penalty, killedUnits };
 }
 
 export function performMove(battle, q, r) {
@@ -1038,9 +1155,11 @@ export function performMove(battle, q, r) {
   if (!reachable.has(hexKey(q, r))) return false;
 
   const from = { q: unit.q, r: unit.r };
+  const blocked = getBlockedHexSet(battle, unit.id);
+  const path = findHexPath(from, { q, r }, blocked, unit.moveRange + 4);
   unit.q = q;
   unit.r = r;
-  battle.events.push({ type: 'move', from, to: { q, r }, unitId: unit.id });
+  battle.events.push({ type: 'move', from, to: { q, r }, path, unitId: unit.id });
   battle.log.unshift(`${unit.name} переместился.`);
   advanceToNextTurn(battle);
   return true;
@@ -1065,9 +1184,11 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
 
   if (!chosen.isSelf) {
     const from = { q: unit.q, r: unit.r };
+    const blocked = getBlockedHexSet(battle, unit.id);
+    const path = findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4);
     unit.q = chosen.q;
     unit.r = chosen.r;
-    battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, unitId: unit.id });
+    battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id });
     battle.log.unshift(`${unit.name} подходит к ${target.name} и атакует.`);
   }
 
@@ -1190,13 +1311,15 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
   const staffMult = unit.mainHand?.weaponType === 'staff' ? 1.15 : 1.0;
 
   if (sub === 'class_buff' && spell.id === 'banner_power') {
+    const atkPct = 0.35 + Math.max(0, rank - 1) * 0.05;
+    const defPct = 0.25 + Math.max(0, rank - 1) * 0.04;
     target.buffs = target.buffs.filter((b) => b.type !== 'banner_power');
     target.buffs.push({
       id: makeId('b'),
       type: 'banner_power',
-      label: 'Знамя силы',
-      atkPct: 0.35,
-      defPct: 0.25,
+      label: spell.name || 'Знамя силы',
+      atkPct,
+      defPct,
       turns: 3,
       sourceHeroId: unit.team === 'ally' ? unit.sourceHeroId : null,
     });
@@ -1211,17 +1334,18 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
         color: '#f7cf66',
       });
     }
-    unit.cooldown = spell.cooldown || 1;
+    if (spell.isClassSpell) unit.cooldown = spell.cooldown || 1;
+    else unit.magicCooldown = getMagicCooldown(perk);
     battle.events.push({
       type: 'buff',
       casterId: unit.id,
       targetId: target.id,
       from: { q: unit.q, r: unit.r },
       to: { q: target.q, r: target.r },
-      text: '+35% АТК',
+      text: `+${Math.round(atkPct * 100)}% АТК`,
       color: '#8ab8f2',
     });
-    battle.log.unshift(`${unit.name} накладывает «Знамя силы» на ${target.name} (+35% АТК, +25% ЗАЩ).`);
+    battle.log.unshift(`${unit.name} накладывает «${spell.name || 'Знамя силы'}» на ${target.name} (+${Math.round(atkPct * 100)}% АТК, +${Math.round(defPct * 100)}% ЗАЩ).`);
     battle.modeAction = 'move_attack';
     battle.activeSpellId = null;
     advanceToNextTurn(battle);
@@ -1473,26 +1597,29 @@ export function performUseConsumable(battle, beltIndex, targetId = null) {
   return { ok: true, item };
 }
 
-export function performSkill(battle, targetId) {
+export function performSkill(battle, targetId, forcedSkillId = null) {
   const unit = getActiveUnit(battle);
   const target = getUnitById(battle, targetId);
   if (!unit || !target || !target.alive || unit.cooldown > 0) return false;
-  const mpCost = unit.skillMpCost || 0;
-  if (unit.unitKind === 'hero' && (unit.maxMp || 0) > 0 && mpCost > 0 && (unit.mp || 0) < mpCost) {
-    battle.log.unshift(`${unit.name}: недостаточно MP (${unit.mp}/${mpCost}).`);
-    return false;
-  }
 
-  const valid = getValidSkillTargets(battle, unit);
+  const valid = getValidSkillTargets(battle, unit, forcedSkillId);
   if (!valid.some((v) => v.id === target.id)) return false;
 
-  if (unit.unitKind === 'hero' && (unit.maxMp || 0) > 0 && mpCost > 0) {
-    unit.mp = Math.max(0, unit.mp - mpCost);
-  }
-
   if (unit.unitKind === 'hero') {
-    if (unit.role === 'warrior') {
-      performStrike(battle, unit, target, 1.4, 'Удар и провокация');
+    const skill = resolveCombatSkill(battle, unit, forcedSkillId);
+    if (!skill) return false;
+    const mpCost = skill.mpCost || 0;
+    if ((unit.maxMp || 0) > 0 && mpCost > 0) {
+      if ((unit.mp || 0) < mpCost) {
+        battle.log.unshift(`${unit.name}: недостаточно MP (${unit.mp}/${mpCost}).`);
+        return false;
+      }
+      unit.mp = Math.max(0, unit.mp - mpCost);
+    }
+
+    if (skill.id === 'taunt_strike') {
+      const rank = Math.max(1, skill.rank || 1);
+      performStrike(battle, unit, target, 1.4 + (rank - 1) * 0.12, skill.name);
       unit.buffs = unit.buffs.filter((b) => b.type !== 'taunt');
       unit.buffs.push({
         id: makeId('b'),
@@ -1503,7 +1630,7 @@ export function performSkill(battle, targetId) {
         turns: 2,
         sourceHeroId: null,
       });
-      unit.cooldown = unit.skillCooldown;
+      unit.cooldown = COMBAT_SKILL_CATALOG.taunt_strike.cooldown;
       battle.events.push({
         type: 'buff',
         casterId: unit.id,
@@ -1514,40 +1641,8 @@ export function performSkill(battle, targetId) {
         color: '#f7d26a',
       });
       battle.log.unshift(`${unit.name} провоцирует врагов (+30% брони).`);
-    } else if (unit.role === 'healer') {
-      const stats = getEffectiveStats(unit, battle);
-      const missing = Math.max(0, target.maxHp - target.hp);
-      const { effective, potential } = calcHealAmount(stats.mag, stats.healBonus, missing);
-      target.hp = Math.min(target.maxHp, target.hp + effective);
-
-      if (unit.team === 'ally' && unit.sourceHeroId && effective > 0) {
-        const rec = battle.contributions[unit.sourceHeroId];
-        if (rec) {
-          rec.healingDone += effective;
-          rec.totalXp += xpFromHeal(effective);
-        }
-        battle.events.push({
-          type: 'xp_gain',
-          unitId: unit.id,
-          to: { q: unit.q, r: unit.r },
-          text: `+${xpFromHeal(effective)} XP`,
-          color: '#8ad0ff',
-        });
-      }
-      unit.cooldown = unit.skillCooldown;
-      battle.events.push({
-        type: 'heal',
-        casterId: unit.id,
-        targetId: target.id,
-        from: { q: unit.q, r: unit.r },
-        to: { q: target.q, r: target.r },
-        text: effective > 0 ? `+${effective}` : '+0',
-        color: '#77e29a',
-      });
-      battle.log.unshift(
-        `${unit.name} лечит ${target.name} на ${effective} HP (потенциал ${potential}).`
-      );
-    } else if (unit.role === 'archer') {
+    } else if (skill.id === 'aimed_shot') {
+      const rank = Math.max(1, skill.rank || 1);
       battle.events.push({
         type: 'projectile',
         casterId: unit.id,
@@ -1557,51 +1652,15 @@ export function performSkill(battle, targetId) {
         to: { q: target.q, r: target.r },
         color: '#ffe078',
       });
-      performStrike(battle, unit, target, 1.55, 'Прицельный выстрел', {
+      performStrike(battle, unit, target, 1.55 + (rank - 1) * 0.15, skill.name, {
         isRanged: true,
         eventType: 'ranged_hit',
         color: '#ffe378',
         armorPen: 0.35,
       });
-      unit.cooldown = unit.skillCooldown;
-    } else if (unit.role === 'buffer') {
-      target.buffs = target.buffs.filter((b) => b.type !== 'banner_power');
-      target.buffs.push({
-        id: makeId('b'),
-        type: 'banner_power',
-        label: 'Знамя силы',
-        atkPct: 0.35,
-        defPct: 0.25,
-        turns: 3,
-        sourceHeroId: unit.team === 'ally' ? unit.sourceHeroId : null,
-      });
-
-      if (unit.team === 'ally' && unit.sourceHeroId) {
-        const baseXp = xpFromBuffCast();
-        addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
-        battle.events.push({
-          type: 'xp_gain',
-          unitId: unit.id,
-          to: { q: unit.q, r: unit.r },
-          text: `+${baseXp} XP`,
-          color: '#f7cf66',
-        });
-      }
-
-      unit.cooldown = unit.skillCooldown;
-      battle.events.push({
-        type: 'buff',
-        casterId: unit.id,
-        targetId: target.id,
-        from: { q: unit.q, r: unit.r },
-        to: { q: target.q, r: target.r },
-        text: '+35% АТК',
-        color: '#8ab8f2',
-      });
-      battle.log.unshift(
-        `${unit.name} накладывает «Знамя силы» на ${target.name} (+35% АТК, +25% ЗАЩ).`
-      );
+      unit.cooldown = COMBAT_SKILL_CATALOG.aimed_shot.cooldown;
     }
+    battle.activeCombatSkillId = null;
   } else if (unit.unitKind === 'support') {
     const tpl = SUPPORT_UNIT_TYPES[unit.supportTypeId];
     const specBonus = (unit.specRank || 0) * 0.04;
@@ -1680,22 +1739,24 @@ export function runEnemyAiTurn(battle) {
     return false;
   }
 
-  if (unit.unitKind === 'hero' && unit.cooldown === 0) {
-    if (unit.role === 'healer') {
-      const injured = getValidSkillTargets(battle, unit)
+  if (unit.unitKind === 'hero') {
+    const spells = getHeroUnlockedSpells(unit);
+    if (spells.some((s) => s.id === 'healing_light')) {
+      const injured = getValidMagicTargets(battle, unit, 'healing_light')
         .filter((t) => t.hp < t.maxHp * 0.85)
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-      if (injured) return performSkill(battle, injured.id);
+      if (injured) return performMagicCast(battle, injured.id, 'healing_light');
     }
-    if (unit.role === 'archer') {
-      const skillTargets = getValidSkillTargets(battle, unit).sort((a, b) => a.hp - b.hp);
-      if (skillTargets.length > 0) return performSkill(battle, skillTargets[0].id);
-    }
-    if (unit.role === 'buffer') {
+    if (spells.some((s) => s.id === 'banner_power')) {
       const unbuffed = getValidMagicTargets(battle, unit, 'banner_power').find(
         (t) => !t.buffs.some((b) => b.type === 'banner_power')
       );
       if (unbuffed) return performMagicCast(battle, unbuffed.id, 'banner_power');
+    }
+    const skills = getHeroUnlockedCombatSkills(unit);
+    if (unit.cooldown === 0 && skills.some((s) => s.id === 'aimed_shot')) {
+      const skillTargets = getValidSkillTargets(battle, unit, 'aimed_shot').sort((a, b) => a.hp - b.hp);
+      if (skillTargets.length > 0) return performSkill(battle, skillTargets[0].id, 'aimed_shot');
     }
   }
 
@@ -1705,8 +1766,14 @@ export function runEnemyAiTurn(battle) {
   const attackable = pool.filter((a) => hexDistance(unit, a) <= unit.range);
   if (attackable.length > 0) {
     const target = attackable.sort((a, b) => a.hp - b.hp)[0];
-    if (unit.unitKind === 'hero' && (unit.role === 'warrior' || unit.role === 'archer') && unit.cooldown === 0) {
-      return performSkill(battle, target.id);
+    if (unit.unitKind === 'hero' && unit.cooldown === 0) {
+      const skills = getHeroUnlockedCombatSkills(unit);
+      if (skills.some((s) => s.id === 'taunt_strike') && hexDistance(unit, target) <= 1) {
+        return performSkill(battle, target.id, 'taunt_strike');
+      }
+      if (skills.some((s) => s.id === 'aimed_shot')) {
+        return performSkill(battle, target.id, 'aimed_shot');
+      }
     }
     return performBasicAttack(battle, target.id);
   }
@@ -1717,9 +1784,10 @@ export function runEnemyAiTurn(battle) {
 
   if (step) {
     const from = { q: unit.q, r: unit.r };
+    const path = findHexPath(from, { q: step.q, r: step.r }, blocked, unit.moveRange + 4);
     unit.q = step.q;
     unit.r = step.r;
-    battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, unitId: unit.id });
+    battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id });
 
     if (hexDistance(unit, closest) <= unit.range) {
       if (unit.range > 1) {

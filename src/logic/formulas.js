@@ -1,4 +1,4 @@
-import { BUFF_XP_TRANSFER_RATIO, ROLES, SUPPORT_UNIT_TYPES } from './constants.js';
+import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, SUPPORT_UNIT_TYPES } from './constants.js';
 import { countSpentPerks } from '../perks.js';
 import { getHeroVisualStatBonus } from '../state.js';
 
@@ -8,17 +8,16 @@ export function xpToNextLevel(level) {
 }
 
 export function getHeroBaseStats(hero) {
-  const role = ROLES[hero.role] || ROLES.warrior;
-  const lvBonus = Math.max(0, hero.level - 1);
+  const lvBonus = Math.max(0, (hero?.level || 1) - 1);
   return {
-    hp: Math.round(role.baseStats.hp + role.growth.hp * lvBonus),
-    atk: Math.round(role.baseStats.atk + role.growth.atk * lvBonus),
-    def: Math.round(role.baseStats.def + role.growth.def * lvBonus),
-    ranged: Math.round((role.baseStats.ranged ?? 12) + (role.growth.ranged ?? 2) * lvBonus),
-    mag: Math.round(role.baseStats.mag + role.growth.mag * lvBonus),
-    mp: Math.round((role.baseStats.mp ?? 28) + (role.growth.mp ?? 6) * lvBonus),
-    spd: Math.round(role.baseStats.spd + role.growth.spd * lvBonus),
-    healBonus: Math.round(role.baseStats.healBonus + role.growth.healBonus * lvBonus),
+    hp: Math.round(BASE_HERO_STATS.hp + BASE_HERO_GROWTH.hp * lvBonus),
+    atk: Math.round(BASE_HERO_STATS.atk + BASE_HERO_GROWTH.atk * lvBonus),
+    def: Math.round(BASE_HERO_STATS.def + BASE_HERO_GROWTH.def * lvBonus),
+    ranged: Math.round(BASE_HERO_STATS.ranged + BASE_HERO_GROWTH.ranged * lvBonus),
+    mag: Math.round(BASE_HERO_STATS.mag + BASE_HERO_GROWTH.mag * lvBonus),
+    mp: Math.round(BASE_HERO_STATS.mp + BASE_HERO_GROWTH.mp * lvBonus),
+    spd: Math.round(BASE_HERO_STATS.spd + BASE_HERO_GROWTH.spd * lvBonus),
+    healBonus: Math.round(BASE_HERO_STATS.healBonus + BASE_HERO_GROWTH.healBonus * lvBonus),
   };
 }
 
@@ -206,7 +205,7 @@ export function xpFromBuffShare(allyDamageXp) {
 }
 
 /**
- * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +1 очко перков и +3 очка характеристик.
+ * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +4 единых очка развития (на статы или навыки).
  */
 export function applyHeroXp(hero, amount) {
   const gained = Math.max(0, Math.round(amount));
@@ -216,8 +215,7 @@ export function applyHeroXp(hero, amount) {
   while (hero.xp >= xpToNextLevel(hero.level)) {
     hero.xp -= xpToNextLevel(hero.level);
     hero.level += 1;
-    hero.perkPoints = (hero.perkPoints || 0) + 1;
-    hero.statPoints = (hero.statPoints || 0) + 3;
+    hero.perkPoints = (hero.perkPoints || 0) + 4;
     levelsGained += 1;
   }
 

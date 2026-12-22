@@ -1,5 +1,6 @@
 import { HEX_COLS, HEX_ROWS } from '../logic/constants.js';
 import {
+  canUnitUseRanged,
   getActiveUnit,
   getAliveStackCount,
   getReachableForActive,
@@ -9,7 +10,7 @@ import {
   getValidRangedTargets,
   getValidSkillTargets,
 } from '../logic/battle.js';
-import { computeHexMetrics, hexDistance, getHexLine, hexKey, hexToPixel } from '../logic/hex.js';
+import { computeHexMetrics, hexDistance, getHexLine, getHexNeighbors, hexKey, hexToPixel, inHexBounds } from '../logic/hex.js';
 import { getAuraColor, getAuraRadius, getHeroActiveAuras, getRangedAffectedHexes } from '../perks.js';
 import { getUnitVisual } from '../combat.js';
 import { createUnitVisualAdapter } from '../unitVisualAdapter.js';
@@ -455,7 +456,8 @@ function drawUnitHudOverlay(ctx, items, radius, canvasHeight) {
     const { unit, x, footY } = item;
     const barW = Math.max(36, Math.min(58, radius * 1.18));
     const barH = 5;
-    const stackNum = unit.unitKind === 'support' && unit.unitHp > 0 ? getAliveStackCount(unit) : 0;
+    const isStacked = (unit.unitKind === 'support' || unit.isStack) && unit.unitHp > 0;
+    const stackNum = isStacked ? getAliveStackCount(unit) : 0;
     const hpLabel = stackNum > 0 ? `×${stackNum} · ${unit.hp}/${unit.maxHp}` : `${unit.hp}/${unit.maxHp}`;
     ctx.font = 'bold 9.5px system-ui, sans-serif';
     const labelW = ctx.measureText(hpLabel).width + 8;
@@ -897,6 +899,42 @@ export function renderBattleCanvas(
     isPlayerTurn && battle.modeAction === 'magic' ? getValidMagicTargets(battle, active).map((u) => u.id) : []
   );
 
+  // Предпросмотр дальности при наведении на переключатель «Ближняя / Дальняя»
+  const previewStance = isPlayerTurn ? battle.hoverStancePreview || null : null;
+  const previewMeleeReach = new Set();
+  const previewMeleeStrike = new Set();
+  const previewRangedRange = new Set();
+  const previewTargetIds = new Set();
+  if (previewStance === 'melee' && active) {
+    const reachMap = getUnitReachableHexes(battle, active);
+    for (const k of reachMap.keys()) previewMeleeReach.add(k);
+    const seedHexes = [{ q: active.q, r: active.r }];
+    for (const k of reachMap.keys()) {
+      const [qStr, rStr] = k.split(',');
+      seedHexes.push({ q: Number(qStr), r: Number(rStr) });
+    }
+    for (const h of seedHexes) {
+      for (const n of getHexNeighbors(h.q, h.r)) {
+        if (inHexBounds(n.q, n.r)) previewMeleeStrike.add(hexKey(n.q, n.r));
+      }
+    }
+    for (const t of getValidAttackTargets(battle, active, 'melee')) {
+      previewTargetIds.add(t.id);
+    }
+  } else if (previewStance === 'ranged' && active && canUnitUseRanged(active)) {
+    const maxR = Math.max(active.range || 1, active.rangedRange || 24);
+    for (let r = 0; r < HEX_ROWS; r++) {
+      for (let q = 0; q < HEX_COLS; q++) {
+        if (hexDistance(active, { q, r }) <= maxR) {
+          previewRangedRange.add(hexKey(q, r));
+        }
+      }
+    }
+    for (const t of getValidAttackTargets(battle, active, 'ranged')) {
+      previewTargetIds.add(t.id);
+    }
+  }
+
   // Дальность перемещения любого наведённого бойца (включая врагов!)
   let hoveredMoveMap = new Map();
   let hoveredMoveUnit = null;
@@ -1012,6 +1050,19 @@ export function renderBattleCanvas(
         ctx.fill();
       }
 
+      if (previewStance === 'melee') {
+        if (previewMeleeReach.has(key)) {
+          ctx.fillStyle = 'rgba(248, 206, 98, 0.24)';
+          ctx.fill();
+        } else if (previewMeleeStrike.has(key)) {
+          ctx.fillStyle = 'rgba(235, 114, 78, 0.2)';
+          ctx.fill();
+        }
+      } else if (previewStance === 'ranged' && previewRangedRange.has(key)) {
+        ctx.fillStyle = 'rgba(104, 186, 250, 0.14)';
+        ctx.fill();
+      }
+
       if (isActiveHex) {
         ctx.fillStyle = 'rgba(248, 208, 102, 0.22)';
         ctx.fill();
@@ -1025,6 +1076,16 @@ export function renderBattleCanvas(
       } else if (rangedPreviewSet.has(key)) {
         ctx.strokeStyle = 'rgba(255, 224, 128, 0.95)';
         ctx.lineWidth = 2.2;
+        ctx.stroke();
+      } else if (previewStance === 'melee' && (previewMeleeReach.has(key) || previewMeleeStrike.has(key))) {
+        ctx.strokeStyle = previewMeleeReach.has(key)
+          ? 'rgba(248, 212, 102, 0.56)'
+          : 'rgba(245, 126, 86, 0.52)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (previewStance === 'ranged' && previewRangedRange.has(key)) {
+        ctx.strokeStyle = 'rgba(116, 198, 255, 0.36)';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       } else if (isActiveHex) {
         ctx.strokeStyle = 'rgba(248, 214, 114, 0.88)';
@@ -1054,7 +1115,7 @@ export function renderBattleCanvas(
   // Highlight valid attack / ranged / skill / magic target hexes
   for (const u of battle.units) {
     if (!u.alive) continue;
-    const isAtk = attackIds.has(u.id) || rangedIds.has(u.id);
+    const isAtk = attackIds.has(u.id) || rangedIds.has(u.id) || previewTargetIds.has(u.id);
     const isSkill = skillIds.has(u.id) || magicIds.has(u.id);
     if (!isAtk && !isSkill) continue;
 
@@ -1062,9 +1123,13 @@ export function renderBattleCanvas(
     const { x, y } = hexToPixel(u.q, u.r, m);
     traceHex(ctx, x, y, m.radius * 0.95, m.yScale);
     if (isAtk) {
-      ctx.fillStyle = isHover ? 'rgba(232, 82, 74, 0.42)' : 'rgba(218, 76, 68, 0.22)';
+      ctx.fillStyle = previewTargetIds.has(u.id)
+        ? 'rgba(242, 92, 74, 0.36)'
+        : isHover ? 'rgba(232, 82, 74, 0.42)' : 'rgba(218, 76, 68, 0.22)';
       ctx.fill();
-      ctx.strokeStyle = isHover ? '#fff0d6' : 'rgba(255, 118, 108, 0.88)';
+      ctx.strokeStyle = previewTargetIds.has(u.id)
+        ? '#ffd9a0'
+        : isHover ? '#fff0d6' : 'rgba(255, 118, 108, 0.88)';
     } else {
       const beneficial = u.team === 'ally';
       ctx.fillStyle = beneficial
@@ -1073,7 +1138,7 @@ export function renderBattleCanvas(
       ctx.fill();
       ctx.strokeStyle = beneficial ? '#b8e2ff' : '#e6bdff';
     }
-    ctx.lineWidth = isHover ? 2.8 : 2;
+    ctx.lineWidth = isHover || previewTargetIds.has(u.id) ? 2.8 : 2;
     ctx.stroke();
   }
 
@@ -1126,9 +1191,19 @@ export function renderBattleCanvas(
 
   // Синхронизируем позиции, экипировку и вспышки попадания через UnitVisualAdapter
   const spriteDrawSize = m.radius * 2.05;
+  const resolveVisPixel = (vis, u) => {
+    if (vis.moveFrom && vis.moveTo) {
+      const a = hexToPixel(vis.moveFrom.q, vis.moveFrom.r, m);
+      const b = hexToPixel(vis.moveTo.q, vis.moveTo.r, m);
+      const t = Math.max(0, Math.min(1, vis.moveT || 0));
+      const hop = vis.isMoving ? Math.sin(t * Math.PI) * m.radius * 0.14 : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t - hop };
+    }
+    return hexToPixel(vis.q ?? u.q, vis.r ?? u.r, m);
+  };
   const unitEntries = aliveUnits.map((u) => {
     const vis = getUnitVisual(animator, u);
-    const { x, y } = hexToPixel(vis.q, vis.r, m);
+    const { x, y } = resolveVisPixel(vis, u);
     const footY = y + m.radius * 0.26;
     const facing = vis.facing ?? (u.team === 'enemy' ? -1 : 1);
 

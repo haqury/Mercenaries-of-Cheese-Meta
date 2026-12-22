@@ -1,9 +1,12 @@
 import {
+  DEFAULT_MAP_SIZE_ID,
   HERO_STAT_PRESETS,
+  MAP_SIZES,
   MAX_ACTIVE_SQUAD,
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
   MAX_TAVERN_SLOTS,
+  MAX_TOTAL_HEROES,
   OBJECT_TYPES,
   ROLES,
   ROLE_IDS,
@@ -28,25 +31,37 @@ import {
 import { calcSquadPower } from './logic/formulas.js';
 import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
 import { generateShopStock } from './logic/items.js';
-import { createExpedition, getTileMoveCost } from './logic/mapGen.js';
+import { createExpedition, revealTilesAround } from './logic/mapGen.js';
 import {
   assignHeroToCastle,
   dismissSupportUnit,
   endExpeditionTurn,
   findMapPath,
+  getActiveSquad,
+  getAllExpeditionHeroes,
   getGarrisonedHeroes,
+  getSquadAt,
+  getStepCost,
+  hireFromDwelling,
   hireSupportUnit,
+  mergeSquads,
   moveItemToExtractSlot,
   moveItemToFieldLoot,
+  moveSquadSlot,
   recalcCastleBonuses,
   retrieveHeroFromCastle,
+  selectSquad,
   sellFieldItem,
+  splitHeroToNewSquad,
+  syncActiveSquadMirror,
+  transferUnitBetweenSquads,
   upgradeCastle,
 } from './logic/mapLogic.js';
 import { generatePvpRivals, matchRivals } from './logic/pvp.js';
 import { sfx } from './logic/sound.js';
 import { clearSave, loadSave, persistSave } from './logic/storage.js';
 import { calcTavernCastlePostYield } from './perks.js';
+import { setCombatAnimatorSpeed } from './combat.js';
 import { clone } from './logic/rng.js';
 import {
   QUICK_SPELL_SLOTS,
@@ -59,7 +74,12 @@ import {
   getActiveSquadSlotCount,
   getHeroSpecSlots,
   investHeroStat,
+  isEquippedRealItem,
+  isTwoHandedWeapon,
+  normalizeHeroProgressionAndStorage,
+  normalizeHeroVisualEquipment,
   placeConsumableInBelt,
+  resolveDollSlotForItem,
   resolveSelectedServantStacks,
   setHeroVisualSlot,
   storeItemInBackpackOrChest,
@@ -105,13 +125,16 @@ const app = {
   expandedPerkHeroId: null,
   mapPerkHeroId: null,
   garrisonPickHeroId: null,
+  selectedMapSizeId: DEFAULT_MAP_SIZE_ID,
+  squadModalSquadId: null,
+  lootModal: null, // { title, items: [], selected: { kind, id } } | null
   inventoryFilter: 'all',
   expedition: null,
   battle: null,
-  battleOptions: { showGrid: true, showMoveOnHover: true },
+  battleOptions: { showGrid: true, showMoveOnHover: true, speed: 1 },
   spellbookOpen: false,
   inspectedBattleUnitId: null,
-  combatAnimator: createCombatAnimator(),
+  combatAnimator: createCombatAnimator(1),
   mapTravel: { active: false, renderX: 0, renderY: 0, hopLift: 0, facing: 1 },
   travelRafId: null,
   summary: null,
@@ -339,6 +362,8 @@ function render() {
         app.expandedPerkHeroId = null;
         app.mapPerkHeroId = null;
         app.garrisonPickHeroId = null;
+        app.squadModalSquadId = null;
+        app.selectedMapSizeId = DEFAULT_MAP_SIZE_ID;
         app.screen = 'TAVERN';
         showToast('Сохранение сброшено.');
         render();
@@ -377,12 +402,14 @@ function resolveTileArrival(exp, step) {
 
   if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) {
     sfx.click();
-    app.combatAnimator = createCombatAnimator();
+    const battleSq = getActiveSquad(exp);
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
     app.battle = createBattleState({
       mode: 'map_enemy',
       title: obj.label,
-      playerHeroes: exp.heroes,
-      supportUnits: exp.supportUnits,
+      playerHeroes: battleSq.heroes,
+      supportUnits: battleSq.supportUnits,
+      slotOrder: battleSq.slotOrder,
       enemyGroup: obj.enemy,
       castleAtkPct: exp.capturedCastleBonusAtk,
       castleDefPct: exp.capturedCastleBonusDef,
@@ -397,12 +424,14 @@ function resolveTileArrival(exp, step) {
 
   if (obj.type === OBJECT_TYPES.CASTLE && !obj.captured) {
     sfx.click();
-    app.combatAnimator = createCombatAnimator();
+    const battleSq = getActiveSquad(exp);
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
     app.battle = createBattleState({
       mode: 'map_castle',
       title: `Штурм: ${obj.label}`,
-      playerHeroes: exp.heroes,
-      supportUnits: exp.supportUnits,
+      playerHeroes: battleSq.heroes,
+      supportUnits: battleSq.supportUnits,
+      slotOrder: battleSq.slotOrder,
       enemyGroup: obj.enemy,
       castleAtkPct: exp.capturedCastleBonusAtk,
       castleDefPct: exp.capturedCastleBonusDef,
@@ -413,6 +442,61 @@ function resolveTileArrival(exp, step) {
     });
     app.screen = 'BATTLE';
     return 'battle';
+  }
+
+  if (obj.type === OBJECT_TYPES.GOLD_PILE && !obj.collected) {
+    obj.collected = true;
+    exp.localGold += obj.gold;
+    exp.log.unshift(`Подобран золотой клад: +${obj.gold} зол. карты.`);
+    sfx.coin();
+    showToast(`Золотой клад: +${obj.gold} зол. карты`);
+    return true;
+  }
+
+  if (obj.type === OBJECT_TYPES.MINE && !obj.captured) {
+    obj.captured = true;
+    exp.minesCaptured = (exp.minesCaptured || 0) + 1;
+    exp.log.unshift(`Захвачена шахта «${obj.label}» (+${obj.income} зол./ход).`);
+    sfx.buff();
+    showToast(`Шахта захвачена! +${obj.income} зол./ход.`);
+    return true;
+  }
+
+  if (obj.type === OBJECT_TYPES.SHRINE && !obj.visited) {
+    obj.visited = true;
+    if (obj.effect === 'heal_full') {
+      for (const h of exp.heroes) h.currentHpRatio = 1;
+      exp.log.unshift(`${obj.label}: здоровье всего отряда восстановлено!`);
+      showToast(`${obj.label}: отряд полностью исцелён!`);
+    } else if (obj.effect === 'buff_atk') {
+      exp.shrineBonusAtk = (exp.shrineBonusAtk || 0) + (obj.value || 0.1);
+      recalcCastleBonuses(exp);
+      exp.log.unshift(`${obj.label}: отряд получил +${Math.round((obj.value || 0.1) * 100)}% к атаке.`);
+      showToast(`${obj.label}: +${Math.round((obj.value || 0.1) * 100)}% АТК!`);
+    } else if (obj.effect === 'buff_def') {
+      exp.shrineBonusDef = (exp.shrineBonusDef || 0) + (obj.value || 0.12);
+      recalcCastleBonuses(exp);
+      exp.log.unshift(`${obj.label}: отряд получил +${Math.round((obj.value || 0.12) * 100)}% к защите.`);
+      showToast(`${obj.label}: +${Math.round((obj.value || 0.12) * 100)}% ЗАЩ!`);
+    } else if (obj.effect === 'buff_move') {
+      const sq = getActiveSquad(exp);
+      const inc = obj.value || 1;
+      exp.bonusMovePerm = (exp.bonusMovePerm || 0) + inc;
+      for (const s of exp.squads || []) {
+        s.maxMovePoints += inc;
+      }
+      if (sq) sq.movePoints += inc;
+      syncActiveSquadMirror(exp);
+      exp.log.unshift(`${obj.label}: +${inc} к запасу очков движения.`);
+      showToast(`${obj.label}: +${inc} макс. ОД!`);
+    }
+    sfx.buff();
+    return true;
+  }
+
+  if (obj.type === OBJECT_TYPES.DWELLING) {
+    showToast(`Вы у «${obj.label}» — наймите бойцов справа.`);
+    return true;
   }
 
   if (obj.type === OBJECT_TYPES.ALTAR) {
@@ -428,13 +512,14 @@ function resolveTileArrival(exp, step) {
   return false;
 }
 
-function animateMapTravel(exp, steps) {
-  if (!steps.length) return;
+function animateMapTravel(exp, steps, remainingSteps = []) {
+  const squad = getActiveSquad(exp);
+  if (!squad || !steps.length) return;
   let idx = 0;
-  let fromX = exp.heroPos.x;
-  let fromY = exp.heroPos.y;
+  let fromX = squad.x;
+  let fromY = squad.y;
   let stepStart = performance.now();
-  const stepDur = 145;
+  const stepDur = 115;
 
   app.mapTravel.active = true;
   app.mapTravel.renderX = fromX;
@@ -453,20 +538,48 @@ function animateMapTravel(exp, steps) {
 
     const p = Math.min(1, (now - stepStart) / stepDur);
     const ease = 1 - Math.pow(1 - p, 2);
-    app.mapTravel.renderX = fromX + (target.x - fromX) * ease;
-    app.mapTravel.renderY = fromY + (target.y - fromY) * ease;
-    app.mapTravel.hopLift = -Math.sin(p * Math.PI) * 7;
+    const rx = fromX + (target.x - fromX) * ease;
+    const ry = fromY + (target.y - fromY) * ease;
+    app.mapTravel.renderX = rx;
+    app.mapTravel.renderY = ry;
+    app.mapTravel.hopLift = -Math.sin(p * Math.PI) * 6;
+
+    // Плавное следование камеры за идущим отрядом
+    if (exp.camera) {
+      exp.camera.x += (rx - exp.camera.x) * 0.28;
+      exp.camera.y += (ry - exp.camera.y) * 0.28;
+    }
 
     if (p >= 1) {
-      const tile = exp.tiles[target.y][target.x];
-      const cost = getTileMoveCost(tile);
-      exp.movePoints = Math.max(0, Number((exp.movePoints - cost).toFixed(2)));
-      exp.heroPos = { x: target.x, y: target.y };
+      const cost = getStepCost(exp, fromX, fromY, target.x, target.y);
+      squad.movePoints = Math.max(0, Number((squad.movePoints - cost).toFixed(2)));
+      squad.x = target.x;
+      squad.y = target.y;
       exp.selectedTile = { x: target.x, y: target.y };
+      syncActiveSquadMirror(exp);
+      revealTilesAround(exp, target.x, target.y, 5);
       sfx.step();
+
+      // Если вошли на клетку с другим дружественным отрядом — объединяемся
+      const otherSquad = getSquadAt(exp, target.x, target.y, squad.id);
+      if (otherSquad) {
+        const res = mergeSquads(exp, squad.id, otherSquad.id);
+        if (res.ok) {
+          sfx.buff();
+          showToast(`Отряды объединены под началом «${res.squad.name}».`);
+        } else {
+          showToast(res.reason);
+        }
+        app.mapTravel.active = false;
+        app.mapTravel.hopLift = 0;
+        app.travelRafId = null;
+        render();
+        return;
+      }
 
       const stop = resolveTileArrival(exp, target);
       if (stop === 'battle') {
+        squad.queuedPath = null;
         app.mapTravel.active = false;
         app.travelRafId = null;
         render();
@@ -476,9 +589,13 @@ function animateMapTravel(exp, steps) {
 
       idx += 1;
       if (stop || idx >= steps.length) {
+        squad.queuedPath = !stop && remainingSteps.length > 0 ? remainingSteps : null;
         app.mapTravel.active = false;
         app.mapTravel.hopLift = 0;
         app.travelRafId = null;
+        if (!stop && remainingSteps.length > 0) {
+          showToast(`ОД закончились. Осталось ${remainingSteps.length} кл. пути — нажмите «Следующий ход».`);
+        }
         render();
         return;
       }
@@ -929,7 +1046,7 @@ const actions = {
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     app.tavernZoneModal = null;
     sfx.click();
-    app.combatAnimator = createCombatAnimator();
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
     app.battle = createBattleState({
       mode: 'pvp',
       title: `Турнирный тест-бой: «${rival.name}»`,
@@ -951,6 +1068,10 @@ const actions = {
     const hasSquadRoom = getActiveSquadSlotCount(app.save) < MAX_ACTIVE_SQUAD;
     const hasReserveRoom = reserveCount < app.save.tavernSlots;
 
+    if ((app.save.heroes?.length || 0) >= MAX_TOTAL_HEROES) {
+      showToast(`Достигнут лимит героев (${MAX_TOTAL_HEROES}: 1 стартовый + ${MAX_TOTAL_HEROES - 1} нанятых).`);
+      return;
+    }
     if (!hasSquadRoom && !hasReserveRoom) {
       showToast('Отряд и резерв таверны заполнены. Расширьте резерв у стойки трактирщика.');
       return;
@@ -1067,7 +1188,7 @@ const actions = {
     if (!activeHeroes.length || !rival) return;
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     sfx.click();
-    app.combatAnimator = createCombatAnimator();
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
     app.battle = createBattleState({
       mode: 'pvp',
       title: `PvP против «${rival.name}»`,
@@ -1083,24 +1204,213 @@ const actions = {
   },
 
   // ---------------- EXPEDITION MAP ----------------
+  setMapSize(sizeId) {
+    if (!MAP_SIZES[sizeId]) return;
+    sfx.click();
+    app.selectedMapSizeId = sizeId;
+    render();
+  },
+
+  openSquadMenu(squadId, selectUnit = null) {
+    if (!app.expedition) return;
+    sfx.click();
+    const targetId = squadId || getActiveSquad(app.expedition)?.id || null;
+    app.squadModalSquadId = targetId;
+    const sq = (app.expedition.squads || []).find((s) => s.id === targetId);
+    if (selectUnit && selectUnit.id) {
+      app.squadModalSelected = { kind: selectUnit.kind, id: selectUnit.id };
+    } else if (sq?.heroes?.[0]) {
+      app.squadModalSelected = { kind: 'hero', id: sq.heroes[0].id };
+    } else if (sq?.supportUnits?.[0]) {
+      app.squadModalSelected = { kind: 'support', id: sq.supportUnits[0].id };
+    } else {
+      app.squadModalSelected = null;
+    }
+    render();
+  },
+
+  selectSquadModalUnit(kind, id) {
+    sfx.click();
+    app.squadModalSelected = { kind, id };
+    render();
+  },
+
+  toggleUnavailableMapSkills() {
+    sfx.click();
+    app.showUnavailableMapSkills = app.showUnavailableMapSkills === false ? true : false;
+    render();
+  },
+
+  closeSquadMenu() {
+    if (!app.squadModalSquadId) return;
+    sfx.click();
+    app.squadModalSquadId = null;
+    app.squadModalSelected = null;
+    render();
+  },
+
+  reorderSquadSlot(squadId, fromIdx, toIdx) {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const sq = (exp.squads || []).find((s) => s.id === squadId) || getActiveSquad(exp);
+    if (!sq) return;
+    const res = moveSquadSlot(sq, fromIdx, toIdx);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    if (res.swapped) {
+      syncActiveSquadMirror(exp);
+      sfx.click();
+      render();
+    }
+  },
+
+  transferOrSplitUnitToTile(sourceSquadId, kind, unitId, targetX, targetY) {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const source = (exp.squads || []).find((s) => s.id === sourceSquadId) || getActiveSquad(exp);
+    if (!source) return;
+    if (source.x === targetX && source.y === targetY) return;
+
+    const friend = getSquadAt(exp, targetX, targetY, source.id);
+    if (friend) {
+      const tr = transferUnitBetweenSquads(exp, source.id, friend.id, kind, unitId);
+      if (!tr.ok) showToast(tr.reason);
+      else {
+        sfx.buff();
+        showToast(kind === 'hero' ? `${tr.unit.name} перешёл в отряд «${friend.name}».` : `Стек передан в отряд «${friend.name}».`);
+      }
+      render();
+      return;
+    }
+
+    if (kind === 'hero') {
+      const res = splitHeroToNewSquad(exp, source.id, unitId, null, { x: targetX, y: targetY });
+      if (!res.ok) {
+        showToast(res.reason);
+        return;
+      }
+      sfx.buff();
+      showToast(`${res.hero.name} отделён на клетку (${targetX + 1}, ${targetY + 1}).`);
+      render();
+      return;
+    }
+
+    showToast('Чтобы отделить слуг, перетащите их на соседний дружественный отряд.');
+  },
+
+  selectMapSquad(squadId) {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const sq = selectSquad(exp, squadId);
+    if (!sq) return;
+    sfx.click();
+    if (exp.camera) {
+      exp.camera.x = sq.x;
+      exp.camera.y = sq.y;
+    }
+    showToast(`Выбран отряд «${sq.name}».`);
+    render();
+  },
+
+  splitSquadHero(sourceSquadId, heroId, moveSupportTypeId = null, targetPos = null) {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const res = splitHeroToNewSquad(exp, sourceSquadId, heroId, moveSupportTypeId || null, targetPos);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.buff();
+    showToast(`${res.hero.name} вынесен в отдельный отряд.`);
+    if (app.squadModalSquadId === sourceSquadId && app.squadModalSelected?.id === heroId) {
+      const sq = (exp.squads || []).find((s) => s.id === sourceSquadId);
+      app.squadModalSelected = sq?.heroes?.[0] ? { kind: 'hero', id: sq.heroes[0].id } : null;
+    }
+    render();
+  },
+
+  mergeAdjacentSquad(fromId, intoId) {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const res = mergeSquads(exp, fromId, intoId);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.buff();
+    app.squadModalSquadId = res.squad.id;
+    showToast(`Отряды объединены под началом «${res.squad.name}».`);
+    render();
+  },
+
+  centerCameraOnSquad() {
+    const exp = app.expedition;
+    if (!exp) return;
+    const sq = getActiveSquad(exp);
+    if (!sq) return;
+    if (!exp.camera) exp.camera = { x: sq.x, y: sq.y, tileSize: 48 };
+    exp.camera.x = sq.x;
+    exp.camera.y = sq.y;
+  },
+
+  continueQueuedPath() {
+    const exp = app.expedition;
+    if (!exp || app.mapTravel.active) return;
+    const squad = getActiveSquad(exp);
+    if (!squad?.queuedPath?.length) return;
+    const path = squad.queuedPath;
+    const affordableSteps = [];
+    const remainingSteps = [];
+    let remain = squad.movePoints;
+    let prevX = squad.x;
+    let prevY = squad.y;
+    let outOfMp = false;
+
+    for (const step of path) {
+      const cost = getStepCost(exp, prevX, prevY, step.x, step.y);
+      if (!outOfMp && cost <= remain + 0.001) {
+        remain -= cost;
+        affordableSteps.push(step);
+        prevX = step.x;
+        prevY = step.y;
+      } else {
+        outOfMp = true;
+        remainingSteps.push(step);
+      }
+    }
+
+    if (affordableSteps.length === 0) {
+      showToast('Недостаточно очков хода. Нажмите «Следующий ход».');
+      return;
+    }
+    animateMapTravel(exp, affordableSteps, remainingSteps);
+  },
+
   startExpedition() {
     const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
     if (activeHeroes.length === 0) return;
     if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
     clampActiveServants(app.save);
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+    const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     if (servantStacks.length > 0) {
       const totalServants = servantStacks.reduce((a, s) => a + s.count, 0);
-      showToast(`С отрядом выходят слуги: ${totalServants} (${servantStacks.length} стек.).`);
+      showToast(`Карта ${MAP_SIZES[sizeId].label}. С отрядом выходят слуги: ${totalServants} (${servantStacks.length} стек.).`);
+    } else {
+      showToast(`Начата вылазка на карте ${MAP_SIZES[sizeId].label}.`);
     }
     sfx.click();
-    app.expedition = createExpedition(activeHeroes, servantStacks);
+    app.expedition = createExpedition(activeHeroes, servantStacks, sizeId);
     app.mapPerkHeroId = null;
     app.garrisonPickHeroId = null;
+    app.squadModalSquadId = null;
+    const sq = getActiveSquad(app.expedition);
     app.mapTravel = {
       active: false,
-      renderX: app.expedition.heroPos.x,
-      renderY: app.expedition.heroPos.y,
+      renderX: sq.x,
+      renderY: sq.y,
       hopLift: 0,
       facing: 1,
     };
@@ -1111,7 +1421,17 @@ const actions = {
   clickMapTile(x, y) {
     const exp = app.expedition;
     if (!exp || app.mapTravel.active) return;
-    const res = findMapPath(exp, x, y);
+    const activeSquad = getActiveSquad(exp);
+    if (!activeSquad) return;
+
+    // Клик по другому дружественному отряду выбирает его (как в HoMM3!)
+    const clickedSquad = getSquadAt(exp, x, y);
+    if (clickedSquad && clickedSquad.id !== activeSquad.id) {
+      actions.selectMapSquad(clickedSquad.id);
+      return;
+    }
+
+    const res = findMapPath(exp, x, y, activeSquad);
     if (!res) {
       showToast('Клетка недоступна.');
       return;
@@ -1119,33 +1439,68 @@ const actions = {
 
     if (res.path.length === 0) {
       exp.selectedTile = { x, y };
+      activeSquad.queuedPath = null;
       render();
       return;
     }
 
     const affordableSteps = [];
-    let remain = exp.movePoints;
+    const remainingSteps = [];
+    let remain = activeSquad.movePoints;
+    let prevX = activeSquad.x;
+    let prevY = activeSquad.y;
+    let outOfMp = false;
+
     for (const step of res.path) {
-      const tile = exp.tiles[step.y][step.x];
-      const cost = getTileMoveCost(tile);
-      if (cost > remain + 0.001) break;
-      remain -= cost;
-      affordableSteps.push(step);
+      const cost = getStepCost(exp, prevX, prevY, step.x, step.y);
+      if (!outOfMp && cost <= remain + 0.001) {
+        remain -= cost;
+        affordableSteps.push(step);
+        prevX = step.x;
+        prevY = step.y;
+      } else {
+        outOfMp = true;
+        remainingSteps.push(step);
+      }
     }
 
     if (affordableSteps.length === 0) {
-      showToast('Недостаточно очков хода. Нажмите «Следующий ход».');
+      activeSquad.queuedPath = res.path;
+      showToast(`Путь проложен (${res.path.length} кл.). Недостаточно ОД — нажмите «Следующий ход».`);
+      render();
       return;
     }
 
-    animateMapTravel(exp, affordableSteps);
+    animateMapTravel(exp, affordableSteps, remainingSteps);
   },
 
   endMapTurn() {
     if (!app.expedition || app.mapTravel.active) return;
     sfx.click();
-    const { income } = endExpeditionTurn(app.expedition);
-    if (income > 0) showToast(`Новый ход. Замки и гарнизоны принесли +${income} зол. карты.`);
+    const { income, newWeek, date } = endExpeditionTurn(app.expedition);
+    if (newWeek) {
+      showToast(`Неделя ${date.week}, День ${date.day}: прирост существ в жилищах!${income > 0 ? ` (+${income} зол.)` : ''}`);
+    } else if (income > 0) {
+      showToast(`День ${date.day}. Доход с замков и шахт: +${income} зол. карты.`);
+    }
+    render();
+  },
+
+  hireDwellingUnit(dwellingId) {
+    if (!app.expedition) return;
+    const obj = findCastleById(app.expedition, dwellingId);
+    if (!obj) return;
+    const res = hireFromDwelling(app.expedition, obj);
+    if (res.ok) {
+      sfx.coin();
+      showToast(
+        res.merged
+          ? `Пополнен стек: ${res.unit.name} ×${res.unit.count}.`
+          : `Нанят в отряд: ${res.unit.name}.`
+      );
+    } else {
+      showToast(res.reason);
+    }
     render();
   },
 
@@ -1154,7 +1509,11 @@ const actions = {
     const res = hireSupportUnit(app.expedition, unitTypeId);
     if (res.ok) {
       sfx.coin();
-      showToast(`Нанят: ${res.unit.name}.`);
+      showToast(
+        res.merged
+          ? `Пополнен стек: ${res.unit.name} ×${res.unit.count}.`
+          : `Нанят: ${res.unit.name}.`
+      );
     } else {
       showToast(res.reason);
     }
@@ -1232,7 +1591,7 @@ const actions = {
 
   investMapPerk(heroId, branchId) {
     if (!app.expedition) return;
-    const hero = app.expedition.heroes.find((h) => h.id === heroId);
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
     if (!hero) return;
     const res = allocateHeroPerk(hero, branchId);
     if (!res.ok) {
@@ -1245,12 +1604,319 @@ const actions = {
 
   changeMapPerkOption(heroId, branchId, field, value) {
     if (!app.expedition) return;
-    const hero = app.expedition.heroes.find((h) => h.id === heroId);
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
     if (!hero) return;
     if (updateHeroPerkOption(hero, branchId, field, value)) {
       sfx.click();
       render();
     }
+  },
+
+  investMapHeroStat(heroId, statKey) {
+    if (!app.expedition) return;
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+    if (!hero) return;
+    const res = investHeroStat(hero, statKey);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    sfx.buff();
+    render();
+  },
+
+  mapUnequipDoll(heroId, slotKey) {
+    if (!app.expedition) return;
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+    if (!hero) return;
+    const res = unequipDollSlot(app.save, hero, slotKey);
+    if (!res.ok) showToast(res.reason);
+    else sfx.click();
+    render();
+  },
+
+  mapEquipBackpackItem(heroId, bpIdx) {
+    if (!app.expedition) return;
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+    if (!hero || !Array.isArray(hero.backpack)) return;
+    const item = hero.backpack[bpIdx];
+    if (!item) return;
+    hero.backpack[bpIdx] = null;
+    const res = equipItemOnDoll(app.save, hero, item);
+    if (!res.ok) {
+      hero.backpack[bpIdx] = item;
+      showToast(res.reason);
+      return;
+    }
+    sfx.click();
+    render();
+  },
+
+  mapMoveBackpackToBelt(heroId, bpIdx) {
+    if (!app.expedition) return;
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+    if (!hero || !Array.isArray(hero.backpack)) return;
+    const item = hero.backpack[bpIdx];
+    if (!item) return;
+    const res = placeConsumableInBelt(hero, item);
+    if (!res.ok) {
+      showToast(res.reason);
+      return;
+    }
+    hero.backpack[bpIdx] = null;
+    sfx.click();
+    render();
+  },
+
+  mapUnequipBelt(heroId, beltIdx) {
+    if (!app.expedition) return;
+    const hero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+    if (!hero || !Array.isArray(hero.belt)) return;
+    const item = hero.belt[beltIdx];
+    if (!item) return;
+    const emptyIdx = hero.backpack.findIndex((x) => !x);
+    if (emptyIdx === -1) {
+      showToast('Личный рюкзак героя полон.');
+      return;
+    }
+    hero.belt[beltIdx] = null;
+    hero.backpack[emptyIdx] = item;
+    sfx.click();
+    render();
+  },
+
+  selectLootModalUnit(kind, id) {
+    if (!app.lootModal) return;
+    app.lootModal.selected = { kind, id };
+    sfx.click();
+    render();
+  },
+
+  closeLootModal() {
+    app.lootModal = null;
+    sfx.click();
+    render();
+  },
+
+  dropItemToHeroSlot({ sourceKind, sourceHeroId, sourceSlot, targetHeroId, targetType, targetSlot }) {
+    if (!app.expedition) return;
+    const allHeroes = getAllExpeditionHeroes(app.expedition);
+    const lootItems = app.lootModal?.items || null;
+
+    const getHero = (id) => {
+      const h = allHeroes.find((x) => x.id === id);
+      if (!h) return null;
+      normalizeHeroVisualEquipment(h);
+      normalizeHeroProgressionAndStorage(h);
+      return h;
+    };
+
+    const putBackFallback = (hero, leftover) => {
+      if (!leftover) return;
+      const freeBp = hero?.backpack?.findIndex((x) => !x) ?? -1;
+      if (freeBp !== -1) {
+        hero.backpack[freeBp] = leftover;
+        return;
+      }
+      if (lootItems) {
+        lootItems.push(leftover);
+        return;
+      }
+      app.expedition.fieldLoot.push(leftover);
+    };
+
+    // Извлекаем исходный предмет (с возможностью вернуть обратно при отказе)
+    let item = null;
+    let restoreSource = null;
+
+    if (sourceKind === 'loot') {
+      if (!lootItems) return;
+      const idx = lootItems.findIndex((it) => it && it.id === sourceSlot);
+      if (idx === -1) return;
+      item = lootItems[idx];
+      restoreSource = () => {
+        if (!lootItems.includes(item)) lootItems.splice(Math.min(idx, lootItems.length), 0, item);
+      };
+      lootItems.splice(idx, 1);
+    } else if (sourceKind === 'backpack') {
+      const srcHero = getHero(sourceHeroId);
+      const idx = Number(sourceSlot);
+      if (!srcHero || !Number.isInteger(idx) || !srcHero.backpack[idx]) return;
+      item = srcHero.backpack[idx];
+      restoreSource = () => {
+        srcHero.backpack[idx] = item;
+      };
+      srcHero.backpack[idx] = null;
+    } else if (sourceKind === 'belt') {
+      const srcHero = getHero(sourceHeroId);
+      const idx = Number(sourceSlot);
+      if (!srcHero || !Number.isInteger(idx) || !srcHero.belt[idx]) return;
+      item = srcHero.belt[idx];
+      restoreSource = () => {
+        srcHero.belt[idx] = item;
+      };
+      srcHero.belt[idx] = null;
+    } else if (sourceKind === 'doll') {
+      const srcHero = getHero(sourceHeroId);
+      const key = String(sourceSlot);
+      if (!srcHero || !isEquippedRealItem(srcHero[key])) return;
+      item = srcHero[key];
+      restoreSource = () => {
+        srcHero[key] = item;
+      };
+      const empties = {
+        mainHand: { id: null, weaponType: null },
+        offHand: { id: null, itemType: null },
+        armor: { id: null, armorType: 'heavy' },
+        helmet: { id: null, helmetType: null },
+        boots: { id: null, bootsType: null },
+        mount: { id: null, mountType: null },
+      };
+      srcHero[key] = empties[key] || null;
+    } else {
+      return;
+    }
+
+    // Куда переносим
+    if (targetType === 'loot') {
+      if (!lootItems) {
+        restoreSource();
+        return;
+      }
+      lootItems.push(item);
+      sfx.click();
+      render();
+      return;
+    }
+
+    const dstHero = getHero(targetHeroId);
+    if (!dstHero) {
+      restoreSource();
+      showToast('Выберите героя, чтобы положить предмет.');
+      return;
+    }
+
+    if (targetType === 'heroCard') {
+      const freeIdx = dstHero.backpack.findIndex((x) => !x);
+      if (freeIdx === -1) {
+        restoreSource();
+        showToast(`Рюкзак героя ${dstHero.name} полон.`);
+        return;
+      }
+      dstHero.backpack[freeIdx] = item;
+      sfx.click();
+      showToast(`«${item.name}» → рюкзак ${dstHero.name}`);
+      render();
+      return;
+    }
+
+    if (targetType === 'backpack') {
+      const idx = Number(targetSlot);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= dstHero.backpack.length) {
+        restoreSource();
+        return;
+      }
+      const prev = dstHero.backpack[idx];
+      dstHero.backpack[idx] = item;
+      if (prev) {
+        // Меняем местами при перетаскивании внутри/между ячейками
+        if (sourceKind === 'backpack' && sourceHeroId === dstHero.id) {
+          dstHero.backpack[Number(sourceSlot)] = prev;
+        } else if (sourceKind === 'belt' && sourceHeroId === dstHero.id && prev.slot === 'consumable') {
+          dstHero.belt[Number(sourceSlot)] = prev;
+        } else if (sourceKind === 'loot' && lootItems) {
+          lootItems.push(prev);
+        } else {
+          putBackFallback(dstHero, prev);
+        }
+      }
+      sfx.click();
+      render();
+      return;
+    }
+
+    if (targetType === 'belt') {
+      if (item.slot !== 'consumable') {
+        restoreSource();
+        showToast('На пояс можно помещать только расходники.');
+        return;
+      }
+      const idx = Number(targetSlot);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= dstHero.belt.length) {
+        restoreSource();
+        return;
+      }
+      const prev = dstHero.belt[idx];
+      dstHero.belt[idx] = item;
+      if (prev) {
+        if (sourceKind === 'belt' && sourceHeroId === dstHero.id) {
+          dstHero.belt[Number(sourceSlot)] = prev;
+        } else if (sourceKind === 'backpack' && sourceHeroId === dstHero.id) {
+          dstHero.backpack[Number(sourceSlot)] = prev;
+        } else if (sourceKind === 'loot' && lootItems) {
+          lootItems.push(prev);
+        } else {
+          putBackFallback(dstHero, prev);
+        }
+      }
+      sfx.click();
+      render();
+      return;
+    }
+
+    if (targetType === 'doll') {
+      const targetKey = String(targetSlot);
+      const validSlot = resolveDollSlotForItem(item);
+      if (!validSlot || validSlot !== targetKey) {
+        restoreSource();
+        showToast('Этот предмет не подходит для данного слота.');
+        return;
+      }
+      if (targetKey === 'offHand' && isTwoHandedWeapon(dstHero.mainHand?.weaponType)) {
+        restoreSource();
+        showToast('Вторая рука занята двуручным оружием.');
+        return;
+      }
+      const prevReal = isEquippedRealItem(dstHero[targetKey]) ? dstHero[targetKey] : null;
+      const offHandReal =
+        targetKey === 'mainHand' && isTwoHandedWeapon(item.weaponType) && isEquippedRealItem(dstHero.offHand)
+          ? dstHero.offHand
+          : null;
+
+      // Ставим предмет напрямую, сохранив визуальные типы по умолчанию
+      if (targetKey === 'mainHand') {
+        dstHero.mainHand = { ...item, weaponType: item.weaponType || 'sword' };
+        if (isTwoHandedWeapon(item.weaponType)) dstHero.offHand = { id: null, itemType: null };
+      } else if (targetKey === 'offHand') {
+        dstHero.offHand = { ...item, itemType: item.itemType || 'shield' };
+      } else if (targetKey === 'armor') {
+        dstHero.armor = { ...item, armorType: item.armorType || 'heavy' };
+      } else if (targetKey === 'helmet') {
+        dstHero.helmet = { ...item, helmetType: item.helmetType || 'knight_helm' };
+      } else if (targetKey === 'boots') {
+        dstHero.boots = { ...item, bootsType: item.bootsType || 'leather_boots' };
+      } else if (targetKey === 'mount') {
+        dstHero.mount = { ...item, mountType: item.mountType || 'horse' };
+      }
+
+      if (prevReal) {
+        if (sourceKind === 'backpack' && sourceHeroId === dstHero.id) {
+          dstHero.backpack[Number(sourceSlot)] = prevReal;
+        } else if (sourceKind === 'loot' && lootItems) {
+          lootItems.push(prevReal);
+        } else {
+          putBackFallback(dstHero, prevReal);
+        }
+      }
+      if (offHandReal) {
+        putBackFallback(dstHero, offHandReal);
+      }
+      sfx.buff();
+      render();
+      return;
+    }
+
+    restoreSource();
   },
 
   sellMapFieldItem(itemId) {
@@ -1284,7 +1950,7 @@ const actions = {
 
     const garrisoned = getGarrisonedHeroes(exp);
     const returnedGarrisonNames = garrisoned.map((g) => g.hero.name);
-    const allExpeditionHeroes = [...exp.heroes, ...garrisoned.map((g) => g.hero)];
+    const allExpeditionHeroes = getAllExpeditionHeroes(exp);
 
     for (const expHero of allExpeditionHeroes) {
       const realHero = app.save.heroes.find((h) => h.id === expHero.id);
@@ -1292,7 +1958,17 @@ const actions = {
         realHero.level = expHero.level;
         realHero.xp = expHero.xp;
         realHero.perkPoints = expHero.perkPoints;
+        delete realHero.statPoints;
+        realHero.bonusStats = clone(expHero.bonusStats || {});
         realHero.perks = clone(expHero.perks);
+        realHero.mainHand = clone(expHero.mainHand);
+        realHero.offHand = clone(expHero.offHand);
+        realHero.armor = clone(expHero.armor);
+        realHero.helmet = clone(expHero.helmet);
+        realHero.boots = clone(expHero.boots);
+        realHero.mount = clone(expHero.mount);
+        realHero.belt = clone(expHero.belt);
+        realHero.backpack = clone(expHero.backpack);
       }
     }
 
@@ -1330,7 +2006,9 @@ const actions = {
       droppedItems: [],
     };
     app.expedition = null;
+    app.lootModal = null;
     app.mapPerkHeroId = null;
+    app.squadModalSquadId = null;
     app.screen = 'SUMMARY';
     render();
   },
@@ -1346,6 +2024,7 @@ const actions = {
         app.expedition = null;
         app.battle = null;
         app.mapPerkHeroId = null;
+        app.squadModalSquadId = null;
         app.screen = 'TAVERN';
         showToast('Отряд отступил в таверну.');
         render();
@@ -1361,6 +2040,7 @@ const actions = {
     app.battle.hoverApproach = null;
     if (extra?.rangedMode) app.battle.activeRangedMode = extra.rangedMode;
     if (extra?.spellId) app.battle.activeSpellId = extra.spellId;
+    if (extra?.skillId) app.battle.activeCombatSkillId = extra.skillId;
     render();
   },
 
@@ -1375,6 +2055,17 @@ const actions = {
     app.battle.attackStance = stance === 'ranged' ? 'ranged' : 'melee';
     app.battle.modeAction = 'move_attack';
     app.battle.hoverApproach = null;
+    render();
+  },
+
+  setBattleSpeed(speed) {
+    const valid = [1, 2, 4].includes(Number(speed)) ? Number(speed) : 1;
+    sfx.click();
+    app.battleOptions = {
+      ...app.battleOptions,
+      speed: valid,
+    };
+    setCombatAnimatorSpeed(app.combatAnimator, valid);
     render();
   },
 
@@ -1492,8 +2183,8 @@ const actions = {
     }
   },
 
-  battleUseSkill(targetId) {
-    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performSkill(app.battle, targetId)) return;
+  battleUseSkill(targetId, skillId = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performSkill(app.battle, targetId, skillId)) return;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
@@ -1593,11 +2284,7 @@ const actions = {
       return;
     }
 
-    if (sum.type === 'battle' && sum.victory && app.expedition && sum.droppedItems) {
-      for (const d of sum.droppedItems) {
-        if (!d.decision) app.expedition.fieldLoot.push(d.item);
-      }
-    } else if (sum.type === 'pvp' && sum.victory && sum.droppedItems) {
+    if (sum.type === 'pvp' && sum.victory && sum.droppedItems) {
       for (const d of sum.droppedItems) {
         if (!d.decision) app.save.inventory.push(d.item);
       }
@@ -1605,11 +2292,27 @@ const actions = {
     }
 
     if (sum.type === 'battle' && sum.victory && app.expedition) {
+      const pendingItems = (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
       app.battle = null;
       app.summary = null;
       app.screen = 'MAP';
+      if (pendingItems.length > 0) {
+        const activeSq = getActiveSquad(app.expedition);
+        const firstHero = activeSq?.heroes?.[0] || null;
+        const firstSup = activeSq?.supportUnits?.[0] || null;
+        app.lootModal = {
+          title: sum.title ? `Добыча: ${sum.title.replace(/^Победа:\s*/i, '')}` : 'Добыча с поля боя',
+          items: pendingItems,
+          selected: firstHero
+            ? { kind: 'hero', id: firstHero.id }
+            : firstSup
+              ? { kind: 'support', id: firstSup.id }
+              : null,
+        };
+      }
     } else {
       app.expedition = null;
+      app.lootModal = null;
       app.battle = null;
       app.summary = null;
       app.screen = 'TAVERN';

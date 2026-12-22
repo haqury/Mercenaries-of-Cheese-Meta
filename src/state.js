@@ -110,43 +110,14 @@ export function normalizeArmorType(raw, fallback = 'heavy') {
   return fallback;
 }
 
-export function getDefaultVisualLoadout(role) {
-  if (role === 'archer') {
-    return {
-      mainHand: { id: 'default_bow', weaponType: 'bow' },
-      offHand: { id: null, itemType: null },
-      armor: { id: 'default_light', armorType: 'light' },
-      helmet: { id: 'default_ranger_hood', helmetType: 'ranger_hood' },
-      boots: { id: 'default_scout_boots', bootsType: 'scout_boots' },
-      mount: { id: null, mountType: null },
-    };
-  }
-  if (role === 'healer') {
-    return {
-      mainHand: { id: 'default_staff', weaponType: 'staff' },
-      offHand: { id: null, itemType: null },
-      armor: { id: 'default_robe', armorType: 'robe' },
-      helmet: { id: 'default_ranger_hood', helmetType: 'ranger_hood' },
-      boots: { id: 'default_leather_boots', bootsType: 'leather_boots' },
-      mount: { id: null, mountType: null },
-    };
-  }
-  if (role === 'buffer') {
-    return {
-      mainHand: { id: 'default_staff', weaponType: 'staff' },
-      offHand: { id: null, itemType: null },
-      armor: { id: 'default_robe', armorType: 'robe' },
-      helmet: { id: 'default_mage_circlet', helmetType: 'mage_circlet' },
-      boots: { id: 'default_leather_boots', bootsType: 'leather_boots' },
-      mount: { id: null, mountType: null },
-    };
-  }
+// Единый нейтральный стартовый комплект: внешность/тип героя НЕ влияет на оружие, броню или статы!
+export function getDefaultVisualLoadout(_role = null) {
   return {
     mainHand: { id: 'default_sword', weaponType: 'sword' },
     offHand: { id: 'default_shield', itemType: 'shield' },
-    armor: { id: 'default_heavy', armorType: 'heavy' },
-    helmet: { id: 'default_knight_helm', helmetType: 'knight_helm' },
-    boots: { id: 'default_plate_greaves', bootsType: 'plate_greaves' },
+    armor: { id: 'default_light', armorType: 'light' },
+    helmet: { id: 'default_iron_helm', helmetType: 'iron_helm' },
+    boots: { id: 'default_leather_boots', bootsType: 'leather_boots' },
     mount: { id: null, mountType: null },
   };
 }
@@ -238,7 +209,11 @@ export function normalizeHeroProgressionAndStorage(hero) {
       hero.bonusStats[k] = Math.max(0, Math.floor(Number(hero.bonusStats[k] || 0)));
     }
   }
-  hero.statPoints = Math.max(0, Math.floor(Number(hero.statPoints || 0)));
+  // Единый пул очков развития: переносим старые statPoints из прошлых сохранений в perkPoints
+  const legacyStatPts = Math.max(0, Math.floor(Number(hero.statPoints || 0)));
+  const curPerkPts = Math.max(0, Math.floor(Number(hero.perkPoints || 0)));
+  hero.perkPoints = curPerkPts + legacyStatPts;
+  delete hero.statPoints;
 
   if (!Array.isArray(hero.belt)) {
     hero.belt = Array(BELT_SIZE).fill(null);
@@ -332,19 +307,10 @@ export function getHeroVisualStatBonus(hero) {
     for (const k of Object.keys(bonus)) bonus[k] += Number(src[k] || 0);
   };
 
-  const armorType = normalizeArmorType(
-    hero.armor?.armorType,
-    getDefaultVisualLoadout(hero.role).armor.armorType
-  );
-  applyBonus(ARMOR_STAT_BONUSES[armorType]);
-  if (hero.helmet?.helmetType) applyBonus(HELMET_STAT_BONUSES[hero.helmet.helmetType]);
-  if (hero.boots?.bootsType) applyBonus(BOOTS_STAT_BONUSES[hero.boots.bootsType]);
-  if (hero.mount?.mountType) applyBonus(MOUNT_STAT_BONUSES[hero.mount.mountType]);
-
-  // Также суммируем статы реальных предметов, надетых в 6 слотов куклы героя
+  // Внешка персонажа чисто визуальна — статы дают ТОЛЬКО реальные предметы со свойствами stats
   for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'mount']) {
     const slotObj = hero[slotKey];
-    if (slotObj && slotObj.stats) applyBonus(slotObj.stats);
+    if (slotObj && slotObj.name && slotObj.stats) applyBonus(slotObj.stats);
   }
 
   return bonus;
@@ -431,9 +397,9 @@ export function investHeroStat(hero, statKey) {
   normalizeHeroProgressionAndStorage(hero);
   const spec = INVESTABLE_STATS.find((s) => s.id === statKey);
   if (!spec) return { ok: false, reason: 'Неизвестная характеристика.' };
-  if ((hero.statPoints || 0) <= 0) return { ok: false, reason: 'Нет свободных очков характеристик.' };
+  if ((hero.perkPoints || 0) <= 0) return { ok: false, reason: 'Нет свободных очков развития.' };
 
-  hero.statPoints -= 1;
+  hero.perkPoints -= 1;
   hero.bonusStats[statKey] = (hero.bonusStats[statKey] || 0) + 1;
   return { ok: true, stat: spec };
 }
@@ -536,7 +502,7 @@ export function unequipDollSlot(save, hero, slotKey) {
   const emptyResult = {
     mainHand: { id: null, weaponType: null },
     offHand: { id: null, itemType: null },
-    armor: { id: null, armorType: getDefaultVisualLoadout(hero.role).armor.armorType },
+    armor: { id: null, armorType: getDefaultVisualLoadout().armor.armorType },
     helmet: { id: null, helmetType: null },
     boots: { id: null, bootsType: null },
     mount: { id: null, mountType: null },

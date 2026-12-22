@@ -1,11 +1,11 @@
 import {
+  ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
   BELT_SIZE,
   INVESTABLE_STATS,
   ITEM_SLOTS,
   ROLES,
-  ALL_SUPPORT_TYPE_IDS,
-  SUPPORT_UNIT_TYPES,
+  getCreatureSpecMeta,
 } from '../logic/constants.js';
 import {
   calcHeroPower,
@@ -20,10 +20,12 @@ import {
 import {
   AURA_CATALOG,
   AURA_IDS,
+  COMBAT_SKILL_CATALOG,
   MELEE_DEBUFF_MODES,
   RANGED_MODES,
   SPELL_CATALOG,
   SPELL_IDS,
+  getAbilityRequirement,
   getAuraRadius,
   getSpellTierName,
   normalizeHeroPerks,
@@ -54,7 +56,7 @@ import {
 
 const dollAdapter = createUnitVisualAdapter('canvas2d');
 
-const DOLL_SLOTS = [
+export const DOLL_SLOTS = [
   { key: 'helmet', side: 'left', label: 'Шлем' },
   { key: 'armor', side: 'left', label: 'Броня' },
   { key: 'boots', side: 'left', label: 'Обувь' },
@@ -63,7 +65,7 @@ const DOLL_SLOTS = [
   { key: 'mount', side: 'right', label: 'Маунт' },
 ];
 
-function describeSlotValue(hero, slotKey) {
+export function describeSlotValue(hero, slotKey) {
   const twoHanded = isTwoHandedWeapon(hero.mainHand?.weaponType);
   const obj = hero[slotKey];
   if (slotKey === 'offHand' && twoHanded) {
@@ -170,7 +172,6 @@ export function renderHeroView(container, app, actions) {
   const isInSquad = save.activeHeroIds.includes(hero.id);
   const tab = app.heroTab || 'progression'; // 'progression' | 'chest'
   const chestFilter = app.chestFilter || 'all';
-  const statPoints = hero.statPoints || 0;
   const perkPoints = hero.perkPoints || 0;
   const openSections = app.openProgSections || {
     stats: true,
@@ -183,23 +184,38 @@ export function renderHeroView(container, app, actions) {
 
   const showUnavailable = app.showUnavailableSkills !== false;
 
-  const renderPerkRow = ({ branchId, title, desc, rank, accentColor = null }) => {
+  const renderPerkRow = ({ branchId, title, desc, rank, accentColor = null, tierRank = null }) => {
+    const req = getAbilityRequirement(hero, branchId);
+    const locked = !req.allowed;
     if (!showUnavailable && rank <= 0) return '';
+    const canClick = perkPoints > 0 && !locked;
+    const rankTag = tierRank || req.tierRank;
+    const reqBadge = locked
+      ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}${req.creatureLevel ? ` (${req.creatureLevel}×10)` : ''}</span>`
+      : '';
+    const tierBadge =
+      rankTag && !branchId.startsWith('spec:')
+        ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
+        : '';
     return `
-      <div class="prog-row">
+      <div class="prog-row ${locked ? 'locked' : ''}">
         <div class="prog-row-info">
           <div class="prog-row-title">
-            <span ${accentColor ? `style="color:${esc(accentColor)};"` : ''}>${esc(title)}</span>
-            <strong class="tabular ${rank > 0 ? 'gold' : 'muted'}">Уровень ${rank}</strong>
+            <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span ${accentColor ? `style="color:${esc(accentColor)};"` : ''}>${esc(title)}</span>
+              ${tierBadge}
+              ${reqBadge}
+            </span>
+            <strong class="tabular ${rank > 0 ? 'gold' : 'muted'}">Ур. ${rank}</strong>
           </div>
           <div class="prog-row-sub">${esc(desc)}</div>
         </div>
         <button
           type="button"
-          class="btn-sm perk-plus ${perkPoints > 0 ? 'btn-primary' : ''}"
+          class="btn-sm perk-plus ${canClick ? 'btn-primary' : ''}"
           data-invest-perk="${esc(branchId)}"
-          ${perkPoints > 0 ? '' : 'disabled'}
-          title="Повысить уровень за 1 очко навыка"
+          ${canClick ? '' : 'disabled'}
+          title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : 'Повысить уровень за 1 очко развития'}"
         >+</button>
       </div>
     `;
@@ -225,11 +241,17 @@ export function renderHeroView(container, app, actions) {
   const p = hero.perks;
   const meleeRanksSum =
     (p.standard || 0) +
+    (p.combatSkills?.taunt_strike || 0) +
     Object.values(p.meleeSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
-  const rangedRanksSum = Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const rangedRanksSum =
+    (p.combatSkills?.aimed_shot || 0) +
+    Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
   const spellsRanksSum = Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
   const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
-  const specsRanksSum = ALL_SUPPORT_TYPE_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
+  const specsRanksSum = ALL_CREATURE_SPEC_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
+
+  const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
+  const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
   const meleeBody = [
     renderPerkRow({
@@ -237,7 +259,18 @@ export function renderHeroView(container, app, actions) {
       title: 'Стандартный бой',
       desc: 'Каждый уровень: +2 Силы и +2 Защиты (без потолка)',
       rank: p.standard || 0,
+      tierRank: 1,
     }),
+    ...meleeCombatSkills.map((sk) =>
+      renderPerkRow({
+        branchId: `combat:${sk.id}`,
+        title: sk.name,
+        desc: sk.desc,
+        rank: p.combatSkills?.[sk.id] || 0,
+        accentColor: sk.color,
+        tierRank: sk.tierRank || 1,
+      })
+    ),
     ...Object.values(MELEE_DEBUFF_MODES).map((m) =>
       renderPerkRow({
         branchId: `melee:${m.id}`,
@@ -245,12 +278,23 @@ export function renderHeroView(container, app, actions) {
         desc: m.desc,
         rank: p.meleeSkills?.[m.id] || 0,
         accentColor: m.color,
+        tierRank: m.tierRank || 1,
       })
     ),
   ].join('');
 
-  const rangedBody = Object.values(RANGED_MODES)
-    .map((m) => {
+  const rangedBody = [
+    ...rangedCombatSkills.map((sk) =>
+      renderPerkRow({
+        branchId: `combat:${sk.id}`,
+        title: sk.name,
+        desc: sk.desc,
+        rank: p.combatSkills?.[sk.id] || 0,
+        accentColor: sk.color,
+        tierRank: sk.tierRank || 1,
+      })
+    ),
+    ...Object.values(RANGED_MODES).map((m) => {
       const lv = p.rangedSkills?.[m.id] || 0;
       const areaNote =
         m.id === 'line'
@@ -261,9 +305,10 @@ export function renderHeroView(container, app, actions) {
         title: m.name,
         desc: `${m.desc} (${areaNote})`,
         rank: lv,
+        tierRank: m.tierRank || 1,
       });
-    })
-    .join('');
+    }),
+  ].join('');
 
   const spellsBody = SPELL_IDS.map((id) => {
     const sp = SPELL_CATALOG[id];
@@ -277,6 +322,7 @@ export function renderHeroView(container, app, actions) {
       desc: `${sp.desc} · ${tierNote}`,
       rank: lv,
       accentColor: sp.color,
+      tierRank: sp.tierRank || 1,
     });
   }).join('');
 
@@ -291,18 +337,24 @@ export function renderHeroView(container, app, actions) {
       desc: `${au.desc} (${radNote})`,
       rank: lv,
       accentColor: au.color,
+      tierRank: au.tierRank || 1,
     });
   }).join('');
 
-  const specsBody = ALL_SUPPORT_TYPE_IDS.map((id) => {
-    const tpl = SUPPORT_UNIT_TYPES[id];
-    const lv = p.creatureSpecs?.[tpl.id] || 0;
+  const specsBody = ALL_CREATURE_SPEC_IDS.map((id) => {
+    const meta = getCreatureSpecMeta(id);
+    if (!meta) return '';
+    const lv = p.creatureSpecs?.[id] || 0;
+    const desc =
+      meta.kind === 'enemy'
+        ? `Бродячее существо · ур. существа ${meta.creatureLevel} (нужен ур. героя ≥ ${meta.requiredHeroLevel}). +10% урон и -8% получ. против вида за ур.`
+        : `${meta.desc}. +1 к лимиту этого вида в отряде за уровень.`;
     return renderPerkRow({
-      branchId: `spec:${tpl.id}`,
-      title: tpl.name,
-      desc: `${tpl.role}. +1 к лимиту этого вида в отряде за уровень (${tpl.skillName}).`,
+      branchId: `spec:${id}`,
+      title: meta.name,
+      desc,
       rank: lv,
-      accentColor: tpl.color,
+      accentColor: meta.color,
     });
   }).join('');
 
@@ -311,18 +363,17 @@ export function renderHeroView(container, app, actions) {
   const progressionHtml = `
     <div class="prog-pools-bar tabular">
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-        <span class="${statPoints > 0 ? 'gold' : 'muted'}">Очки статов: <strong>${statPoints}</strong></span>
-        <span class="${perkPoints > 0 ? 'emerald' : 'muted'}">Очки навыков: <strong>${perkPoints}</strong></span>
+        <span class="${perkPoints > 0 ? 'gold' : 'muted'}">Очки развития (статы и навыки): <strong>${perkPoints}</strong></span>
       </div>
       <button type="button" class="btn-xs ${showUnavailable ? '' : 'btn-active'}" data-action="toggle-unavailable-skills">
-        ${showUnavailable ? 'Скрыть недоступные' : 'Показать недоступные'}
+        ${showUnavailable ? 'Скрыть недоступные' : 'Показать все'}
       </button>
     </div>
     <div class="prog-accordion-list">
       ${renderSection(
         'stats',
         'Базовые характеристики',
-        `Очков: ${statPoints}`,
+        `Очков: ${perkPoints}`,
         `<div class="prog-grid-2">
           ${INVESTABLE_STATS.map((st) => {
             const totalVal = stats[st.id];
@@ -338,10 +389,10 @@ export function renderHeroView(container, app, actions) {
                 </div>
                 <button
                   type="button"
-                  class="btn-sm perk-plus ${statPoints > 0 ? 'btn-primary' : ''}"
+                  class="btn-sm perk-plus ${perkPoints > 0 ? 'btn-primary' : ''}"
                   data-invest-stat="${esc(st.id)}"
-                  ${statPoints > 0 ? '' : 'disabled'}
-                  title="Вложить 1 очко"
+                  ${perkPoints > 0 ? '' : 'disabled'}
+                  title="Вложить 1 очко развития"
                 >+</button>
               </div>
             `;
@@ -489,7 +540,7 @@ export function renderHeroView(container, app, actions) {
         <section class="panel hero-right-panel">
           <div class="hero-tabs-head">
             <button type="button" class="hero-tab-btn ${tab === 'progression' ? 'active' : ''}" data-hero-tab="progression">
-              Прокачка ${statPoints + (hero.perkPoints || 0) > 0 ? `<span class="tab-badge">${statPoints + (hero.perkPoints || 0)}</span>` : ''}
+              Прокачка ${perkPoints > 0 ? `<span class="tab-badge">${perkPoints}</span>` : ''}
             </button>
             <button type="button" class="hero-tab-btn ${tab === 'chest' ? 'active' : ''}" data-hero-tab="chest">
               Сундук таверны (${save.inventory.length})

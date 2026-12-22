@@ -2,9 +2,13 @@ import {
   ALL_SUPPORT_TYPE_IDS,
   BASE_HIRE_PRICE,
   BASE_SLOT_PRICE,
+  DEFAULT_MAP_SIZE_ID,
   ITEM_SLOTS,
+  MAP_SIZES,
+  MAP_SIZE_IDS,
   MAX_ACTIVE_SQUAD,
   MAX_TAVERN_SLOTS,
+  MAX_TOTAL_HEROES,
   ROLES,
   SHOP_REFRESH_PRICE,
   SUPPORT_UNIT_TYPES,
@@ -31,12 +35,13 @@ import { esc } from './dom.js';
 import { renderItemIconSvg } from './gearIcons.js';
 
 export function getSlotPrice(save) {
-  const extra = Math.max(0, (save.tavernSlots || 4) - 4);
+  const extra = Math.max(0, (save.tavernSlots || 7) - 7);
   return Math.round(BASE_SLOT_PRICE + extra * 25);
 }
 
 export function getHirePrice(save) {
-  return Math.round(BASE_HIRE_PRICE + Math.max(0, (save.heroes?.length || 0) - 3) * 15);
+  // 1 стартовый + 7 нанимаемых = 100, 120, 140, 160, 180, 200, 220 (всего 1120 зол.)
+  return Math.round(BASE_HIRE_PRICE + Math.max(0, (save.heroes?.length || 1) - 1) * 20);
 }
 
 function renderZoneModalContent(zoneId, app) {
@@ -50,6 +55,8 @@ function renderZoneModalContent(zoneId, app) {
   const postYield = calcTavernCastlePostYield(save.heroes);
 
   if (zoneId === 'table') {
+    const selectedSizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
+    const selectedSize = MAP_SIZES[selectedSizeId];
     const deploySummary =
       servantStacks.length > 0
         ? servantStacks.map((s) => `${SUPPORT_UNIT_TYPES[s.typeId]?.name || s.typeId} ×${s.count}`).join(', ')
@@ -61,6 +68,25 @@ function renderZoneModalContent(zoneId, app) {
           <div class="zone-stat-box"><span>Герои</span><strong class="gold">${activeHeroes.length}/${MAX_ACTIVE_SQUAD}</strong></div>
           <div class="zone-stat-box"><span>Сила героев</span><strong class="soft">${squadPower.total}</strong></div>
           <div class="zone-stat-box"><span>Слуги (HoMM3)</span><strong class="emerald">${servantStacks.length} стек. (${totalServantCount})</strong></div>
+        </div>
+        <div class="map-size-picker">
+          <div class="map-size-label">Размер карты (стандарт HoMM3): <strong class="gold">${esc(selectedSize.label)}</strong></div>
+          <div class="map-size-grid">
+            ${MAP_SIZE_IDS.map((id) => {
+              const s = MAP_SIZES[id];
+              const act = id === selectedSizeId;
+              return `
+                <button type="button" class="map-size-btn ${act ? 'active' : ''}" data-map-size="${esc(id)}">
+                  <strong>${esc(id)}</strong>
+                  <span>${s.cols}×${s.rows}</span>
+                  <small>${esc(s.name)}</small>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="muted" style="font-size:11px;">
+            Замков: ${selectedSize.castles} · Шахт: ${selectedSize.mines} · Жилищ: ${selectedSize.dwellings} · Отрядов врагов: ${selectedSize.enemies}
+          </div>
         </div>
         <div class="soft" style="font-size:12.5px;">
           ${
@@ -75,7 +101,7 @@ function renderZoneModalContent(zoneId, app) {
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
           <button type="button" class="btn-primary" data-action="start-expedition" ${activeHeroes.length >= 1 ? '' : 'disabled'}>
-            Начать вылазку (${activeHeroes.length} гер.${totalServantCount > 0 ? ` + ${totalServantCount} слуг` : ''})
+            Начать вылазку · ${esc(selectedSize.id)} (${activeHeroes.length} гер.${totalServantCount > 0 ? ` + ${totalServantCount} слуг` : ''})
           </button>
         </div>
       `,
@@ -91,7 +117,9 @@ function renderZoneModalContent(zoneId, app) {
     const reserveHeroes = save.heroes.filter((h) => !save.activeHeroIds.includes(h.id));
     const hasReserveRoom = reserveHeroes.length < save.tavernSlots;
     const canBuySlot = save.tavernSlots < MAX_TAVERN_SLOTS && save.metaGold >= slotPrice;
-    const canHireHero = (hasSquadRoom || hasReserveRoom) && save.metaGold >= hirePrice;
+    const totalHeroes = save.heroes?.length || 0;
+    const canHireMoreTotal = totalHeroes < MAX_TOTAL_HEROES;
+    const canHireHero = canHireMoreTotal && (hasSquadRoom || hasReserveRoom) && save.metaGold >= hirePrice;
     const tab = app.innkeeperTab === 'units' ? 'units' : 'heroes';
 
     const slotCardsHtml = Array.from({ length: MAX_ACTIVE_SQUAD }, (_, i) => {
@@ -186,10 +214,10 @@ function renderZoneModalContent(zoneId, app) {
           </div>
           <div class="inn-right-foot">
             <button type="button" class="btn-sm" data-action="buy-slot" ${canBuySlot ? '' : 'disabled'}>
-              ${save.tavernSlots >= MAX_TAVERN_SLOTS ? 'Резерв 7/7' : `+1 резерв (${slotPrice})`}
+              ${save.tavernSlots >= MAX_TAVERN_SLOTS ? `Резерв ${save.tavernSlots}/${MAX_TAVERN_SLOTS}` : `+1 резерв (${slotPrice})`}
             </button>
             <button type="button" class="btn-primary" data-action="hire-hero" ${canHireHero ? '' : 'disabled'}>
-              Нанять (${hirePrice} зол.)
+              ${canHireMoreTotal ? `Нанять (${hirePrice} зол.) · ${totalHeroes}/${MAX_TOTAL_HEROES}` : `Лимит героев ${MAX_TOTAL_HEROES}/${MAX_TOTAL_HEROES}`}
             </button>
           </div>
         `
@@ -622,6 +650,9 @@ export function renderTavernView(container, app, actions) {
     if (e.target.getAttribute('data-action') === 'close-servant-bg') actions.inspectTavernServant(null);
   });
   container.querySelector('[data-action="start-expedition"]')?.addEventListener('click', () => actions.startExpedition());
+  container.querySelectorAll('[data-map-size]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setMapSize(btn.getAttribute('data-map-size')));
+  });
   container.querySelector('[data-action="buy-slot"]')?.addEventListener('click', () => actions.buyTavernSlot());
   container.querySelector('[data-action="hire-hero"]')?.addEventListener('click', () => actions.hireHero());
   container.querySelector('[data-action="refresh-shop"]')?.addEventListener('click', () => actions.refreshShopStock());
@@ -692,7 +723,7 @@ export function renderTavernView(container, app, actions) {
         }
         const h = entry.hero;
         const power = calcHeroPower(h);
-        const freePts = (h.statPoints || 0) + (h.perkPoints || 0);
+        const freePts = h.perkPoints || 0;
         return `
           <div
             class="tavern-hero-badge clickable active"

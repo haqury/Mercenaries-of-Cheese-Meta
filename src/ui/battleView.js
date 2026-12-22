@@ -20,6 +20,7 @@ import { hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
 import {
   getAuraRadius,
   getHeroActiveAuras,
+  getHeroUnlockedCombatSkills,
   getHeroUnlockedRanged,
   getHeroUnlockedSpells,
 } from '../perks.js';
@@ -76,7 +77,8 @@ function renderInspectCardHtml(battle, inspected, active) {
     recvHtml = `<div class="inspect-dmg-row"><span>Удар врага (${enemyRanged ? 'дальн.' : 'ближн.'}):</span><strong class="crimson tabular">~${inDmg.final}</strong>${inPen}</div>`;
   }
 
-  const stackNum = inspected.unitKind === 'support' && inspected.unitHp > 0 ? getAliveStackCount(inspected) : 0;
+  const isStacked = (inspected.unitKind === 'support' || inspected.isStack) && inspected.unitHp > 0;
+  const stackNum = isStacked ? getAliveStackCount(inspected) : 0;
   return `
     <div class="battle-inspect-card" role="dialog" aria-label="Характеристики юнита">
       <div class="inspect-head">
@@ -87,7 +89,7 @@ function renderInspectCardHtml(battle, inspected, active) {
         <button type="button" class="btn-xs inspect-close" data-action="close-inspect" title="Закрыть (Esc)">✕</button>
       </div>
       <div class="inspect-hp-row tabular">
-        <span>ОЗ <strong>${inspected.hp}/${inspected.maxHp}</strong></span>
+        <span>ОЗ <strong>${inspected.hp}/${inspected.maxHp}</strong>${isStacked ? ` <span class="muted">(${inspected.unitHp}/ед.)</span>` : ''}</span>
         ${(inspected.maxMp || 0) > 0 ? `<span class="sapphire">MP <strong>${inspected.mp}/${inspected.maxMp}</strong></span>` : ''}
       </div>
       <div class="inspect-stats-grid tabular">
@@ -133,7 +135,8 @@ export function renderBattleView(container, app, actions) {
   const animLocked = isCombatAnimating(app.combatAnimator);
   const isPlayerTurn = Boolean(active && active.team === 'ally' && !battle.finished);
   const activeStats = active ? getEffectiveStats(active, battle) : null;
-  const opts = app.battleOptions || { showGrid: true, showMoveOnHover: true };
+  const opts = app.battleOptions || { showGrid: true, showMoveOnHover: true, speed: 1 };
+  const battleSpeed = Number(opts.speed || app.combatAnimator?.speed || 1);
   const stance = battle.attackStance || 'melee';
   const activeCanRanged = Boolean(active && canUnitUseRanged(active));
 
@@ -145,11 +148,15 @@ export function renderBattleView(container, app, actions) {
     if (u && u.alive) queueUnits.push(u);
   }
 
-  const canSkill = Boolean(
+  const isHeroActive = Boolean(active && active.team === 'ally' && active.unitKind === 'hero');
+  const unlockedCombatSkills = isHeroActive ? getHeroUnlockedCombatSkills(active) : [];
+  const activeCombatSkill =
+    unlockedCombatSkills.find((s) => s.id === battle.activeCombatSkillId) || unlockedCombatSkills[0] || null;
+  const canSupportSkill = Boolean(
     isPlayerTurn &&
+      active.unitKind === 'support' &&
       active.skillName &&
       active.cooldown === 0 &&
-      ((active.maxMp || 0) === 0 || (active.mp || 0) >= (active.skillMpCost || 0)) &&
       getValidSkillTargets(battle, active).length > 0
   );
 
@@ -161,7 +168,6 @@ export function renderBattleView(container, app, actions) {
   const spellMap = new Map(unlockedSpells.map((s) => [s.id, s]));
   const selectedSpell =
     unlockedSpells.find((s) => s.id === battle.activeSpellId) || unlockedSpells[0] || null;
-  const isHeroActive = Boolean(active && active.team === 'ally' && active.unitKind === 'hero');
   const quickSpells = isHeroActive
     ? Array.from({ length: QUICK_SPELL_SLOTS }, (_, i) => active.quickSpells?.[i] || null)
     : [];
@@ -175,7 +181,7 @@ export function renderBattleView(container, app, actions) {
     : animLocked
       ? 'Анимация хода…'
       : battle.modeAction === 'skill'
-        ? `Выберите подсвеченную цель для навыка «${active.skillName}»`
+        ? `Выберите подсвеченную цель для навыка «${(isHeroActive ? activeCombatSkill?.name : active.skillName) || 'Навык'}»`
         : battle.modeAction === 'ranged'
           ? `Наведите на врага для предпросмотра зоны (${selectedRanged?.name || 'Выстрел'}) и кликните`
           : battle.modeAction === 'magic'
@@ -255,6 +261,14 @@ export function renderBattleView(container, app, actions) {
             .join('')}
         </div>
         <div class="battle-tactical-toggles">
+          <div class="battle-speed-group" role="group" aria-label="Скорость боя">
+            ${[1, 2, 4]
+              .map(
+                (sp) =>
+                  `<button type="button" class="btn-xs ${battleSpeed === sp ? 'btn-active' : ''}" data-battle-speed="${sp}" title="Скорость анимации ${sp}×">${sp}×</button>`
+              )
+              .join('')}
+          </div>
           <button type="button" class="btn-xs ${opts.showGrid ? 'btn-active' : ''}" data-toggle-opt="showGrid" title="Показать или скрыть тактическую сетку">
             Сетка
           </button>
@@ -287,7 +301,7 @@ export function renderBattleView(container, app, actions) {
           <div class="battle-unit-title">
             ${
               active
-                ? `${esc(active.name)}${active.unitKind === 'support' && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${esc(active.roleName)})`
+                ? `${esc(active.name)}${(active.unitKind === 'support' || active.isStack) && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${esc(active.roleName)})`
                 : 'Бой завершён'
             }
           </div>
@@ -322,11 +336,26 @@ export function renderBattleView(container, app, actions) {
             </button>
           </div>
           ${
-            active && active.skillName
-              ? `<button type="button" class="${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSkill && !animLocked ? '' : 'disabled'} title="${esc(active.skillDesc || '')}">
-                   ${esc(active.skillName)}${active.skillMpCost ? ` · ${active.skillMpCost}MP` : ''}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}
-                 </button>`
-              : ''
+            isHeroActive
+              ? unlockedCombatSkills
+                  .map((sk) => {
+                    const isSel = battle.modeAction === 'skill' && activeCombatSkill?.id === sk.id;
+                    const canUse = Boolean(
+                      isPlayerTurn &&
+                        (active.cooldown || 0) === 0 &&
+                        ((active.maxMp || 0) === 0 || (active.mp || 0) >= (sk.mpCost || 0)) &&
+                        getValidSkillTargets(battle, active, sk.id).length > 0
+                    );
+                    return `<button type="button" class="${isSel ? 'btn-active' : 'btn-emerald'}" data-combat-skill="${esc(sk.id)}" ${canUse && !animLocked ? '' : 'disabled'} title="${esc(sk.desc || '')}">
+                      ${esc(sk.short || sk.name)}${sk.rank > 1 ? ` (${sk.rank})` : ''}${active.cooldown > 0 ? ` [${active.cooldown}]` : ''}
+                    </button>`;
+                  })
+                  .join('')
+              : active && active.unitKind === 'support' && active.skillName
+                ? `<button type="button" class="${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSupportSkill && !animLocked ? '' : 'disabled'} title="${esc(active.skillDesc || '')}">
+                     ${esc(active.skillName)}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}
+                   </button>`
+                : ''
           }
           ${unlockedRanged
             .map((r) => {
@@ -418,10 +447,29 @@ export function renderBattleView(container, app, actions) {
   container.querySelectorAll('[data-toggle-opt]').forEach((btn) => {
     btn.addEventListener('click', () => actions.toggleBattleOption(btn.getAttribute('data-toggle-opt')));
   });
+  container.querySelectorAll('[data-battle-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setBattleSpeed(Number(btn.getAttribute('data-battle-speed'))));
+  });
   container.querySelectorAll('[data-stance]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.setBattleStance(btn.getAttribute('data-stance')));
+    const stVal = btn.getAttribute('data-stance');
+    btn.addEventListener('click', () => actions.setBattleStance(stVal));
+    btn.addEventListener('mouseenter', () => {
+      battle.hoverStancePreview = stVal;
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (battle.hoverStancePreview === stVal) battle.hoverStancePreview = null;
+    });
+    btn.addEventListener('focus', () => {
+      battle.hoverStancePreview = stVal;
+    });
+    btn.addEventListener('blur', () => {
+      if (battle.hoverStancePreview === stVal) battle.hoverStancePreview = null;
+    });
   });
   container.querySelector('[data-action="mode-skill"]')?.addEventListener('click', () => actions.setBattleMode('skill'));
+  container.querySelectorAll('[data-combat-skill]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setBattleMode('skill', { skillId: btn.getAttribute('data-combat-skill') }));
+  });
   container.querySelectorAll('[data-ranged-mode]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setBattleMode('ranged', { rangedMode: btn.getAttribute('data-ranged-mode') }));
   });
@@ -607,8 +655,9 @@ export function renderBattleView(container, app, actions) {
 
     const unit = getUnitAt(battle, hex.q, hex.r);
     if (battle.modeAction === 'skill') {
-      if (unit && getValidSkillTargets(battle, active).some((t) => t.id === unit.id)) {
-        actions.battleUseSkill(unit.id);
+      const skId = battle.activeCombatSkillId || (isHeroActive ? activeCombatSkill?.id : null);
+      if (unit && getValidSkillTargets(battle, active, skId).some((t) => t.id === unit.id)) {
+        actions.battleUseSkill(unit.id, skId);
       }
       return;
     }

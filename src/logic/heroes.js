@@ -27,8 +27,7 @@ export function createHero(roleId, options = {}) {
     role: role.id,
     level,
     xp: 0,
-    perkPoints: options.perkPoints ?? Math.max(0, level - 1),
-    statPoints: options.statPoints ?? Math.max(2, (level - 1) * 3),
+    perkPoints: options.perkPoints ?? options.statPoints ?? Math.max(2, (level - 1) * 4),
     bonusStats: options.bonusStats ? { ...createEmptyBonusStats(), ...options.bonusStats } : createEmptyBonusStats(),
     portraitSeed: options.portraitSeed ?? pick(PORTRAIT_VARIANTS),
     mainHand: vis.mainHand,
@@ -51,18 +50,13 @@ export function createHero(roleId, options = {}) {
 
 export function createStarterRoster() {
   const warrior = createHero('warrior', { name: 'Бран', level: 1, portraitSeed: 0 });
-  const healer = createHero('healer', { name: 'Алина', level: 1, portraitSeed: 1 });
-  const buffer = createHero('buffer', { name: 'Орин', level: 1, portraitSeed: 2 });
 
-  // Базовые стартовые способности для 3 стартовых героев
+  // Базовая стартовая способность единственного стартового героя
   grantStartingAbility(warrior, 'melee:armor_crack');
-  grantStartingAbility(healer, 'spell:healing_light');
-  grantStartingAbility(buffer, 'spell:fireball');
-  grantStartingAbility(buffer, 'aura:valor');
 
   return {
-    heroes: [warrior, healer, buffer],
-    activeHeroIds: [warrior.id, healer.id, buffer.id],
+    heroes: [warrior],
+    activeHeroIds: [warrior.id],
     inventory: [
       generateItem(1, 'common', 'weapon'),
       generateItem(1, 'uncommon', 'armor'),
@@ -118,7 +112,7 @@ export function createCustomHero(config = {}, existingHeroes = [], avgLevel = 1)
     : { id: null, itemType: null };
   hero.armor = lo.armor
     ? { ...generateItem(level, 'common', 'armor', lo.armor), armorType: lo.armor }
-    : getDefaultVisualLoadout(roleId).armor;
+    : getDefaultVisualLoadout().armor;
   hero.helmet = lo.helmet
     ? { id: `starter_${lo.helmet}`, helmetType: lo.helmet }
     : { id: null, helmetType: null };
