@@ -21,6 +21,7 @@ import {
   ROLES,
   SHOP_REFRESH_PRICE,
   getCreatureTemplate,
+  getCreatureTypeMeta,
 } from '../logic/constants.js';
 import {
   calcHeroPower,
@@ -40,7 +41,7 @@ import {
   resolveSelectedServantStacks,
 } from '../state.js';
 import { drawHeroPortraitSprite, drawUnitSprite } from '../sprites.js';
-import { esc } from './dom.js';
+import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderItemIconSvg } from './gearIcons.js';
 
 export function getSlotPrice(save) {
@@ -824,7 +825,10 @@ export function renderTavernView(container, app, actions) {
                 <h3 class="modal-title" style="color:${esc(inspectedTpl.color)};">${esc(inspectedTpl.name)} <span class="gold mono">Ур. ${inspectedTpl.tier}</span>${count > 0 ? ` <span class="gold mono">×${count}</span>` : ''}</h3>
                 <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
               </div>
-              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)} · ранг спец. ${inspectedTpl.tier} · ${inspectedTpl.tier} оч./ур.${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}</div>
+              <div class="muted" style="font-size:11.5px;margin-top:-4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${renderTypeBadgeHtml(getCreatureTypeMeta(inspectedTpl))}
+                <span>${esc(roleLabel)} · ранг спец. ${inspectedTpl.tier} · ${inspectedTpl.tier} оч./ур.${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}</span>
+              </div>
               <div class="servant-info-body">
                 <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(typeId)}"></canvas>
                 <div class="servant-info-stats tabular">
@@ -844,6 +848,9 @@ export function renderTavernView(container, app, actions) {
                   <div><span class="muted">Ход:</span> <strong>${unitMove} гекс.</strong> · <span class="muted">Дальность:</span> <strong>${unitRange} гекс.</strong></div>
                   <div><span class="muted">Цена найма:</span> <strong class="gold">${price} зол.</strong></div>
                 </div>
+              </div>
+              <div style="padding:5px 8px;border-radius:4px;background:rgba(16,18,16,0.55);border:1px solid rgba(212,184,122,0.18);">
+                ${renderResistsRowHtml(inspectedTpl.resists)}
               </div>
               ${
                 inspectedTpl.skillName

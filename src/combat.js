@@ -178,10 +178,42 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         type: 'splash',
         q: ev.to.q,
         r: ev.to.r,
+        radius: ev.radius || 0,
         color: ev.color || '#ff9e5c',
         age: -delay - 0.2,
-        duration: 0.28,
+        duration: 0.34,
       });
+    } else if (ev.type === 'summon') {
+      maxLockMs = Math.max(maxLockMs, 380);
+      if (ev.from && ev.to && (ev.from.q !== ev.to.q || ev.from.r !== ev.to.r)) {
+        anim.effects.push({
+          type: 'tether',
+          casterId: ev.casterId || null,
+          from: ev.from,
+          to: ev.to,
+          color: ev.color || '#7ad9ff',
+          age: 0,
+          duration: 0.28,
+        });
+      }
+      anim.effects.push({
+        type: 'splash',
+        q: ev.to.q,
+        r: ev.to.r,
+        radius: 1,
+        color: ev.color || '#7ad9ff',
+        age: 0,
+        duration: 0.36,
+      });
+      anim.floatTexts.push({
+        q: ev.to.q,
+        r: ev.to.r,
+        text: ev.text || 'Призыв',
+        color: ev.color || '#7ad9ff',
+        age: 0,
+        duration: 1.2,
+      });
+      if (onSound) onSound('heal');
     } else if (ev.type === 'ranged_hit') {
       const delay = moveDelaySec;
       const shooter = battle?.units?.find((u) => u.id === ev.attackerId);
@@ -230,7 +262,9 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         q: ev.to.q,
         r: ev.to.r,
         text: ev.text,
+        subText: ev.subText || null,
         color: '#77f09e',
+        subColor: '#a8f5c2',
         age: 0,
         duration: 1.1,
       });

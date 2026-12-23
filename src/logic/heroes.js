@@ -41,7 +41,6 @@ export function createHero(roleId, options = {}) {
     equipment: {
       weapon: options.equipment?.weapon || null,
       armor: options.equipment?.armor || null,
-      trinket: options.equipment?.trinket || null,
     },
   };
   normalizeHeroPerks(hero);
@@ -58,7 +57,7 @@ export function createStarterRoster() {
     inventory: [
       generateItem(1, 'common', 'weapon'),
       generateItem(1, 'uncommon', 'armor'),
-      generateItem(2, 'rare', 'trinket'),
+      generateItem(2, 'rare', 'offhand', 'shield'),
     ],
   };
 }

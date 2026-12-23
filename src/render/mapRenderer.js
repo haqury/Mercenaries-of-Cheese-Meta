@@ -1,3 +1,4 @@
+import { drawDwellingFromCastle, preloadTownPanoramas } from '../castleScene.js';
 import { OBJECT_TYPES, TILE_TYPES } from '../logic/constants.js';
 import { getEnemyThreatInfo } from '../logic/mapGen.js';
 import { findMapPath, getActiveSquad, getSquadAt, getStepCost, getValidSplitTiles } from '../logic/mapLogic.js';
@@ -1314,10 +1315,14 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         drawList.push({
           sortY: y + 0.5,
           draw: () => {
-            const spr = getMapSprite('dwelling');
-            const placed = drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.2, m.size * 1.48);
-            if (placed && spr?.chimney) {
-              drawChimneySmoke(ctx, placed.dx + spr.chimney.x * placed.scale, placed.dy + spr.chimney.y * placed.scale, m.size, timeSec, x + y);
+            preloadTownPanoramas();
+            const drewCastle = drawDwellingFromCastle(ctx, obj.unitTypeId, cx, cy + m.size * 0.24, m.size * 1.56);
+            if (!drewCastle) {
+              const spr = getMapSprite('dwelling');
+              const placed = drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.2, m.size * 1.48);
+              if (placed && spr?.chimney) {
+                drawChimneySmoke(ctx, placed.dx + spr.chimney.x * placed.scale, placed.dy + spr.chimney.y * placed.scale, m.size, timeSec, x + y);
+              }
             }
           },
         });

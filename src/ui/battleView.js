@@ -1,5 +1,8 @@
+import { ELEMENTS, ELEMENT_IDS, getCreatureTypeMeta } from '../logic/constants.js';
 import {
+  canCastMagicSpell,
   canUnitUseRanged,
+  estimateElementalSpellOutcome,
   estimateStrikeDamage,
   getActiveUnit,
   getAliveStackCount,
@@ -10,6 +13,7 @@ import {
   getUnitAt,
   getUnitById,
   getValidAttackTargets,
+  getValidMagicHexes,
   getValidMagicTargets,
   getValidMeleeApproachHexes,
   getValidRangedTargets,
@@ -20,29 +24,43 @@ import { hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
 import {
   getAuraRadius,
   getHeroActiveAuras,
+  getHeroExplosiveMagicSpec,
   getHeroUnlockedCombatSkills,
   getHeroUnlockedRanged,
   getHeroUnlockedSpells,
 } from '../perks.js';
 import { renderBattleCanvas } from '../render/battleRenderer.js';
-import { QUICK_SPELL_SLOTS } from '../state.js';
-import { esc } from './dom.js';
+import { QUICK_SPELL_SLOTS, isMagicWeapon } from '../state.js';
+import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderConsumableIconSvg } from './gearIcons.js';
 
 function renderSpellSigilSvg(spell) {
   const col = spell?.color || '#c79dff';
   const id = spell?.id || '';
+  const mode = spell?.mode || '';
   let glyph = '<path d="M12 3l2.6 6.2L21 12l-6.4 2.8L12 21l-2.6-6.2L3 12l6.4-2.8z"/>';
-  if (id.includes('heal') || id.includes('regen')) {
-    glyph = '<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/>';
-  } else if (id.includes('fire') || id.includes('bolt') || id.includes('burn')) {
+  if (mode === 'summon' || id.startsWith('summon_')) {
+    glyph = '<circle cx="12" cy="12" r="8" fill="none" stroke-width="2"/><path d="M12 6l3 6-3 6-3-6z"/>';
+  } else if (id.startsWith('ring_')) {
+    glyph = '<circle cx="12" cy="12" r="8" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="none" stroke-width="1.6"/>';
+  } else if (id.startsWith('storm_')) {
+    glyph = '<path d="M4 9c2-2 5-2 7 0s5 2 9 0M3 14c2-2 5-2 7 0s5 2 11 0M6 18l3-3m5 3l3-3" fill="none" stroke-width="2" stroke-linecap="round"/>';
+  } else if (spell?.element === 'fire' || id.includes('fire')) {
     glyph = '<path d="M12 3c2 3.5 5 6 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4.8 3-6.5.2 1.8 1.2 2.5 2 2.5-.4-2.2-.2-4.2 0-6z"/>';
-  } else if (id.includes('ice') || id.includes('frost') || id.includes('slow')) {
-    glyph = '<path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19" stroke-width="2" fill="none"/>';
+  } else if (spell?.element === 'water' || id.includes('water')) {
+    glyph = '<path d="M12 3s6 6.8 6 11a6 6 0 0 1-12 0c0-4.2 6-11 6-11z"/>';
+  } else if (spell?.element === 'earth' || id.includes('earth')) {
+    glyph = '<path d="M12 3l8 15H4L12 3zm0 5l-4 7h8l-4-7z"/>';
+  } else if (spell?.element === 'air' || id.includes('air')) {
+    glyph = '<path d="M3 10h11a3 3 0 1 0-3-3M3 15h14a3 3 0 1 1-3 3" fill="none" stroke-width="2" stroke-linecap="round"/>';
+  } else if (spell?.element === 'light' || id.includes('light')) {
+    glyph = '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1" stroke-width="1.8" stroke-linecap="round"/>';
+  } else if (spell?.element === 'dark' || id.includes('dark')) {
+    glyph = '<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5 8 8 0 1 0 19 14.5z"/>';
+  } else if (id.includes('heal') || id.includes('regen')) {
+    glyph = '<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/>';
   } else if (id.includes('shield') || id.includes('ward') || id.includes('armor')) {
     glyph = '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/>';
-  } else if (id.includes('light') || id.includes('thunder')) {
-    glyph = '<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>';
   }
   return `<svg viewBox="0 0 24 24" width="20" height="20" fill="${esc(col)}" stroke="${esc(col)}" stroke-linejoin="round">${glyph}</svg>`;
 }
@@ -59,7 +77,7 @@ function renderInspectCardHtml(battle, inspected, active) {
   if (active && active.id !== inspected.id && inspected.team !== active.team) {
     const activeStance = battle.attackStance || 'melee';
     const activeUseRanged = activeStance === 'ranged' && canUnitUseRanged(active);
-    const activeUseMagic = active.mainHand?.weaponType === 'staff' && activeUseRanged;
+    const activeUseMagic = isMagicWeapon(active.mainHand?.weaponType) && activeUseRanged;
     const outDmg = estimateStrikeDamage(battle, active, inspected, {
       isRanged: activeUseRanged,
       useMagic: activeUseMagic,
@@ -68,7 +86,7 @@ function renderInspectCardHtml(battle, inspected, active) {
     dealHtml = `<div class="inspect-dmg-row"><span>Ваш удар (${activeUseRanged ? 'дальн.' : 'ближн.'}):</span><strong class="emerald tabular">~${outDmg.final}</strong>${outPen}</div>`;
 
     const enemyRanged = canUnitUseRanged(inspected);
-    const enemyMagic = inspected.mainHand?.weaponType === 'staff' && enemyRanged;
+    const enemyMagic = isMagicWeapon(inspected.mainHand?.weaponType) && enemyRanged;
     const inDmg = estimateStrikeDamage(battle, inspected, active, {
       isRanged: enemyRanged,
       useMagic: enemyMagic,
@@ -84,7 +102,11 @@ function renderInspectCardHtml(battle, inspected, active) {
       <div class="inspect-head">
         <div>
           <div class="inspect-title">${esc(inspected.name)}${stackNum > 0 ? ` <span class="gold">×${stackNum}</span>` : ''}</div>
-          <div class="inspect-sub">${esc(inspected.roleName)} · ур. ${inspected.level} · <span class="${inspected.team === 'ally' ? 'emerald' : 'crimson'}">${inspected.team === 'ally' ? 'Союзник' : 'Враг'}</span></div>
+          <div class="inspect-sub" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span>${esc(inspected.roleName)} · ур. ${inspected.level} ·</span>
+            ${renderTypeBadgeHtml(getCreatureTypeMeta(inspected.creatureType || inspected))}
+            <span>· <span class="${inspected.team === 'ally' ? 'emerald' : 'crimson'}">${inspected.team === 'ally' ? 'Союзник' : 'Враг'}</span></span>
+          </div>
         </div>
         <button type="button" class="btn-xs inspect-close" data-action="close-inspect" title="Закрыть (Esc)">✕</button>
       </div>
@@ -100,7 +122,10 @@ function renderInspectCardHtml(battle, inspected, active) {
         <div><span>СКР</span><strong>${st.spd}</strong></div>
         <div><span>ХОД</span><strong>${inspected.moveRange || 4}</strong></div>
         <div><span>ДАЛЬН</span><strong>${canUnitUseRanged(inspected) ? Math.max(inspected.range || 1, inspected.rangedRange || 12) : 1}</strong></div>
-        <div><span>ТИП</span><strong>${canUnitUseRanged(inspected) ? 'Д/Б' : 'Ближ.'}</strong></div>
+        <div><span>АТАКА</span><strong>${canUnitUseRanged(inspected) ? 'Д/Б' : 'Ближ.'}</strong></div>
+      </div>
+      <div class="inspect-auras">
+        ${renderResistsRowHtml(inspected.resists)}
       </div>
       ${dealHtml || recvHtml ? `<div class="inspect-dmg-box">${dealHtml}${recvHtml}</div>` : ''}
       ${
@@ -225,16 +250,16 @@ export function renderBattleView(container, app, actions) {
                         isPlayerTurn &&
                           cd === 0 &&
                           ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
-                          getValidMagicTargets(battle, active, sp.id).length > 0
+                          canCastMagicSpell(battle, active, sp.id)
                       );
                       return `
                         <div class="spellbook-card ${battle.modeAction === 'magic' && selectedSpell?.id === sp.id ? 'selected' : ''}" draggable="true" data-drag-spell="${esc(sp.id)}">
                           <div class="spellbook-card-head">
                             <span class="spellbook-sigil">${renderSpellSigilSvg(sp)}</span>
                             <div style="min-width:0;flex:1;">
-                              <div class="spellbook-name">${esc(sp.name)} ${sp.isClassSpell ? `<span class="gold" style="font-size:10px;">Баф</span>` : `<span class="muted">ур. ${sp.rank}</span>`}</div>
+                              <div class="spellbook-name">${esc(sp.name)} <span class="gold" style="font-size:10px;">р.${sp.tierRank || 1}</span> <span class="muted">ур. ${sp.rank}</span></div>
                               <div class="spellbook-meta tabular">
-                                <span class="sapphire">${cost} MP</span>${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+                                <span class="sapphire">${cost} MP</span>${sp.element && ELEMENTS[sp.element] ? ` · <span style="color:${esc(ELEMENTS[sp.element].color)}">${esc(ELEMENTS[sp.element].name)}</span>` : ''}${sp.areaRadius ? ` · <span class="muted">R${sp.areaRadius}</span>` : ''}${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
                               </div>
                             </div>
                           </div>
@@ -431,7 +456,7 @@ export function renderBattleView(container, app, actions) {
                        isPlayerTurn &&
                          cd === 0 &&
                          ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
-                         getValidMagicTargets(battle, active, sp.id).length > 0
+                         canCastMagicSpell(battle, active, sp.id)
                      );
                      return `
                        <button
@@ -620,7 +645,14 @@ export function renderBattleView(container, app, actions) {
     }
 
     let extraCombatInfo = '';
-    if (isPlayerTurn && unit.team !== active.team && !animLocked) {
+    if (isPlayerTurn && battle.modeAction === 'magic' && selectedSpell && (selectedSpell.mode === 'elemental_ray' || selectedSpell.mode === 'elemental_aoe') && !animLocked) {
+      const outcome = estimateElementalSpellOutcome(battle, active, unit, selectedSpell);
+      if (outcome) {
+        if (outcome.immune) extraCombatInfo = ` · ${selectedSpell.name}: Иммунитет (${outcome.resist}%)`;
+        else if (outcome.heal > 0) extraCombatInfo = ` · ${selectedSpell.name}: +${outcome.heal} HP (леч. ${outcome.resist}%${outcome.healBonusPct > 0 ? `, +${outcome.healBonusPct}% бонус` : ''})`;
+        else extraCombatInfo = ` · ${selectedSpell.name}: -${outcome.damage} HP${outcome.resist ? ` (сопр. ${outcome.resist}%)` : ''}`;
+      }
+    } else if (isPlayerTurn && unit.team !== active.team && !animLocked) {
       if (battle.modeAction === 'move_attack' && stance === 'melee') {
         const validAtk = getValidAttackTargets(battle, active, 'melee').some((t) => t.id === unit.id);
         if (validAtk) {
@@ -645,15 +677,17 @@ export function renderBattleView(container, app, actions) {
         (battle.modeAction === 'move_attack' && stance === 'ranged') ||
         battle.modeAction === 'ranged'
       ) {
-        const isMagicStaff = active.mainHand?.weaponType === 'staff' && battle.modeAction === 'move_attack';
+        const isMagicStaff = isMagicWeapon(active.mainHand?.weaponType) && battle.modeAction === 'move_attack';
         const valid =
           battle.modeAction === 'ranged'
             ? getValidRangedTargets(battle, active, selectedRanged?.id || battle.activeRangedMode).some((t) => t.id === unit.id)
             : getValidAttackTargets(battle, active, 'ranged').some((t) => t.id === unit.id);
         if (valid) {
-          const est = estimateStrikeDamage(battle, active, unit, { isRanged: true, useMagic: isMagicStaff });
+          const est = estimateStrikeDamage(battle, active, unit, { isRanged: true, useMagic: isMagicStaff, mult: isMagicStaff ? 1.15 : 1.0 });
           const pen = isMagicStaff ? null : getRangedPenalty(battle, active, unit);
-          extraCombatInfo = ` · Выстрел ~${est.final}${pen?.label ? ` [${pen.label}]` : ''}`;
+          const expSpec = isMagicStaff ? getHeroExplosiveMagicSpec(active) : null;
+          const blastNote = expSpec ? ` · Взрыв R${expSpec.maxRadius} (${Math.round(expSpec.blastPctNear * 100)}%)` : '';
+          extraCombatInfo = ` · ${isMagicStaff ? 'Маг. атака' : 'Выстрел'} ~${est.final}${pen?.label ? ` [${pen.label}]` : ''}${blastNote}`;
         }
       }
     }
@@ -666,7 +700,8 @@ export function renderBattleView(container, app, actions) {
       ? ` · Ауры: ${auras.map((a) => `${a.name} R${getAuraRadius(a)}`).join(', ')}`
       : '';
     tipEl.style.display = 'block';
-    tipEl.textContent = `${unit.name} · ОЗ ${unit.hp}/${unit.maxHp} · АТК ${st.atk} · ЗАЩ ${st.def} · СКР ${st.spd}${extraCombatInfo}${buffs ? ` · Баф: ${buffs}` : ''}${debuffs ? ` · Дебаф: ${debuffs}` : ''}${auraInfo}`;
+    const unitTypeLabel = unit.creatureTypeName || getCreatureTypeMeta(unit.creatureType || unit).name;
+    tipEl.textContent = `${unit.name} [${unitTypeLabel}] · ОЗ ${unit.hp}/${unit.maxHp} · АТК ${st.atk} · ЗАЩ ${st.def} · СКР ${st.spd}${extraCombatInfo}${buffs ? ` · Баф: ${buffs}` : ''}${debuffs ? ` · Дебаф: ${debuffs}` : ''}${auraInfo}`;
   };
 
   const onContextMenu = (e) => {
@@ -708,7 +743,11 @@ export function renderBattleView(container, app, actions) {
 
     if (battle.modeAction === 'magic') {
       const spId = selectedSpell?.id || battle.activeSpellId || null;
-      if (unit && getValidMagicTargets(battle, active, spId).some((t) => t.id === unit.id)) {
+      if (selectedSpell && (selectedSpell.mode === 'elemental_aoe' || selectedSpell.mode === 'summon')) {
+        if (getValidMagicHexes(battle, active, spId).some((h) => h.q === hex.q && h.r === hex.r)) {
+          actions.battleMagicHex(hex.q, hex.r, spId);
+        }
+      } else if (unit && getValidMagicTargets(battle, active, spId).some((t) => t.id === unit.id)) {
         actions.battleMagic(unit.id, spId);
       }
       return;

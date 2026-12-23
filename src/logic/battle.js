@@ -1,4 +1,5 @@
 import {
+  ELEMENTS,
   ENEMY_TEMPLATES,
   HEX_COLS,
   HEX_ROWS,
@@ -6,11 +7,17 @@ import {
   ROLES,
   getCreatureSpecKeyForEnemy,
   getCreatureTemplate,
+  getCreatureTypeMeta,
+  getDefaultCreatureResists,
 } from './constants.js';
 import {
+  applyElementalResist,
   applyHeroXp,
   calcDamage,
   calcHealAmount,
+  calcSummonCount,
+  getHeroCreatureType,
+  getHeroResists,
   getHeroTotalStats,
   xpFromBuffCast,
   xpFromBuffShare,
@@ -19,7 +26,7 @@ import {
   xpFromDebuffCast,
   xpFromHeal,
 } from './formulas.js';
-import { findHexPath, findHexStepToward, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey } from './hex.js';
+import { findHexPath, findHexStepToward, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey, inHexBounds } from './hex.js';
 import { generateItem } from './items.js';
 import {
   COMBAT_SKILL_CATALOG,
@@ -28,6 +35,8 @@ import {
   getAuraRadius,
   getHeroActiveAuras,
   getHeroCombatPassiveBonuses,
+  getHeroExplosiveMagicSpec,
+  getHeroMagicAttackRange,
   getHeroUnlockedCombatSkills,
   getHeroUnlockedSpells,
   getMagicCooldown,
@@ -47,6 +56,7 @@ import {
   getHeroVisualStatBonus,
   getHeroWeaponAttackMode,
   hasDualWieldAttack,
+  isMagicWeapon,
   normalizeHeroProgressionAndStorage,
   normalizeHeroVisualEquipment,
 } from '../state.js';
@@ -66,15 +76,20 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
   const startMp = typeof hero.currentMp === 'number' && Number.isFinite(hero.currentMp)
     ? Math.max(0, Math.min(maxMp, Math.round(hero.currentMp)))
     : maxMp;
-  const attackMode = getHeroWeaponAttackMode(hero);
+  const wt = hero.mainHand?.weaponType || null;
+  const magicAtkRange = isMagicWeapon(wt) ? getHeroMagicAttackRange(hero) : 0;
+  const attackMode = isMagicWeapon(wt)
+    ? magicAtkRange > 0 ? 'magic' : 'melee'
+    : getHeroWeaponAttackMode(hero);
   const visBonus = getHeroVisualStatBonus(hero);
   const weaponRange =
     attackMode === 'ranged'
       ? 24
       : attackMode === 'magic'
-        ? 7
+        ? magicAtkRange
         : 1;
 
+  const typeMeta = getHeroCreatureType(hero);
   return {
     id: makeId('u'),
     sourceHeroId: hero.id,
@@ -111,8 +126,13 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     healBonus: stats.healBonus,
     range: weaponRange,
     skillRange: weaponRange,
-    rangedRange: attackMode === 'ranged' ? 24 : 12,
+    rangedRange: attackMode === 'ranged' ? 24 : attackMode === 'magic' ? magicAtkRange : 12,
     moveRange: 5 + (visBonus.moveRange || 0),
+    creatureType: typeMeta.id,
+    creatureTypeName: typeMeta.name,
+    creatureTypeColor: typeMeta.color,
+    resists: getHeroResists(hero),
+    elemDmg: clone(stats.elemDmg || { water: 0, earth: 0, air: 0, fire: 0, light: 0, dark: 0 }),
     skillName: null,
     skillDesc: null,
     skillCooldown: 0,
@@ -152,6 +172,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   const count = Math.max(1, Math.floor(Number(sup.count || 1)));
   const unitHp = Math.round(tpl.hp * specMult) + specHpFlat;
   const maxHp = unitHp * count;
+  const typeMeta = getCreatureTypeMeta(tpl);
   return {
     id: makeId('u'),
     sourceHeroId: null,
@@ -185,10 +206,15 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     mag: tpl.mag || 8,
     spd: tpl.spd,
     healBonus: 0,
+    attackMode: tpl.attackMode || null,
     range: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 1,
     skillRange: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 7,
     rangedRange: tpl.skillType === 'ranged_volley' ? 24 : (tpl.range > 1 ? tpl.range : 1),
     moveRange: tpl.moveRange,
+    creatureType: typeMeta.id,
+    creatureTypeName: typeMeta.name,
+    creatureTypeColor: typeMeta.color,
+    resists: getDefaultCreatureResists(tpl),
     skillType: tpl.skillType,
     skillName: tpl.skillName,
     skillDesc: tpl.skillDesc,
@@ -224,6 +250,7 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
         : Math.max(0.6, Number(scale || 1));
   const unitHp = Math.max(10, Math.round(tpl.hp * statScale));
   const maxHp = unitHp * count;
+  const typeMeta = getCreatureTypeMeta(tpl);
   return {
     id: makeId('e'),
     sourceHeroId: null,
@@ -253,6 +280,10 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     range: tpl.range || 1,
     skillRange: tpl.range || 1,
     moveRange: tpl.moveRange || 3,
+    creatureType: typeMeta.id,
+    creatureTypeName: typeMeta.name,
+    creatureTypeColor: typeMeta.color,
+    resists: getDefaultCreatureResists(tpl),
     skillName: null,
     skillDesc: null,
     cooldown: 0,
@@ -409,7 +440,10 @@ export function createBattleState(config) {
   const heroUnits = [];
 
   const spawnAllyHero = (h, slotIdx) => {
-    const mode = getHeroWeaponAttackMode(h);
+    const wt = h?.mainHand?.weaponType || null;
+    const mode = isMagicWeapon(wt)
+      ? getHeroMagicAttackRange(h) > 0 ? 'magic' : 'melee'
+      : getHeroWeaponAttackMode(h);
     const preferredCols = mode === 'melee' ? [1, 0, 2] : [0, 1, 2];
     const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
     const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2]);
@@ -499,8 +533,12 @@ export function createBattleState(config) {
     const enemyRows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
     const rivalHeroes = (config.rival.heroes || []).slice(0, MAX_EXPEDITION_UNITS);
     rivalHeroes.forEach((h, i) => {
+      const wt = h?.mainHand?.weaponType || null;
+      const mode = isMagicWeapon(wt)
+        ? getHeroMagicAttackRange(h) > 0 ? 'magic' : 'melee'
+        : getHeroWeaponAttackMode(h);
       const preferredCols =
-        getHeroWeaponAttackMode(h) === 'melee'
+        mode === 'melee'
           ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 1]
           : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
       const rowOrder = [enemyRows[i % enemyRows.length], ...enemyRows];
@@ -637,14 +675,25 @@ export function getBlockedHexSet(battle, excludeUnitId = null) {
 export function canUnitUseRanged(unit) {
   if (!unit) return false;
   const wt = unit.mainHand?.weaponType || null;
+  if (isMagicWeapon(wt)) {
+    return getHeroMagicAttackRange(unit) > 0;
+  }
   return (
     wt === 'bow' ||
-    wt === 'staff' ||
     unit.supportTypeId === 'archer_servant' ||
     unit.attackMode === 'ranged' ||
     unit.attackMode === 'magic' ||
     (unit.range || 1) > 1
   );
+}
+
+export function getUnitRangedMaxRange(unit) {
+  if (!unit) return 1;
+  const wt = unit.mainHand?.weaponType || null;
+  if (isMagicWeapon(wt)) {
+    return Math.max(1, getHeroMagicAttackRange(unit));
+  }
+  return Math.max(unit.range || 1, unit.rangedRange || 24);
 }
 
 export function getUnitReachableHexes(battle, unit) {
@@ -944,7 +993,7 @@ export function getValidAttackTargets(battle, unit, stance = null) {
   if (!unit || !unit.alive) return [];
   const activeStance = stance || (unit.id === battle.activeUnitId ? battle.attackStance : null) || (canUnitUseRanged(unit) ? 'ranged' : 'melee');
   if (activeStance === 'ranged' && canUnitUseRanged(unit)) {
-    const maxR = Math.max(unit.range || 1, unit.rangedRange || 24);
+    const maxR = getUnitRangedMaxRange(unit);
     return battle.units.filter(
       (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= maxR
     );
@@ -995,7 +1044,7 @@ function resolveSpellSelection(battle, unit, forcedSpellId = null) {
             ? 'war_cry'
             : unit.perks.magic.mode === 'debuff'
               ? 'weakness_curse'
-              : 'fireball';
+              : 'ray_fire';
       const meta = SPELL_CATALOG[fallbackId];
       const rank = spellsMap ? Math.max(unit.perks.magic.rank, Number(spellsMap[fallbackId] || 0)) : unit.perks.magic.rank;
       const name = getSpellTierName(fallbackId, rank);
@@ -1020,6 +1069,61 @@ export function getMagicMpCost(perk) {
   return Math.max(8, 10 + perk.rank * 2);
 }
 
+export function getSpellAffectedHexes(centerHex, areaRadius = 0) {
+  if (!centerHex || !inHexBounds(centerHex.q, centerHex.r)) return [];
+  const radius = Math.max(0, Math.floor(Number(areaRadius || 0)));
+  if (radius <= 0) return [{ q: centerHex.q, r: centerHex.r }];
+  const out = [];
+  for (let r = 0; r < HEX_ROWS; r++) {
+    for (let q = 0; q < HEX_COLS; q++) {
+      if (hexDistance(centerHex, { q, r }) <= radius) {
+        out.push({ q, r });
+      }
+    }
+  }
+  return out;
+}
+
+export function getValidMagicHexes(battle, unit, forcedSpellId = null) {
+  if (!battle || !unit || !unit.alive) return [];
+  const spell = resolveSpellSelection(battle, unit, forcedSpellId);
+  if (!spell || spell.rank <= 0) return [];
+  if (spell.isClassSpell) {
+    if ((unit.cooldown || 0) > 0) return [];
+  } else if ((unit.magicCooldown || 0) > 0) {
+    return [];
+  }
+  const mpCost = getMagicMpCost(spell);
+  if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) return [];
+  if (spell.mode === 'elemental_aoe') {
+    const out = [];
+    for (let r = 0; r < HEX_ROWS; r++) {
+      for (let q = 0; q < HEX_COLS; q++) {
+        out.push({ q, r });
+      }
+    }
+    return out;
+  }
+  if (spell.mode === 'summon') {
+    const blocked = getBlockedHexSet(battle);
+    const out = [];
+    for (let r = 0; r < HEX_ROWS; r++) {
+      for (let q = 0; q < HEX_COLS; q++) {
+        const occ = getUnitAt(battle, q, r);
+        const canMerge =
+          occ &&
+          occ.alive &&
+          occ.isSummoned &&
+          occ.team === unit.team &&
+          occ.supportTypeId === spell.summonUnitId;
+        if (!blocked.has(hexKey(q, r)) || canMerge) out.push({ q, r });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
 export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
   if (!unit || !unit.alive) return [];
   const spell = resolveSpellSelection(battle, unit, forcedSpellId);
@@ -1032,6 +1136,12 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
   const mpCost = getMagicMpCost(spell);
   if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) return [];
   const sub = spell.mode;
+  if (sub === 'elemental_ray' || sub === 'elemental_aoe') {
+    return battle.units.filter((u) => u.alive);
+  }
+  if (sub === 'summon') {
+    return [];
+  }
   if (sub === 'class_buff') {
     const maxR = Math.max(unit.skillRange || 6, 6);
     return battle.units.filter(
@@ -1044,6 +1154,35 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
     );
   }
   return battle.units.filter((u) => u.alive && u.team !== unit.team);
+}
+
+export function canCastMagicSpell(battle, unit, forcedSpellId = null) {
+  if (!battle || !unit || !unit.alive) return false;
+  const spell = resolveSpellSelection(battle, unit, forcedSpellId);
+  if (!spell || spell.rank <= 0) return false;
+  if (spell.mode === 'summon' || spell.mode === 'elemental_aoe') {
+    return getValidMagicHexes(battle, unit, spell.id).length > 0;
+  }
+  return getValidMagicTargets(battle, unit, spell.id).length > 0;
+}
+
+export function estimateElementalSpellOutcome(battle, caster, target, spell) {
+  if (!caster || !target || !spell?.element) return null;
+  const aStats = getEffectiveStats(caster, battle);
+  const dStats = getEffectiveStats(target, battle);
+  const rank = Math.max(1, Number(spell.rank || 1));
+  const staffMult = isMagicWeapon(caster.mainHand?.weaponType) ? 1.15 : 1.0;
+  const elemDmgPct = Number(caster.elemDmg?.[spell.element] || 0);
+  const elemDmgMult = 1 + Math.max(0, elemDmgPct) / 100;
+  const mult =
+    (spell.mode === 'elemental_aoe'
+      ? ((spell.areaRadius || 1) >= 2 ? 1.15 + rank * 0.22 : 0.95 + rank * 0.18) * staffMult
+      : (1.1 + rank * 0.22) * staffMult) * elemDmgMult;
+  const atkPower = Math.max(8, aStats.mag * 1.45);
+  const effectiveDef = Math.round(dStats.def * 0.45);
+  const baseDmg = calcDamage(atkPower, effectiveDef, mult, 0).final;
+  const resistPct = Number(target.resists?.[spell.element] ?? 0);
+  return applyElementalResist(baseDmg, resistPct);
 }
 
 function resolveCombatSkill(battle, unit, forcedSkillId = null) {
@@ -1436,6 +1575,38 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
   return true;
 }
 
+function triggerExplosiveMagicBlast(battle, attacker, target, opts = {}) {
+  if (!attacker || !target || !opts.isRanged || !opts.useMagic) return;
+  if (!isMagicWeapon(attacker.mainHand?.weaponType)) return;
+  const expSpec = getHeroExplosiveMagicSpec(attacker);
+  if (!expSpec || expSpec.maxRadius <= 0) return;
+
+  battle.events.push({
+    type: 'splash',
+    casterId: attacker.id,
+    from: { q: attacker.q, r: attacker.r },
+    to: { q: target.q, r: target.r },
+    radius: expSpec.maxRadius,
+    color: expSpec.color || '#ff9d5c',
+  });
+
+  const baseMult = opts.baseMult ?? 1.15;
+  for (const u of battle.units) {
+    if (!u.alive || u.team === attacker.team || u.id === target.id) continue;
+    const dist = hexDistance(target, u);
+    if (dist <= 0 || dist > expSpec.maxRadius) continue;
+    const pct = expSpec.pctAtDist(dist);
+    if (pct <= 0) continue;
+    performStrike(battle, attacker, u, baseMult * pct, 'разрывная магия', {
+      isRanged: true,
+      useMagic: true,
+      isPassiveSplash: true,
+      eventType: 'ranged_hit',
+      color: expSpec.color || '#ff9d5c',
+    });
+  }
+}
+
 export function performBasicAttack(battle, targetId, approachHex = null) {
   const unit = getActiveUnit(battle);
   const target = getUnitById(battle, targetId);
@@ -1450,11 +1621,12 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
     : canUnitUseRanged(unit) && hexDistance(unit, target) > 1;
 
   if (wantRanged) {
-    const maxR = Math.max(unit.range || 1, unit.rangedRange || 24);
+    const maxR = getUnitRangedMaxRange(unit);
     if (hexDistance(unit, target) > maxR) return false;
     const wt = unit.mainHand?.weaponType || null;
     const isArrow = unit.attackMode === 'ranged' || wt === 'bow' || unit.supportTypeId === 'archer_servant';
-    const isMagic = !isArrow && (unit.attackMode === 'magic' || wt === 'staff');
+    const isMagic = !isArrow && (unit.attackMode === 'magic' || isMagicWeapon(wt));
+    const baseMult = isMagic ? 1.15 : 1.0;
     const projColor = isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7';
     battle.events.push({
       type: 'projectile',
@@ -1466,12 +1638,15 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
       to: { q: target.q, r: target.r },
       color: projColor,
     });
-    executeAttackWithSpeed(battle, unit, target, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+    executeAttackWithSpeed(battle, unit, target, baseMult, isArrow ? 'выстрел' : 'сгусток магии', {
       isRanged: true,
       useMagic: isMagic,
       eventType: 'ranged_hit',
       color: isArrow ? '#fff3cf' : isMagic ? '#a8d8ff' : '#e2b8ff',
     });
+    if (isMagic) {
+      triggerExplosiveMagicBlast(battle, unit, target, { isRanged: true, useMagic: true, baseMult });
+    }
     advanceToNextTurn(battle);
     return true;
   }
@@ -1521,12 +1696,270 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
   return true;
 }
 
+function applyElementalSpellEffect(battle, caster, target, mult, spell, label = 'Заклинание') {
+  const aStats = getEffectiveStats(caster, battle);
+  const dStats = getEffectiveStats(target, battle);
+  const atkPower = Math.max(8, aStats.mag * 1.45);
+  const effectiveDef = Math.round(dStats.def * 0.45);
+  const elementId = spell.element || 'fire';
+  const elemDmgPct = Number(caster.elemDmg?.[elementId] || 0);
+  const elemDmgMult = 1 + Math.max(0, elemDmgPct) / 100;
+  const { final: baseFinal } = calcDamage(atkPower, effectiveDef, mult * elemDmgMult);
+  const elMeta = ELEMENTS[elementId] || ELEMENTS.fire;
+  const resistPct = Number(target.resists?.[elementId] ?? 0);
+  const outcome = applyElementalResist(baseFinal, resistPct);
+
+  if (outcome.immune) {
+    battle.events.push({
+      type: 'buff',
+      casterId: caster.id,
+      targetId: target.id,
+      isDefend: true,
+      from: { q: caster.q, r: caster.r },
+      to: { q: target.q, r: target.r },
+      text: 'Иммун.',
+      color: '#cfd6df',
+    });
+    battle.log.unshift(`${target.name} неуязвим к стихии «${elMeta.name}» (${resistPct}%).`);
+    return outcome;
+  }
+
+  if (outcome.heal > 0) {
+    const missing = Math.max(0, target.maxHp - target.hp);
+    const effective = Math.min(missing, outcome.heal);
+    target.hp = Math.min(target.maxHp, target.hp + effective);
+    if (caster.team === 'ally' && caster.unitKind === 'hero' && caster.sourceHeroId && target.team === caster.team && effective > 0) {
+      const rec = battle.contributions[caster.sourceHeroId];
+      const healXp = xpFromHeal(effective);
+      if (rec) {
+        rec.healingDone += effective;
+        rec.magicContrib += effective;
+        rec.totalXp += healXp;
+      }
+      battle.events.push({
+        type: 'xp_gain',
+        unitId: caster.id,
+        to: { q: caster.q, r: caster.r },
+        text: `+${healXp} XP`,
+        color: '#8ad0ff',
+      });
+    }
+    const bonusNote = outcome.healBonusPct > 0 ? ` (+${outcome.healBonusPct}% бонус леч.)` : '';
+    battle.events.push({
+      type: 'heal',
+      casterId: caster.id,
+      targetId: target.id,
+      from: { q: caster.q, r: caster.r },
+      to: { q: target.q, r: target.r },
+      text: `+${effective}`,
+      subText: `погл. ${elMeta.short} ${resistPct}%${outcome.healBonusPct > 0 ? ` · +${outcome.healBonusPct}%` : ''}`,
+      color: outcome.healBonusPct > 0 ? '#9affb8' : '#77f09e',
+    });
+    battle.log.unshift(`${label}: ${target.name} восстанавливает +${effective} HP (${elMeta.name}, сопр. ${resistPct}%${bonusNote}).`);
+    return outcome;
+  }
+
+  // Нанесение стихийного урона
+  const final = outcome.damage;
+  const isTargetStacked = (target.unitKind === 'support' || target.isStack) && target.unitHp > 0;
+  const prevAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
+  target.hp = Math.max(0, target.hp - final);
+  if (target.hp <= 0) target.alive = false;
+  const nextAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
+  const killedUnits = isTargetStacked ? Math.max(0, prevAliveCount - nextAliveCount) : 0;
+
+  const subParts = [];
+  if (killedUnits > 0) subParts.push(`-${killedUnits} ед.`);
+  if (resistPct !== 0) subParts.push(`сопр. ${resistPct}%`);
+
+  battle.events.push({
+    type: 'ranged_hit',
+    attackerId: caster.id,
+    targetId: target.id,
+    targetDead: !target.alive,
+    from: { q: caster.q, r: caster.r },
+    to: { q: target.q, r: target.r },
+    text: `-${final}`,
+    subText: subParts.length ? subParts.join(' · ') : null,
+    color: elMeta.color || '#e5bfff',
+    subColor: killedUnits > 0 ? '#ffd98a' : '#b7bcc2',
+  });
+
+  if (caster.team === 'ally' && caster.unitKind === 'hero' && caster.sourceHeroId && target.team !== caster.team) {
+    const rec = battle.contributions[caster.sourceHeroId];
+    const dmgXp = xpFromDamageDealt(final);
+    if (rec) {
+      rec.damageDealt += final;
+      rec.magicContrib += final;
+      if (!target.alive) rec.kills += 1;
+      rec.totalXp += dmgXp;
+    }
+    battle.events.push({
+      type: 'xp_gain',
+      unitId: caster.id,
+      to: { q: caster.q, r: caster.r },
+      text: `+${dmgXp} XP`,
+      color: '#8ad0ff',
+    });
+    shareBuffXpBack(battle, caster, dmgXp);
+  }
+  battle.log.unshift(`${label}: ${target.name} получает ${final} урона (${elMeta.name}${resistPct !== 0 ? `, сопр. ${resistPct}%` : ''}).`);
+  return outcome;
+}
+
+export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
+  const unit = getActiveUnit(battle);
+  if (!unit || !unit.alive || !inHexBounds(q, r)) return false;
+  const spell = resolveSpellSelection(battle, unit, forcedSpellId);
+  if (!spell || spell.rank <= 0) return false;
+  if (spell.mode !== 'elemental_aoe' && spell.mode !== 'summon') {
+    const target = getUnitAt(battle, q, r);
+    return target ? performMagicCast(battle, target.id, spell.id) : false;
+  }
+  if (spell.isClassSpell) {
+    if ((unit.cooldown || 0) > 0) return false;
+  } else if ((unit.magicCooldown || 0) > 0) {
+    return false;
+  }
+  const mpCost = getMagicMpCost(spell);
+  if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) {
+    battle.log.unshift(`${unit.name}: недостаточно MP (${unit.mp}/${mpCost}).`);
+    return false;
+  }
+
+  const rank = spell.rank;
+  const perk = { rank, mode: spell.mode };
+  const staffMult = isMagicWeapon(unit.mainHand?.weaponType) ? 1.15 : 1.0;
+
+  if (spell.mode === 'summon') {
+    const occ = getUnitAt(battle, q, r);
+    const canMerge = Boolean(
+      occ &&
+        occ.alive &&
+        occ.isSummoned &&
+        occ.team === unit.team &&
+        occ.supportTypeId === spell.summonUnitId
+    );
+    const blocked = getBlockedHexSet(battle);
+    if (blocked.has(hexKey(q, r)) && !canMerge) return false;
+    const tpl = getCreatureTemplate(spell.summonUnitId);
+    if (!tpl) return false;
+    if ((unit.maxMp || 0) > 0) unit.mp = Math.max(0, unit.mp - mpCost);
+    const aStats = getEffectiveStats(unit, battle);
+    const count = calcSummonCount(Math.round(aStats.mag * staffMult), rank, tpl.tier || 1);
+
+    if (canMerge) {
+      const unitHp = Math.max(1, occ.unitHp || tpl.hp || 1);
+      const addedHp = count * unitHp;
+      const nextAlive = getAliveStackCount(occ) + count;
+      occ.stackCount = (occ.stackCount || getAliveStackCount(occ)) + count;
+      occ.initialStackCount = Math.max(occ.initialStackCount || 0, occ.stackCount);
+      occ.maxHp += addedHp;
+      occ.hp += addedHp;
+      if (unit.team === 'ally' && unit.sourceHeroId) {
+        const baseXp = xpFromBuffCast() + (tpl.tier || 1) * 3 + rank * 2;
+        addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
+        const rec = battle.contributions[unit.sourceHeroId];
+        if (rec) rec.magicContrib += baseXp;
+        battle.events.push({
+          type: 'xp_gain',
+          unitId: unit.id,
+          to: { q: unit.q, r: unit.r },
+          text: `+${baseXp} XP`,
+          color: '#f7cf66',
+        });
+      }
+      battle.events.push({
+        type: 'summon',
+        casterId: unit.id,
+        from: { q: unit.q, r: unit.r },
+        to: { q, r },
+        text: `+${count} ${tpl.short || tpl.name} (×${nextAlive})`,
+        color: tpl.color || '#7ad9ff',
+      });
+      battle.log.unshift(`${unit.name} усиливает призыв «${spell.name}»: +${count} ${tpl.name} (всего ×${nextAlive}).`);
+    } else {
+      const teamHeroes = battle.units.filter((u) => u.team === unit.team && u.unitKind === 'hero');
+      const summoned = createSupportUnit({ id: null, typeId: tpl.id, count }, q, r, teamHeroes, unit.team);
+      if (!summoned) return false;
+      summoned.isSummoned = true;
+      summoned.summonerId = unit.id;
+      summoned.actedThisRound = false;
+      battle.units.push(summoned);
+      rebuildTurnQueue(battle);
+
+      if (unit.team === 'ally' && unit.sourceHeroId) {
+        const baseXp = xpFromBuffCast() + (tpl.tier || 1) * 3 + rank * 2;
+        addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
+        const rec = battle.contributions[unit.sourceHeroId];
+        if (rec) rec.magicContrib += baseXp;
+        battle.events.push({
+          type: 'xp_gain',
+          unitId: unit.id,
+          to: { q: unit.q, r: unit.r },
+          text: `+${baseXp} XP`,
+          color: '#f7cf66',
+        });
+      }
+      battle.events.push({
+        type: 'summon',
+        casterId: unit.id,
+        from: { q: unit.q, r: unit.r },
+        to: { q, r },
+        text: `+${count} ${tpl.short || tpl.name}`,
+        color: tpl.color || '#7ad9ff',
+      });
+      battle.log.unshift(`${unit.name} применяет «${spell.name}»: призвано ${tpl.name} ×${count}.`);
+    }
+    unit.magicCooldown = 0;
+    battle.modeAction = 'move_attack';
+    battle.activeSpellId = null;
+    advanceToNextTurn(battle);
+    return true;
+  }
+
+  // elemental_aoe: Кольцо (радиус 1) / Шторм (радиус 2)
+  if ((unit.maxMp || 0) > 0) unit.mp = Math.max(0, unit.mp - mpCost);
+  const areaRadius = Math.max(1, Number(spell.areaRadius || 1));
+  const affectedHexes = getSpellAffectedHexes({ q, r }, areaRadius);
+  const elColor = ELEMENTS[spell.element]?.color || spell.color || '#ff9e5c';
+  battle.events.push({
+    type: 'splash',
+    casterId: unit.id,
+    from: { q: unit.q, r: unit.r },
+    to: { q, r },
+    radius: areaRadius,
+    color: elColor,
+  });
+
+  const mult = (areaRadius >= 2 ? 1.15 + rank * 0.22 : 0.95 + rank * 0.18) * staffMult;
+  const hitIds = new Set();
+  for (const h of affectedHexes) {
+    const target = getUnitAt(battle, h.q, h.r);
+    if (!target || !target.alive || hitIds.has(target.id)) continue;
+    hitIds.add(target.id);
+    applyElementalSpellEffect(battle, unit, target, mult, spell, `«${spell.name}»`);
+  }
+  if (hitIds.size === 0) {
+    battle.log.unshift(`${unit.name} применяет «${spell.name}» в пустую область.`);
+  }
+  unit.magicCooldown = typeof spell.cooldown === 'number' ? spell.cooldown : getMagicCooldown(perk);
+  battle.modeAction = 'move_attack';
+  battle.activeSpellId = null;
+  advanceToNextTurn(battle);
+  return true;
+}
+
 export function performMagicCast(battle, targetId, forcedSpellId = null) {
   const unit = getActiveUnit(battle);
   const target = getUnitById(battle, targetId);
   if (!unit || !target || !target.alive) return false;
   const spell = resolveSpellSelection(battle, unit, forcedSpellId);
   if (!spell || spell.rank <= 0) return false;
+  if (spell.mode === 'elemental_aoe') {
+    return performMagicCastAtHex(battle, target.q, target.r, spell.id);
+  }
+  if (spell.mode === 'summon') return false;
   if (spell.isClassSpell) {
     if ((unit.cooldown || 0) > 0) return false;
   } else if ((unit.magicCooldown || 0) > 0) {
@@ -1546,7 +1979,7 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
   const sub = spell.mode;
   const rank = spell.rank;
   const perk = { rank, mode: sub };
-  const staffMult = unit.mainHand?.weaponType === 'staff' ? 1.15 : 1.0;
+  const staffMult = isMagicWeapon(unit.mainHand?.weaponType) ? 1.15 : 1.0;
 
   if (sub === 'class_buff' && spell.id === 'banner_power') {
     const atkPct = 0.35 + Math.max(0, rank - 1) * 0.05;
@@ -1590,7 +2023,18 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     return true;
   }
 
-  if (sub === 'strike') {
+  if (sub === 'elemental_ray') {
+    const elColor = ELEMENTS[spell.element]?.color || spell.color || '#ffec99';
+    battle.events.push({
+      type: 'projectile',
+      casterId: unit.id,
+      weaponType: unit.mainHand?.weaponType || null,
+      from: { q: unit.q, r: unit.r },
+      to: { q: target.q, r: target.r },
+      color: elColor,
+    });
+    applyElementalSpellEffect(battle, unit, target, (1.1 + rank * 0.22) * staffMult, spell, `«${spell.name}»`);
+  } else if (sub === 'strike') {
     battle.events.push({
       type: 'projectile',
       casterId: unit.id,
@@ -1709,6 +2153,8 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
   }
 
   unit.magicCooldown = typeof spell.cooldown === 'number' ? spell.cooldown : getMagicCooldown(perk);
+  battle.modeAction = 'move_attack';
+  battle.activeSpellId = null;
   advanceToNextTurn(battle);
   return true;
 }
@@ -2054,10 +2500,15 @@ export function runEnemyAiTurn(battle) {
   if (unit.unitKind === 'hero') {
     const spells = getHeroUnlockedSpells(unit);
     if (spells.some((s) => s.id === 'healing_light')) {
-      const injured = getValidMagicTargets(battle, unit, 'healing_light')
-        .filter((t) => t.hp < t.maxHp * 0.85)
+      const targets = getValidMagicTargets(battle, unit, 'healing_light');
+      const injured = targets
+        .filter((t) => t.team === unit.team && Number(t.resists?.light || 0) > 100 && t.hp < t.maxHp * 0.85)
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       if (injured) return performMagicCast(battle, injured.id, 'healing_light');
+      const lightWeakEnemy = targets
+        .filter((t) => t.team !== unit.team && Number(t.resists?.light || 0) < 100)
+        .sort((a, b) => a.hp - b.hp)[0];
+      if (lightWeakEnemy) return performMagicCast(battle, lightWeakEnemy.id, 'healing_light');
     }
     if (spells.some((s) => s.id === 'banner_power')) {
       const unbuffed = getValidMagicTargets(battle, unit, 'banner_power').find(
@@ -2102,10 +2553,11 @@ export function runEnemyAiTurn(battle) {
     battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id });
 
     if (hexDistance(unit, closest) <= unit.range) {
-      if (unit.range > 1) {
+      if (unit.range > 1 && canUnitUseRanged(unit)) {
         const wt = unit.mainHand?.weaponType || null;
         const isArrow = unit.attackMode === 'ranged' || wt === 'bow';
-        const isMagic = unit.attackMode === 'magic' || wt === 'staff';
+        const isMagic = !isArrow && (unit.attackMode === 'magic' || isMagicWeapon(wt));
+        const baseMult = isMagic ? 1.15 : 1.0;
         battle.events.push({
           type: 'projectile',
           casterId: unit.id,
@@ -2116,12 +2568,15 @@ export function runEnemyAiTurn(battle) {
           to: { q: closest.q, r: closest.r },
           color: isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7',
         });
-        executeAttackWithSpeed(battle, unit, closest, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+        executeAttackWithSpeed(battle, unit, closest, baseMult, isArrow ? 'выстрел' : 'сгусток магии', {
           isRanged: true,
           useMagic: isMagic,
           eventType: 'ranged_hit',
           color: isArrow ? '#fff3cf' : isMagic ? '#a8d8ff' : '#e2b8ff',
         });
+        if (isMagic) {
+          triggerExplosiveMagicBlast(battle, unit, closest, { isRanged: true, useMagic: true, baseMult });
+        }
       } else {
         executeAttackWithSpeed(battle, unit, closest, 1.0, 'атака');
       }
@@ -2281,7 +2736,7 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
     if (necromancyPct > 0) {
       let slain = 0;
       for (const u of battle.units) {
-        if (u.team !== 'enemy' || u.unitKind === 'hero') continue;
+        if (u.team !== 'enemy' || u.unitKind === 'hero' || u.isSummoned) continue;
         const before = Math.max(1, Math.floor(Number(u.initialStackCount || 1)));
         const after = getAliveStackCount(u);
         slain += Math.max(0, before - after);

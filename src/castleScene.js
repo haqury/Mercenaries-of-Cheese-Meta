@@ -1012,3 +1012,130 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
     drawZoneHighlight(ctx, sp, W, H, selectedKey === sp.key, hoveredKey === sp.key, timeSec);
   }
 }
+
+const DWELLING_BUILDING_MAP = {
+  militia: { faction: 'human', key: 'militia', accent: '#c9a66b' },
+  archer_servant: { faction: 'human', key: 'archer_servant', accent: '#8dbb69' },
+  swordsman: { faction: 'human', key: 'swordsman', accent: '#b7c7d9' },
+  royal_griffin: { faction: 'human', key: 'royal_griffin', accent: '#e0c06c' },
+  chaplain: { faction: 'human', key: 'chaplain', accent: '#e6d7a8' },
+  paladin: { faction: 'human', key: 'paladin', accent: '#f0cf7d' },
+  archangel: { faction: 'human', key: 'archangel', accent: '#b8e0ff' },
+  seraph: { faction: 'human', key: 'seraph', accent: '#ffe79e' },
+  banner_guard: { faction: 'human', key: 'town_hall', accent: '#d8ad56' },
+  iron_squire: { faction: 'human', key: 'infirmary', accent: '#94a7ba' },
+
+  ud_skeleton: { faction: 'undead', key: 'ud_skeleton', accent: '#b8b29f' },
+  ud_zombie: { faction: 'undead', key: 'ud_zombie', accent: '#76946b' },
+  ud_wraith: { faction: 'undead', key: 'ud_wraith', accent: '#8c99d9' },
+  ud_vampire: { faction: 'undead', key: 'ud_vampire', accent: '#b84f60' },
+  ud_lich: { faction: 'undead', key: 'ud_lich', accent: '#80d4b8' },
+  ud_dread_knight: { faction: 'undead', key: 'ud_dread_knight', accent: '#7b6399' },
+  ud_bone_dragon: { faction: 'undead', key: 'ud_bone_dragon', accent: '#c7c2ad' },
+  ud_reaper: { faction: 'undead', key: 'ud_reaper', accent: '#9c75d9' },
+  hex_acolyte: { faction: 'undead', key: 'mage_guild', accent: '#a878e0' },
+
+  el_pixie: { faction: 'elemental', key: 'el_pixie', accent: '#9be0a8' },
+  el_air: { faction: 'elemental', key: 'el_air', accent: '#a8dcff' },
+  el_water: { faction: 'elemental', key: 'el_water', accent: '#5aaeff' },
+  el_fire: { faction: 'elemental', key: 'el_fire', accent: '#ff8a4c' },
+  el_earth: { faction: 'elemental', key: 'el_earth', accent: '#a88761' },
+  el_energy: { faction: 'elemental', key: 'el_energy', accent: '#96c9ff' },
+  el_storm: { faction: 'elemental', key: 'el_storm', accent: '#7faeff' },
+  el_phoenix: { faction: 'elemental', key: 'el_phoenix', accent: '#ffb24c' },
+};
+
+const dwellingCropCache = new Map();
+
+function buildDwellingCropCanvas(img, spot, accent) {
+  const iw = img.naturalWidth || img.width || 960;
+  const ih = img.naturalHeight || img.height || 540;
+  const sx = Math.max(0, Math.round((spot.x - spot.w * 0.56) * iw));
+  const sy = Math.max(0, Math.round((spot.y - spot.h * 0.56) * ih));
+  const sw = Math.min(iw - sx, Math.max(32, Math.round(spot.w * 1.12 * iw)));
+  const sh = Math.min(ih - sy, Math.max(32, Math.round(spot.h * 1.12 * ih)));
+
+  const outW = 128;
+  const outH = 112;
+  const c = document.createElement('canvas');
+  c.width = outW;
+  c.height = outH;
+  const g = c.getContext('2d');
+
+  // Мягкая подложка-фундамент, чтобы постройка органично сидела на земле
+  g.save();
+  g.beginPath();
+  g.ellipse(outW * 0.5, outH * 0.84, outW * 0.42, outH * 0.14, 0, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(12, 10, 8, 0.5)';
+  g.fill();
+  g.restore();
+
+  // Вырезанное здание из панорамы замка со скруглённо-эллиптической маской
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = outW;
+  maskCanvas.height = outH;
+  const mg = maskCanvas.getContext('2d');
+
+  const padX = 8;
+  const padTop = 6;
+  const drawW = outW - padX * 2;
+  const drawH = outH - padTop - 16;
+  const scale = Math.min(drawW / sw, drawH / sh);
+  const fw = sw * scale;
+  const fh = sh * scale;
+  const dx = (outW - fw) * 0.5;
+  const dy = outH - 18 - fh;
+
+  mg.drawImage(img, sx, sy, sw, sh, dx, dy, fw, fh);
+
+  mg.globalCompositeOperation = 'destination-in';
+  const rad = mg.createRadialGradient(
+    outW * 0.5,
+    dy + fh * 0.52,
+    Math.min(fw, fh) * 0.24,
+    outW * 0.5,
+    dy + fh * 0.52,
+    Math.max(fw, fh) * 0.56
+  );
+  rad.addColorStop(0, 'rgba(0,0,0,1)');
+  rad.addColorStop(0.76, 'rgba(0,0,0,0.96)');
+  rad.addColorStop(1, 'rgba(0,0,0,0)');
+  mg.fillStyle = rad;
+  mg.fillRect(0, 0, outW, outH);
+
+  g.drawImage(maskCanvas, 0, 0);
+
+  // Лёгкая цветная кайма-основание для читаемости на карте
+  g.save();
+  g.strokeStyle = accent || '#d8ad56';
+  g.globalAlpha = 0.72;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.ellipse(outW * 0.5, outH * 0.84, Math.min(outW * 0.36, fw * 0.44), 9, 0, 0, Math.PI * 2);
+  g.stroke();
+  g.restore();
+
+  return c;
+}
+
+export function drawDwellingFromCastle(ctx, unitTypeId, cx, cy, targetW) {
+  const mapping = DWELLING_BUILDING_MAP[unitTypeId];
+  if (!mapping || typeof document === 'undefined') return false;
+  const entry = ensurePanoramaLoaded(mapping.faction);
+  if (entry.status !== 'ready' || !entry.img) return false;
+
+  let cached = dwellingCropCache.get(unitTypeId);
+  if (!cached) {
+    const spots = getCastleBuildingSpots(mapping.faction);
+    const spot = spots.find((sp) => sp.key === mapping.key) || spots[0];
+    if (!spot) return false;
+    cached = buildDwellingCropCanvas(entry.img, spot, mapping.accent);
+    dwellingCropCache.set(unitTypeId, cached);
+  }
+
+  const w = targetW * 1.12;
+  const h = w * (cached.height / cached.width);
+  ctx.drawImage(cached, cx - w * 0.5, cy - h * 0.84, w, h);
+  return true;
+}
+

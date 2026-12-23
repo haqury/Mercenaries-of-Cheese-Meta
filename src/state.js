@@ -17,7 +17,7 @@ import {
 export const QUICK_SPELL_SLOTS = 6;
 
 export const MOUNT_TYPES = ['horse', 'wolf', 'bear'];
-export const WEAPON_TYPES = ['sword', 'axe', 'dagger', 'bow', 'staff', 'horse', 'wolf', 'bear'];
+export const WEAPON_TYPES = ['sword', 'axe', 'dagger', 'bow', 'staff', 'wand', 'horse', 'wolf', 'bear'];
 export const OFFHAND_TYPES = ['shield', 'sword', 'axe', 'dagger', 'tome'];
 export const ARMOR_TYPES = ['heavy', 'light', 'robe'];
 export const HELMET_TYPES = ['knight_helm', 'ranger_hood', 'mage_circlet', 'iron_helm'];
@@ -30,6 +30,7 @@ export const WEAPON_LABELS = {
   dagger: 'Кинжал',
   bow: 'Лук',
   staff: 'Посох',
+  wand: 'Жезл',
   horse: 'Конь',
   wolf: 'Лютоволк',
   bear: 'Медведь',
@@ -110,7 +111,24 @@ export const MOUNT_STAT_BONUSES = {
 };
 
 export function createEmptyBonusStats() {
-  return { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0 };
+  return {
+    hp: 0,
+    atk: 0,
+    def: 0,
+    ranged: 0,
+    mag: 0,
+    mp: 0,
+    res_water: 0,
+    res_earth: 0,
+    res_air: 0,
+    res_fire: 0,
+    res_light: 0,
+    res_dark: 0,
+  };
+}
+
+export function isMagicWeapon(weaponType) {
+  return weaponType === 'staff' || weaponType === 'wand';
 }
 
 export function isTwoHandedWeapon(weaponType) {
@@ -118,7 +136,7 @@ export function isTwoHandedWeapon(weaponType) {
 }
 
 export function isOneHandedWeapon(itemType) {
-  return itemType === 'sword' || itemType === 'axe' || itemType === 'dagger';
+  return itemType === 'sword' || itemType === 'axe' || itemType === 'dagger' || itemType === 'wand';
 }
 
 export function canEquipInOffHand(item) {
@@ -360,7 +378,11 @@ export function setHeroVisualSlot(hero, slot, rawValue) {
 }
 
 export function getHeroVisualStatBonus(hero) {
-  const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0, moveRange: 0 };
+  const bonus = {
+    hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0, moveRange: 0,
+    dmg_water: 0, dmg_earth: 0, dmg_air: 0, dmg_fire: 0, dmg_light: 0, dmg_dark: 0,
+    res_water: 0, res_earth: 0, res_air: 0, res_fire: 0, res_light: 0, res_dark: 0,
+  };
   if (!hero) return bonus;
 
   const applyBonus = (src, allowSpd) => {
@@ -391,7 +413,6 @@ export function hasDualWieldAttack(heroOrUnit) {
 export function getHeroWeaponAttackMode(hero) {
   const wt = hero?.mainHand?.weaponType;
   if (wt === 'bow') return 'ranged';
-  if (wt === 'staff') return 'magic';
   return 'melee';
 }
 
@@ -562,13 +583,8 @@ export function equipItemOnDoll(save, hero, item, preferredSlotKey = null) {
   normalizeHeroVisualEquipment(hero);
   normalizeHeroProgressionAndStorage(hero);
 
-  // Legacy trinket support
   if (item.slot === 'trinket') {
-    const prev = hero.equipment?.trinket || null;
-    if (!hero.equipment) hero.equipment = { weapon: null, armor: null, trinket: null };
-    hero.equipment.trinket = item;
-    if (prev) storeItemInBackpackOrChest(save, hero, prev);
-    return { ok: true, slotKey: 'trinket' };
+    return { ok: false, reason: 'Брелки и артефакты удалены из игры — этот предмет можно продать в сундуке.' };
   }
 
   let slotKey = resolveDollSlotForItem(item, preferredSlotKey);

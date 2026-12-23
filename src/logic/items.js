@@ -1,9 +1,9 @@
-import { CONSUMABLE_IDS, CONSUMABLE_TEMPLATES, ITEM_SLOTS, RARITIES, STAT_LABELS } from './constants.js';
+import { CONSUMABLE_IDS, CONSUMABLE_TEMPLATES, ELEMENT_IDS, ITEM_SLOTS, RARITIES, STAT_LABELS } from './constants.js';
 import { makeId, pick, randInt, weightedPick } from './rng.js';
 
 const ITEM_NAMES = {
   weapon: {
-    base: ['Меч', 'Клинок', 'Секира', 'Посох', 'Лук', 'Кинжал'],
+    base: ['Меч', 'Клинок', 'Секира', 'Посох', 'Жезл', 'Лук', 'Кинжал'],
     prefix: ['Закалённый', 'Светлый', 'Полевой', 'Боевой', 'Рунический', 'Стальной', 'Искусный'],
     suffix: ['стража', 'рассвета', 'упорства', 'ветра', 'клятвы', 'похода', 'цитадели'],
   },
@@ -37,11 +37,6 @@ const ITEM_NAMES = {
     prefix: ['Боевой', 'Степной', 'Северный', 'Благородный', 'Бывалый'],
     suffix: ['цитадели', 'дозора', 'похода', 'ветра'],
   },
-  trinket: {
-    base: ['Амулет', 'Перстень', 'Медальон', 'Печать', 'Брелок', 'Талисман', 'Значок'],
-    prefix: ['Древний', 'Янтарный', 'Солнечный', 'Серебряный', 'Тайный', 'Изящный'],
-    suffix: ['мудрости', 'ускорения', 'исцеления', 'знамени', 'воли', 'порядка'],
-  },
 };
 
 const SLOT_PRIMARY_POOL = {
@@ -52,7 +47,6 @@ const SLOT_PRIMARY_POOL = {
   boots: ['def', 'hp', 'atk'],
   gloves: ['atk', 'def', 'ranged', 'mag'],
   mount: ['spd'],
-  trinket: ['mag', 'healBonus', 'atk', 'ranged', 'def', 'mp'],
 };
 
 // Скорость на тактическом поле боя (spd) могут повышать ТОЛЬКО маунты (оружие-маунт).
@@ -66,6 +60,7 @@ function inferGearSubType(slotId, baseName) {
     if (lower.includes('кинжал')) return { weaponType: 'dagger' };
     if (lower.includes('лук')) return { weaponType: 'bow' };
     if (lower.includes('посох')) return { weaponType: 'staff' };
+    if (lower.includes('жезл')) return { weaponType: 'wand' };
     return { weaponType: 'sword' };
   }
   if (slotId === 'offhand') {
@@ -130,7 +125,7 @@ export function createConsumable(templateId = null, count = 1) {
 
 export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null, subTypeOverride = null) {
   const safeLevel = Math.max(1, Math.round(level));
-  const dropSlots = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'gloves', 'trinket'];
+  const dropSlots = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'gloves'];
   const rawSlotId = forcedSlot || pick(dropSlots);
   if (rawSlotId === 'consumable') return createConsumable(subTypeOverride);
 
@@ -140,12 +135,12 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
   const rarity = forcedRarityId
     ? RARITIES.find((r) => r.id === forcedRarityId) || RARITIES[0]
     : weightedPick(RARITIES);
-  const names = isMountWeapon ? ITEM_NAMES.mount : (ITEM_NAMES[slotId] || ITEM_NAMES.trinket);
+  const names = isMountWeapon ? ITEM_NAMES.mount : (ITEM_NAMES[slotId] || ITEM_NAMES.weapon);
 
   let baseName = pick(names.base);
   if (subTypeOverride) {
     const map = {
-      sword: 'Меч', axe: 'Секира', dagger: 'Кинжал', bow: 'Лук', staff: 'Посох',
+      sword: 'Меч', axe: 'Секира', dagger: 'Кинжал', bow: 'Лук', staff: 'Посох', wand: 'Жезл',
       shield: 'Щит', tome: 'Фолиант',
       heavy: 'Кираса', light: 'Жилет', robe: 'Мантия',
       knight_helm: 'Шлем', ranger_hood: 'Капюшон', mage_circlet: 'Диадема', iron_helm: 'Бацинет',
@@ -177,7 +172,7 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
   let firstStat = pick(primaryPool);
   if (isMountWeapon) firstStat = 'spd';
   else if (subMeta.weaponType === 'bow') firstStat = 'ranged';
-  else if (subMeta.weaponType === 'staff') firstStat = 'mag';
+  else if (subMeta.weaponType === 'staff' || subMeta.weaponType === 'wand') firstStat = 'mag';
   else if (subMeta.weaponType === 'sword' || subMeta.weaponType === 'axe' || subMeta.weaponType === 'dagger') firstStat = 'atk';
   else if (subMeta.itemType === 'shield') firstStat = 'def';
   else if (subMeta.itemType === 'tome') firstStat = 'mp';
@@ -209,6 +204,19 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
     stats.moveRange = isMountWeapon ? (subMeta.weaponType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
   }
 
+  // Стихийные бонусы на Необычных и более редких предметах (редкие+ получают усиленное значение)
+  const isElemTier = rarity.id === 'uncommon' || rarity.id === 'rare' || rarity.id === 'epic' || rarity.id === 'legendary';
+  if (isElemTier) {
+    const elemId = pick(ELEMENT_IDS);
+    const tierScale =
+      rarity.id === 'legendary' ? 2.1 : rarity.id === 'epic' ? 1.65 : rarity.id === 'rare' ? 1.3 : 1.0;
+    if (slotId === 'weapon' && !isMountWeapon) {
+      stats[`dmg_${elemId}`] = Math.round((8 + Math.min(12, safeLevel * 0.6)) * tierScale);
+    } else if (slotId === 'armor' || (slotId === 'offhand' && subMeta.itemType === 'shield')) {
+      stats[`res_${elemId}`] = Math.round((15 + Math.min(20, safeLevel * 0.8)) * tierScale);
+    }
+  }
+
   const baseMult = isMountWeapon ? 1.65 : 1.0;
   const mapGoldValue = Math.round((24 + safeLevel * 12) * Math.pow(rarity.mult, 1.3) * baseMult);
   const metaGoldValue = Math.round((16 + safeLevel * 8) * Math.pow(rarity.mult, 1.25) * baseMult);
@@ -236,6 +244,7 @@ export function generateShopStock(avgLevel = 1) {
     generateItem(lv, Math.random() < 0.3 ? 'rare' : 'uncommon', 'weapon', pick(['sword', 'axe', 'dagger'])),
     generateItem(lv, Math.random() < 0.35 ? 'rare' : 'uncommon', 'weapon', 'bow'),
     generateItem(lv, Math.random() < 0.35 ? 'rare' : 'uncommon', 'weapon', 'staff'),
+    generateItem(lv, Math.random() < 0.35 ? 'rare' : 'uncommon', 'weapon', 'wand'),
     generateItem(lv, 'uncommon', 'offhand', pick(['shield', 'tome', 'dagger'])),
     generateItem(lv, Math.random() < 0.3 ? 'rare' : 'uncommon', 'armor', pick(['heavy', 'light', 'robe'])),
     generateItem(lv, 'common', 'helmet', pick(['knight_helm', 'ranger_hood', 'mage_circlet', 'iron_helm'])),
@@ -262,7 +271,7 @@ export function formatItemStats(item) {
   if (!item.stats) return '';
   return Object.entries(item.stats)
     .filter(([, val]) => val)
-    .map(([key, val]) => `${STAT_LABELS[key]?.label || key} +${val}`)
+    .map(([key, val]) => `${STAT_LABELS[key]?.label || key} +${val}${STAT_LABELS[key]?.suffix || ''}`)
     .join(' · ');
 }
 

@@ -1,4 +1,4 @@
-import { BASE_HERO_STATS, HERO_NAMES, INVESTABLE_STATS } from '../logic/constants.js';
+import { BASE_HERO_STATS, ELEMENTS, ELEMENT_IDS, HERO_NAMES, INVESTABLE_STATS } from '../logic/constants.js';
 
 export function esc(value) {
   return String(value ?? '')
@@ -7,6 +7,53 @@ export function esc(value) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+export function renderTypeBadgeHtml(typeMeta, { inline = true } = {}) {
+  if (!typeMeta || !typeMeta.name) return '';
+  const col = typeMeta.color || '#efe7d2';
+  const style = inline
+    ? `color:${esc(col)};border:1px solid ${esc(col)}55;background:${esc(col)}18;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:700;white-space:nowrap;`
+    : `color:${esc(col)};font-weight:700;`;
+  return `<span class="unit-type-badge" style="${style}" title="${esc(typeMeta.desc || '')}">${esc(typeMeta.name)}</span>`;
+}
+
+export function renderResistsRowHtml(resists = {}, { showLabel = true, compact = false } = {}) {
+  const chips = ELEMENT_IDS.map((elId) => {
+    const el = ELEMENTS[elId];
+    const val = Math.round(Number(resists?.[elId] ?? 0));
+    const bonusHeal = val > 200 ? val - 200 : 0;
+    const valCls =
+      val > 100
+        ? 'emerald'
+        : val === 100
+          ? 'sapphire'
+          : val > 0
+            ? 'gold'
+            : val < 0
+              ? 'crimson'
+              : 'muted';
+    const title =
+      bonusHeal > 0
+        ? `${el.name}: ${val}% (лечит +${bonusHeal}% бонус сверх 100%)`
+        : val > 100
+          ? `${el.name}: ${val}% (лечит на ${val - 100}% от урона)`
+          : val === 100
+            ? `${el.name}: 100% (иммунитет)`
+            : val < 0
+              ? `${el.name}: ${val}% (уязвимость, +${-val}% урона)`
+              : `${el.name}: ${val}%`;
+    return `<span title="${esc(title)}" style="display:inline-flex;align-items:center;gap:2px;"><span style="color:${esc(el.color)}">${esc(el.short)}</span> <strong class="${valCls}">${val}%${bonusHeal > 0 ? '↑' : ''}</strong></span>`;
+  }).join('');
+  if (compact) {
+    return `<div class="unit-resists-row tabular" style="display:flex;flex-wrap:wrap;gap:3px 7px;font-size:10.5px;">${chips}</div>`;
+  }
+  return `
+    <div class="unit-resists-row tabular" style="display:flex;flex-wrap:wrap;gap:4px 9px;font-size:11px;align-items:center;">
+      ${showLabel ? `<span class="muted" style="width:100%;">Сопротивление стихиям (>100% лечит · >200% бонус леч.):</span>` : ''}
+      ${chips}
+    </div>
+  `;
 }
 
 export function showToast(message, duration = 2600) {

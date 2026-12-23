@@ -62,6 +62,8 @@ export function renderWeaponIconSvg(type) {
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4c6.5 2 8.5 6 8.5 8s-2 6-8.5 8" fill="none" stroke="#9b6c3c" stroke-width="2.4" stroke-linecap="round"/><path d="M7.5 4.5v15" stroke="#e4dcc4" stroke-width="1.2"/><path d="M5 12h13.5M15.5 9.5l3 2.5-3 2.5" fill="none" stroke="#e8eef5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     case 'staff':
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19.5l8.5-12.5" stroke="#7c5432" stroke-width="2.4" stroke-linecap="round"/><polygon points="17.2,3.5 20,6.5 17.2,9.5 14.4,6.5" fill="#70bfff" stroke="#1e3c5c" stroke-width="1.2"/></svg>`;
+    case 'wand':
+      return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18.5l9.2-9.2" stroke="#9e6d3f" stroke-width="2.2" stroke-linecap="round"/><path d="M15.7 9.3l2.3-2.3" stroke="#d9c69e" stroke-width="2.4" stroke-linecap="round"/><circle cx="18.2" cy="5.8" r="2.2" fill="#9ed4ff" stroke="#1f3e5e" stroke-width="1.1"/><path d="M18.2 1.8v1.5M22.2 5.8h-1.5M14.2 5.8h1.5" stroke="#d6f0ff" stroke-width="1.1" stroke-linecap="round"/></svg>`;
     case 'shield':
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.2 2.8v5.5c0 4.8-3 8.1-7.2 9.7-4.2-1.6-7.2-4.9-7.2-9.7V5.8z" fill="#8f9aa3" stroke="#22282d" stroke-width="1.3"/><path d="M12 5.5v12M8.2 10h7.6" stroke="#e0bc66" stroke-width="1.6" stroke-linecap="round"/></svg>`;
     case 'tome':

@@ -9,6 +9,7 @@ import {
 } from '../logic/constants.js';
 import {
   calcHeroPower,
+  getHeroCreatureType,
   getHeroTotalStats,
   xpToNextLevel,
 } from '../logic/formulas.js';
@@ -23,7 +24,11 @@ import {
   COMBAT_SKILL_CATALOG,
   GLOBAL_SKILL_CATALOG,
   GLOBAL_SKILL_IDS,
+  MAGIC_PASSIVE_CATALOG,
+  MAGIC_PASSIVE_IDS,
   MELEE_DEBUFF_MODES,
+  RACE_CATALOG,
+  RACE_IDS,
   RANGED_MODES,
   SPELL_CATALOG,
   SPELL_IDS,
@@ -49,7 +54,7 @@ import {
   normalizeHeroVisualEquipment,
 } from '../state.js';
 import { createUnitVisualAdapter } from '../unitVisualAdapter.js';
-import { esc } from './dom.js';
+import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import {
   renderArmorIconSvg,
   renderBootsIconSvg,
@@ -181,8 +186,10 @@ export function renderHeroView(container, app, actions) {
   const tab = app.heroTab || 'progression'; // 'progression' | 'chest'
   const chestFilter = app.chestFilter || 'all';
   const perkPoints = hero.perkPoints || 0;
+  const heroTypeMeta = getHeroCreatureType(hero);
   const openSections = app.openProgSections || {
     stats: true,
+    races: true,
     melee: true,
     ranged: true,
     spells: true,
@@ -257,7 +264,9 @@ export function renderHeroView(container, app, actions) {
   const rangedRanksSum =
     rangedCombatSkills.reduce((a, sk) => a + Number(p.combatSkills?.[sk.id] || 0), 0) +
     Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
-  const spellsRanksSum = Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
+  const spellsRanksSum =
+    Object.values(p.magicPassives || {}).reduce((a, v) => a + Number(v || 0), 0) +
+    Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
   const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
   const specsRanksSum = ALL_CREATURE_SPEC_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
   const globalRanksSum = GLOBAL_SKILL_IDS.reduce((a, id) => a + Number(p.globalSkills?.[id] || 0), 0);
@@ -313,21 +322,43 @@ export function renderHeroView(container, app, actions) {
     }),
   ].join('');
 
-  const spellsBody = SPELL_IDS.map((id) => {
-    const sp = SPELL_CATALOG[id];
-    const lv = p.spells?.[sp.id] || 0;
-    const curName = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
-    const nextName = getSpellTierName(sp.id, lv + 1);
-    const tierNote = lv > 0 ? `След. уровень: «${nextName}»` : `Откроется: «${curName}»`;
-    return renderPerkRow({
-      branchId: `spell:${sp.id}`,
-      title: curName,
-      desc: `${sp.desc} · ${tierNote}`,
-      rank: lv,
-      accentColor: sp.color,
-      tierRank: sp.tierRank || 1,
-    });
-  }).join('');
+  const spellsBody = [
+    ...MAGIC_PASSIVE_IDS.map((id) => {
+      const mp = MAGIC_PASSIVE_CATALOG[id];
+      const lv = p.magicPassives?.[id] || 0;
+      const statusNote =
+        id === 'magic_attack'
+          ? lv > 0
+            ? `Сейчас: дальность ${lv} гекс. · след. ур.: ${Math.pow(2, lv)} оч.`
+            : 'Нужен посох или жезл · ур. 1: 1 оч.'
+          : lv > 0
+            ? `Сейчас: +${lv * 5}% в радиусе ${mp.blastRadius} гекс.`
+            : `Радиус: ${mp.blastRadius} гекс. · +5% за ур.`;
+      return renderPerkRow({
+        branchId: `magicPassive:${mp.id}`,
+        title: mp.name,
+        desc: `${mp.desc} · ${statusNote}`,
+        rank: lv,
+        accentColor: mp.color,
+        tierRank: mp.tierRank || 1,
+      });
+    }),
+    ...SPELL_IDS.map((id) => {
+      const sp = SPELL_CATALOG[id];
+      const lv = p.spells?.[sp.id] || 0;
+      const curName = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
+      const nextName = getSpellTierName(sp.id, lv + 1);
+      const tierNote = lv > 0 ? `След. уровень: «${nextName}»` : `Откроется: «${curName}»`;
+      return renderPerkRow({
+        branchId: `spell:${sp.id}`,
+        title: curName,
+        desc: `${sp.desc} · ${tierNote}`,
+        rank: lv,
+        accentColor: sp.color,
+        tierRank: sp.tierRank || 1,
+      });
+    }),
+  ].join('');
 
   const aurasBody = AURA_IDS.map((id) => {
     const au = AURA_CATALOG[id];
@@ -386,7 +417,42 @@ export function renderHeroView(container, app, actions) {
     });
   }).join('');
 
-  const anySkillsVisible = Boolean((meleeBody + rangedBody + spellsBody + aurasBody + specsBody + globalBody).trim());
+  const chosenRaceId = p.raceId && RACE_CATALOG[p.raceId] ? p.raceId : null;
+  const racesBody = RACE_IDS.map((id) => {
+    const r = RACE_CATALOG[id];
+    const isChosen = chosenRaceId === id;
+    const isBlocked = Boolean(chosenRaceId && !isChosen);
+    if (!showUnavailable && !isChosen) return '';
+    const canClick = !chosenRaceId && perkPoints >= 1;
+    const badgeHtml = isChosen
+      ? `<span class="prog-tier-tag" style="color:${esc(r.color)};">Выбрана</span>`
+      : isBlocked
+        ? `<span class="prog-req-badge">Только 1 раса</span>`
+        : `<span class="prog-tier-tag">Раса</span>`;
+    return `
+      <div class="prog-row ${isBlocked ? 'locked' : ''}">
+        <div class="prog-row-info">
+          <div class="prog-row-title">
+            <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span style="color:${esc(r.color)};">${esc(r.name)}</span>
+              ${badgeHtml}
+            </span>
+            <strong class="tabular ${isChosen ? 'emerald' : 'muted'}">${isChosen ? 'Активна' : '0/1'}</strong>
+          </div>
+          <div class="prog-row-sub">${esc(r.desc)}</div>
+        </div>
+        <button
+          type="button"
+          class="btn-sm perk-plus ${canClick ? 'btn-primary' : ''}"
+          data-invest-perk="race:${esc(id)}"
+          ${canClick ? '' : 'disabled'}
+          title="${isChosen ? 'Эта раса уже выбрана' : isBlocked ? 'Можно выбрать только одну способность расы' : 'Выбрать расу за 1 оч. развития'}"
+        >${isChosen ? '✓' : '+'}</button>
+      </div>
+    `;
+  }).join('');
+
+  const anySkillsVisible = Boolean((racesBody + meleeBody + rangedBody + spellsBody + aurasBody + specsBody + globalBody).trim());
 
   const progressionHtml = `
     <div class="prog-pools-bar tabular">
@@ -406,12 +472,22 @@ export function renderHeroView(container, app, actions) {
           ${INVESTABLE_STATS.map((st) => {
             const totalVal = stats[st.id];
             const invested = hero.bonusStats?.[st.id] || 0;
+            const displayVal = st.isResist ? `${totalVal}%${totalVal > 200 ? '↑' : ''}` : totalVal;
+            const valCls = st.isResist
+              ? totalVal > 100
+                ? 'emerald'
+                : totalVal === 100
+                  ? 'sapphire'
+                  : totalVal < 0
+                    ? 'crimson'
+                    : 'gold'
+              : 'gold';
             return `
               <div class="prog-row">
                 <div class="prog-row-info">
                   <div class="prog-row-title">
                     <span>${esc(st.name)}</span>
-                    <strong class="tabular gold">${totalVal}</strong>
+                    <strong class="tabular ${valCls}">${displayVal}</strong>
                   </div>
                   <div class="prog-row-sub">${esc(st.desc)}${invested > 0 ? ` · вложено: ${invested}` : ''}</div>
                 </div>
@@ -428,6 +504,7 @@ export function renderHeroView(container, app, actions) {
         </div>`
       )}
 
+      ${renderSection('races', 'Способности рас (только одна)', chosenRaceId ? `Выбрана: ${RACE_CATALOG[chosenRaceId].name}` : 'Тип: Живое', racesBody)}
       ${renderSection('melee', 'Ближний и стандартный бой', `Уровней: ${meleeRanksSum}`, meleeBody)}
       ${renderSection('ranged', 'Дальний бой', `Уровней: ${rangedRanksSum}`, rangedBody)}
       ${renderSection('spells', 'Заклинания', `Уровней: ${spellsRanksSum}`, spellsBody)}
@@ -474,6 +551,7 @@ export function renderHeroView(container, app, actions) {
             <div class="hero-screen-title">
               <span>${esc(hero.name)}</span>
               <span class="hero-role-tag" style="color:${esc(role.color)};">${esc(role.name)}</span>
+              ${renderTypeBadgeHtml(heroTypeMeta)}
               <span class="muted tabular" style="font-size:13px;">Ур. ${hero.level} · Сила <strong class="gold">${power}</strong></span>
             </div>
             <div class="xp-bar" style="width:220px;margin-top:3px;"><div style="width:${xpPct}%;"></div></div>
@@ -509,6 +587,9 @@ export function renderHeroView(container, app, actions) {
                 <span title="Мана">MP <strong>${stats.mp}</strong></span>
                 <span title="Скорость">СКР <strong>${stats.spd}</strong></span>
                 ${stats.moveRange > 0 ? `<span title="Бонус дальности хода">ХОД <strong>+${stats.moveRange}</strong></span>` : ''}
+              </div>
+              <div style="margin-top:4px;padding:4px 8px;border-radius:4px;background:rgba(16,18,16,0.55);border:1px solid rgba(212,184,122,0.18);">
+                ${renderResistsRowHtml(stats.resists, { showLabel: false, compact: true })}
               </div>
             </div>
 

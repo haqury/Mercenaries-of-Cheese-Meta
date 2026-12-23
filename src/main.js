@@ -28,6 +28,7 @@ import {
   performDefend,
   performFlee,
   performMagicCast,
+  performMagicCastAtHex,
   performMove,
   performRangedAttack,
   performSkill,
@@ -1754,6 +1755,11 @@ const actions = {
     app.showUnavailableMapSkills = app.showUnavailableMapSkills === false ? true : false;
     render();
   },
+  toggleMapHeroStats() {
+    sfx.click();
+    app.mapHeroStatsOpen = app.mapHeroStatsOpen === false ? true : false;
+    render();
+  },
 
   closeSquadMenu() {
     if (!app.squadModalSquadId) return;
@@ -3272,6 +3278,17 @@ const actions = {
 
   battleMagic(targetId, spellId = null) {
     if (!app.battle || isCombatAnimating(app.combatAnimator) || !performMagicCast(app.battle, targetId, spellId)) return;
+    flushBattleEvents();
+    if (!checkAndHandleBattleEnd()) {
+      render();
+      scheduleUnlockRefresh();
+    } else {
+      render();
+    }
+  },
+
+  battleMagicHex(q, r, spellId = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performMagicCastAtHex(app.battle, q, r, spellId)) return;
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();

@@ -1,4 +1,4 @@
-import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, INVESTABLE_STATS, getCreatureTemplate } from './constants.js';
+import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, CREATURE_TYPES, ELEMENT_IDS, INVESTABLE_STATS, createZeroResists, getCreatureTemplate } from './constants.js';
 import { countSpentPerks } from '../perks.js';
 import { getHeroVisualStatBonus, isMountItem } from '../state.js';
 
@@ -23,6 +23,12 @@ export function getHeroBaseStats(hero) {
 
 const INVEST_PER_POINT = Object.fromEntries(INVESTABLE_STATS.map((s) => [s.id, s.perPoint]));
 
+export function getHeroCreatureType(hero) {
+  const raceId = hero?.perks?.raceId;
+  if (raceId && CREATURE_TYPES[raceId]) return CREATURE_TYPES[raceId];
+  return CREATURE_TYPES.living;
+}
+
 export function getHeroInvestedBonusStats(hero) {
   const b = hero?.bonusStats || {};
   return {
@@ -32,13 +38,31 @@ export function getHeroInvestedBonusStats(hero) {
     ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * (INVEST_PER_POINT.ranged || 2),
     mag: Math.max(0, Math.floor(Number(b.mag || 0))) * (INVEST_PER_POINT.mag || 2),
     mp: Math.max(0, Math.floor(Number(b.mp || 0))) * (INVEST_PER_POINT.mp || 12),
+    res_water: Math.max(0, Math.floor(Number(b.res_water || 0))) * (INVEST_PER_POINT.res_water || 10),
+    res_earth: Math.max(0, Math.floor(Number(b.res_earth || 0))) * (INVEST_PER_POINT.res_earth || 10),
+    res_air: Math.max(0, Math.floor(Number(b.res_air || 0))) * (INVEST_PER_POINT.res_air || 10),
+    res_fire: Math.max(0, Math.floor(Number(b.res_fire || 0))) * (INVEST_PER_POINT.res_fire || 10),
+    res_light: Math.max(0, Math.floor(Number(b.res_light || 0))) * (INVEST_PER_POINT.res_light || 10),
+    res_dark: Math.max(0, Math.floor(Number(b.res_dark || 0))) * (INVEST_PER_POINT.res_dark || 10),
   };
+}
+
+export function getHeroResists(hero) {
+  const res = createZeroResists();
+  const typeMeta = getHeroCreatureType(hero);
+  res[typeMeta.baseResistElement] = typeMeta.baseResistPct;
+  const invested = getHeroInvestedBonusStats(hero);
+  const gearVis = getHeroVisualStatBonus(hero);
+  for (const elId of ELEMENT_IDS) {
+    res[elId] = Math.max(-100, res[elId] + (invested[`res_${elId}`] || 0) + (gearVis[`res_${elId}`] || 0));
+  }
+  return res;
 }
 
 export function getHeroGearStats(hero) {
   const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0 };
   const eq = hero.equipment || {};
-  for (const key of ['weapon', 'armor', 'trinket']) {
+  for (const key of ['weapon', 'armor']) {
     const item = eq[key];
     if (!item || !item.stats) continue;
     const allowSpd = isMountItem(item);
@@ -76,6 +100,7 @@ export function getHeroTotalStats(hero) {
   const gear = getHeroGearStats(hero);
   const perkBonus = getHeroPerkStatBonus(hero);
   const visBonus = getHeroVisualStatBonus(hero);
+  const resists = getHeroResists(hero);
   return {
     hp: base.hp + invested.hp + gear.hp + (visBonus.hp || 0),
     atk: base.atk + invested.atk + gear.atk + perkBonus.atk + (visBonus.atk || 0),
@@ -86,6 +111,21 @@ export function getHeroTotalStats(hero) {
     spd: Math.max(1, base.spd + gear.spd + (visBonus.spd || 0)),
     healBonus: base.healBonus + gear.healBonus + (visBonus.healBonus || 0),
     moveRange: visBonus.moveRange || 0,
+    res_water: resists.water,
+    res_earth: resists.earth,
+    res_air: resists.air,
+    res_fire: resists.fire,
+    res_light: resists.light,
+    res_dark: resists.dark,
+    resists,
+    elemDmg: {
+      water: visBonus.dmg_water || 0,
+      earth: visBonus.dmg_earth || 0,
+      air: visBonus.dmg_air || 0,
+      fire: visBonus.dmg_fire || 0,
+      light: visBonus.dmg_light || 0,
+      dark: visBonus.dmg_dark || 0,
+    },
   };
 }
 
@@ -197,6 +237,38 @@ export function calcHealAmount(healerMag, healerHealBonus = 0, targetMissingHp =
   const potential = Math.round(18 + healerMag * 2.4 + healerHealBonus * 1.15);
   const effective = Math.max(0, Math.min(potential, targetMissingHp));
   return { potential, effective };
+}
+
+/**
+ * Система сопротивлений стихиям (без верхнего предела 200%):
+ * - <0%: уязвимость (повышенный урон)
+ * - 0%: 100% урона
+ * - 50%: 50% урона
+ * - 100%: иммунитет (0 урона)
+ * - 150%: лечит на 50% от урона
+ * - 200%: лечит на 100% от урона
+ * - >200%: лечит с бонусом (+1% к лечению за каждый % сверх 200%, напр. 250% = 150% от базового урона)
+ */
+export function applyElementalResist(baseDamage, resistPct = 0) {
+  const r = Math.max(-100, Math.round(Number(resistPct || 0)));
+  const mult = 1 - r / 100;
+  const signed = Math.round(Math.max(0, baseDamage) * mult);
+  const healBonusPct = r > 200 ? r - 200 : 0;
+  if (signed > 0) {
+    return { resist: r, mult, signed, damage: signed, heal: 0, immune: false, healBonusPct: 0 };
+  }
+  if (signed < 0) {
+    return { resist: r, mult, signed, damage: 0, heal: -signed, immune: false, healBonusPct };
+  }
+  return { resist: r, mult, signed: 0, damage: 0, heal: 0, immune: true, healBonusPct: 0 };
+}
+
+export function calcSummonCount(mag, rank = 1, tier = 1) {
+  const safeTier = Math.max(1, Math.floor(Number(tier || 1)));
+  const safeRank = Math.max(1, Math.floor(Number(rank || 1)));
+  const power = Math.max(10, Math.max(6, Number(mag || 10)) * 2.2 * (1 + (safeRank - 1) * 0.3));
+  const tierWeight = Math.max(18, Math.pow(safeTier, 1.55) * 22);
+  return Math.max(1, Math.round(power / tierWeight));
 }
 
 export function xpFromDamageDealt(damage) {

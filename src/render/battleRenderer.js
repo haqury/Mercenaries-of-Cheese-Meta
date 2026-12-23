@@ -1,18 +1,22 @@
-import { HEX_COLS, HEX_ROWS } from '../logic/constants.js';
+import { ELEMENTS, HEX_COLS, HEX_ROWS } from '../logic/constants.js';
 import {
   canUnitUseRanged,
   getActiveUnit,
   getAliveStackCount,
   getReachableForActive,
+  getSpellAffectedHexes,
+  getUnitRangedMaxRange,
   getUnitReachableHexes,
   getValidAttackTargets,
+  getValidMagicHexes,
   getValidMagicTargets,
   getValidRangedTargets,
   getValidSkillTargets,
 } from '../logic/battle.js';
 import { computeHexMetrics, hexDistance, getHexLine, getHexNeighbors, hexKey, hexToPixel, inHexBounds } from '../logic/hex.js';
-import { getAuraColor, getAuraRadius, getHeroActiveAuras, getRangedAffectedHexes } from '../perks.js';
+import { SPELL_CATALOG, getAuraColor, getAuraRadius, getHeroActiveAuras, getHeroExplosiveMagicSpec, getHeroUnlockedSpells, getRangedAffectedHexes } from '../perks.js';
 import { getUnitVisual } from '../combat.js';
+import { isMagicWeapon } from '../state.js';
 import { createUnitVisualAdapter } from '../unitVisualAdapter.js';
 
 const backdropCache = new Map();
@@ -823,18 +827,27 @@ function collectEffectDrawables(anim, m, battle = null, spriteDrawSize = 0, adap
       });
     } else if (ef.type === 'splash') {
       const pos = hexToPixel(ef.q, ef.r, m);
+      const radScale = ef.radius ? ef.radius * 1.55 + 0.6 : 1;
       out.push({
         sortY: pos.y + m.radius * 0.2,
         draw: (ctx) => {
           ctx.save();
           ctx.globalAlpha = 1 - p;
           ctx.strokeStyle = ef.color;
-          ctx.lineWidth = 3.5;
+          ctx.lineWidth = ef.radius ? 4.2 : 3.5;
           ctx.beginPath();
-          ctx.ellipse(pos.x, pos.y, m.radius * (0.55 + p * 1.65), m.radius * (0.4 + p * 1.2) * m.yScale, 0, 0, Math.PI * 2);
+          ctx.ellipse(
+            pos.x,
+            pos.y,
+            m.radius * radScale * (0.45 + p * 0.95),
+            m.radius * radScale * (0.34 + p * 0.72) * m.yScale,
+            0,
+            0,
+            Math.PI * 2
+          );
           ctx.stroke();
           ctx.fillStyle = ef.color;
-          ctx.globalAlpha = (1 - p) * 0.2;
+          ctx.globalAlpha = (1 - p) * (ef.radius ? 0.24 : 0.2);
           ctx.fill();
           ctx.restore();
         },
@@ -1079,6 +1092,24 @@ export function renderBattleCanvas(
   const magicIds = new Set(
     isPlayerTurn && battle.modeAction === 'magic' ? getValidMagicTargets(battle, active).map((u) => u.id) : []
   );
+  const activeSpell =
+    isPlayerTurn && battle.modeAction === 'magic' && active
+      ? getHeroUnlockedSpells(active).find((s) => s.id === battle.activeSpellId) || SPELL_CATALOG[battle.activeSpellId] || null
+      : null;
+  const magicAoePreviewSet = new Set();
+  const magicSummonHexSet = new Set();
+  const magicColor = activeSpell ? (ELEMENTS[activeSpell.element]?.color || activeSpell.color || '#c480f0') : '#c480f0';
+  if (isPlayerTurn && battle.modeAction === 'magic' && activeSpell) {
+    if (activeSpell.mode === 'elemental_aoe' && battle.hoverHex) {
+      for (const hx of getSpellAffectedHexes(battle.hoverHex, activeSpell.areaRadius || 1)) {
+        magicAoePreviewSet.add(hexKey(hx.q, hx.r));
+      }
+    } else if (activeSpell.mode === 'summon') {
+      for (const hx of getValidMagicHexes(battle, active, activeSpell.id)) {
+        magicSummonHexSet.add(hexKey(hx.q, hx.r));
+      }
+    }
+  }
 
   // Предпросмотр дальности при наведении на переключатель «Ближняя / Дальняя»
   const previewStance = isPlayerTurn ? battle.hoverStancePreview || null : null;
@@ -1103,7 +1134,7 @@ export function renderBattleCanvas(
       previewTargetIds.add(t.id);
     }
   } else if (previewStance === 'ranged' && active && canUnitUseRanged(active)) {
-    const maxR = Math.max(active.range || 1, active.rangedRange || 24);
+    const maxR = getUnitRangedMaxRange(active);
     for (let r = 0; r < HEX_ROWS; r++) {
       for (let q = 0; q < HEX_COLS; q++) {
         if (hexDistance(active, { q, r }) <= maxR) {
@@ -1152,7 +1183,17 @@ export function renderBattleCanvas(
       const hoveredEnemy = battle.units.find(
         (u) => u.alive && u.q === battle.hoverHex.q && u.r === battle.hoverHex.r && attackIds.has(u.id)
       );
-      if (hoveredEnemy) rangedLineTarget = hoveredEnemy;
+      if (hoveredEnemy) {
+        rangedLineTarget = hoveredEnemy;
+        if (active && isMagicWeapon(active.mainHand?.weaponType)) {
+          const expSpec = getHeroExplosiveMagicSpec(active);
+          if (expSpec && expSpec.maxRadius > 0) {
+            for (const hx of getSpellAffectedHexes({ q: hoveredEnemy.q, r: hoveredEnemy.r }, expSpec.maxRadius)) {
+              rangedPreviewSet.add(hexKey(hx.q, hx.r));
+            }
+          }
+        }
+      }
     }
   }
 
@@ -1231,6 +1272,14 @@ export function renderBattleCanvas(
         ctx.fill();
       }
 
+      if (magicAoePreviewSet.has(key)) {
+        ctx.fillStyle = `${magicColor}44`;
+        ctx.fill();
+      } else if (magicSummonHexSet.has(key)) {
+        ctx.fillStyle = isHover ? `${magicColor}55` : `${magicColor}1e`;
+        ctx.fill();
+      }
+
       if (previewStance === 'melee') {
         if (previewMeleeReach.has(key)) {
           ctx.fillStyle = 'rgba(248, 206, 98, 0.24)';
@@ -1253,6 +1302,14 @@ export function renderBattleCanvas(
       if (hoverApproachKey === key) {
         ctx.strokeStyle = 'rgba(255, 236, 146, 0.98)';
         ctx.lineWidth = 2.6;
+        ctx.stroke();
+      } else if (magicAoePreviewSet.has(key)) {
+        ctx.strokeStyle = magicColor;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      } else if (magicSummonHexSet.has(key) && isHover) {
+        ctx.strokeStyle = magicColor;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
       } else if (rangedPreviewSet.has(key)) {
         ctx.strokeStyle = 'rgba(255, 224, 128, 0.95)';
@@ -1315,12 +1372,13 @@ export function renderBattleCanvas(
         ? '#ffd9a0'
         : isHover ? '#fff0d6' : 'rgba(255, 118, 108, 0.88)';
     } else {
-      const beneficial = u.team === 'ally';
+      const resistHeal = Boolean(activeSpell?.element && Number(u.resists?.[activeSpell.element] ?? 0) > 100);
+      const beneficial = resistHeal || (activeSpell?.mode !== 'elemental_ray' && activeSpell?.mode !== 'elemental_aoe' && u.team === 'ally');
       ctx.fillStyle = beneficial
-        ? isHover ? 'rgba(98, 190, 255, 0.42)' : 'rgba(96, 178, 245, 0.22)'
+        ? isHover ? 'rgba(98, 226, 150, 0.42)' : 'rgba(96, 214, 145, 0.22)'
         : isHover ? 'rgba(212, 134, 255, 0.44)' : 'rgba(196, 122, 242, 0.24)';
       ctx.fill();
-      ctx.strokeStyle = beneficial ? '#b8e2ff' : '#e6bdff';
+      ctx.strokeStyle = beneficial ? '#9ff5be' : '#e6bdff';
     }
     ctx.lineWidth = isHover || previewTargetIds.has(u.id) ? 2.8 : 2;
     ctx.stroke();

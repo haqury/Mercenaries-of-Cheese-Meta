@@ -3002,7 +3002,7 @@ export function resolveHeroWeaponSpriteKey(unit) {
   if (wt === 'axe') return 'hero_axe';
   if (wt === 'dagger') return 'hero_dagger';
   if (wt === 'bow') return 'archer';
-  if (wt === 'staff') return unit?.role === 'buffer' ? 'buffer' : 'healer';
+  if (wt === 'staff' || wt === 'wand') return unit?.role === 'buffer' ? 'buffer' : 'healer';
   if (wt === 'horse') return 'hero_mount_horse';
   if (wt === 'wolf') return 'hero_mount_wolf';
   if (wt === 'bear') return 'hero_mount_bear';

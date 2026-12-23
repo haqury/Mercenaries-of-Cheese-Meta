@@ -13,9 +13,10 @@ import {
   getCastleUnitIds,
   getCreatureSpecMeta,
   getCreatureTemplate,
+  getCreatureTypeMeta,
   getStackSizeLabel,
 } from '../logic/constants.js';
-import { calcHeroPower, calcSquadPower, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
+import { calcHeroPower, calcSquadPower, getHeroCreatureType, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
 import { formatItemStats } from '../logic/items.js';
 import { formatEnemyGroupComposition, getCalendarDate, getEnemyThreatInfo } from '../logic/mapGen.js';
 import {
@@ -49,7 +50,11 @@ import {
   COMBAT_SKILL_CATALOG,
   GLOBAL_SKILL_CATALOG,
   GLOBAL_SKILL_IDS,
+  MAGIC_PASSIVE_CATALOG,
+  MAGIC_PASSIVE_IDS,
   MELEE_DEBUFF_MODES,
+  RACE_CATALOG,
+  RACE_IDS,
   RANGED_MODES,
   SPELL_CATALOG,
   SPELL_IDS,
@@ -71,7 +76,7 @@ import {
   normalizeHeroVisualEquipment,
   resolveDollSlotForItem,
 } from '../state.js';
-import { esc } from './dom.js';
+import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderConsumableIconSvg, renderItemIconSvg } from './gearIcons.js';
 import { DOLL_SLOTS, describeSlotValue } from './heroView.js';
 import { bindPerkDrawerEvents, renderPerkDrawerHtml } from './perkPanel.js';
@@ -278,15 +283,19 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
     `;
   };
 
+  const heroTypeMeta = getHeroCreatureType(selHero);
   return `
     <div class="homm-pane-head">
       <div>
         <strong class="gold" style="font-size:15px;">${esc(selHero.name)}</strong>
-        <span class="muted tabular" style="font-size:11.5px;margin-left:6px;">ур. ${selHero.level} · <span style="color:${esc(role.color)};">${esc(role.name)}</span> · Сила ${hPower}</span>
+        <span class="muted tabular" style="font-size:11.5px;margin-left:6px;">ур. ${selHero.level} · <span style="color:${esc(role.color)};">${esc(role.name)}</span> · ${renderTypeBadgeHtml(heroTypeMeta)} · Сила ${hPower}</span>
       </div>
       <span class="tabular soft" style="font-size:11.5px;">ОЗ ${hpNow}/${stats.hp} · MP ${mpNow}/${stats.mp}</span>
     </div>
     <div class="xp-bar" style="margin-bottom:4px;flex-shrink:0;"><div style="width:${xpPct}%;"></div></div>
+    <div style="margin-bottom:5px;padding:3px 7px;border-radius:4px;background:rgba(16,18,16,0.5);border:1px solid rgba(212,184,122,0.16);flex-shrink:0;">
+      ${renderResistsRowHtml(stats.resists, { showLabel: false, compact: true })}
+    </div>
 
     <div class="homm-doll-stage">
       <div class="doll-col">
@@ -410,6 +419,7 @@ function renderSupportArtPaneHtml(selSupport, squadHeroes = []) {
         <canvas id="squad-modal-support-art" width="190" height="210" data-modal-support-art="${esc(selSupport.typeId)}"></canvas>
       </div>
       <div class="homm-support-tags">
+        ${renderTypeBadgeHtml(getCreatureTypeMeta(tpl))}
         <span class="homm-tag">${esc(tpl.role || 'существо')}</span>
         ${specRank > 0 ? `<span class="homm-tag gold">Спец. ур. ${specRank} (+${specPct}%)</span>` : ''}
         ${selSupport.fromReserve ? `<span class="homm-tag emerald">Из резерва</span>` : ''}
@@ -550,14 +560,22 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
   const cost = getPerkUpgradeCost(hero, branchId);
   const canClick = (hero.perkPoints || 0) >= cost && !locked;
   const rankTag = tierRank || req.tierRank;
-  const reqBadge = locked
-    ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}</span>`
-    : '';
-  const tierBadge = rankTag
-    ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
-    : '';
+  const isRace = branchId.startsWith('race:');
+  const reqBadge = req.alreadyTaken
+    ? `<span class="prog-tier-tag" style="color:${esc(accentColor || '#6ec495')};">Выбрана</span>`
+    : req.blockedByRace
+      ? `<span class="prog-req-badge">Только 1 раса</span>`
+      : locked
+        ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}</span>`
+        : '';
+  const tierBadge = isRace
+    ? `<span class="prog-tier-tag">Раса</span>`
+    : rankTag
+      ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
+      : '';
+  const lockTitle = req.reason || `Требуется уровень героя ≥ ${req.requiredLevel}`;
   return `
-    <div class="prog-row homm-prog-row ${locked ? 'locked' : ''}">
+    <div class="prog-row homm-prog-row ${locked && !req.alreadyTaken ? 'locked' : ''}">
       <div class="prog-row-info">
         <div class="prog-row-title">
           <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
@@ -565,7 +583,7 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
             ${tierBadge}
             ${reqBadge}
           </span>
-          <strong class="tabular ${rank > 0 ? 'gold' : 'muted'}">Ур. ${rank}</strong>
+          <strong class="tabular ${rank > 0 ? (isRace ? 'emerald' : 'gold') : 'muted'}">${isRace ? (rank > 0 ? 'Активна' : '0/1') : `Ур. ${rank}`}</strong>
         </div>
         <div class="prog-row-sub">${esc(desc)}</div>
       </div>
@@ -574,8 +592,8 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
         class="btn-sm perk-plus ${canClick ? 'btn-primary' : ''}"
         data-modal-invest-perk="${esc(hero.id)}:${esc(branchId)}"
         ${canClick ? '' : 'disabled'}
-        title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : `Повысить за ${cost} оч. развития`}"
-      >${cost > 1 ? `+${cost}` : '+'}</button>
+        title="${locked ? esc(lockTitle) : `Повысить за ${cost} оч. развития`}"
+      >${req.alreadyTaken ? '✓' : cost > 1 ? `+${cost}` : '+'}</button>
     </div>
   `;
 }
@@ -589,6 +607,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
   const adjacent = getAdjacentSquads(exp, squad);
   const isAct = exp.activeSquadId === squad.id;
   const showUnavailable = app.showUnavailableMapSkills !== false;
+  const statsOpen = app.mapHeroStatsOpen !== false;
 
   // Определяем выбранного юнита в модалке (герой или существо)
   let selected = app.squadModalSelected;
@@ -625,7 +644,17 @@ function renderSquadMenuModalHtml(exp, squad, app) {
     const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
     const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
+    const chosenRaceId = p.raceId && RACE_CATALOG[p.raceId] ? p.raceId : null;
     const skillRowsHtml = [
+      ...RACE_IDS.map((id) => {
+        const r = RACE_CATALOG[id];
+        const isChosen = chosenRaceId === id;
+        return renderHeroProgRow(
+          selHero,
+          { branchId: `race:${id}`, title: `Раса: ${r.name}`, desc: r.desc, rank: isChosen ? 1 : 0, accentColor: r.color, tierRank: 1 },
+          showUnavailable
+        );
+      }),
       ...meleeCombatSkills.map((sk) =>
         renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
       ),
@@ -639,6 +668,15 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const sz = getRangedAreaSize(m);
         const areaNote = getRangedModeBase(m) === 'line' ? `линия ${sz} г.` : `радиус ${sz} г.`;
         return renderHeroProgRow(selHero, { branchId: `ranged:${m.id}`, title: m.name, desc: `${m.desc} (${areaNote})`, rank: p.rangedSkills?.[m.id] || 0, tierRank: m.tierRank || 1 }, showUnavailable);
+      }),
+      ...MAGIC_PASSIVE_IDS.map((id) => {
+        const mp = MAGIC_PASSIVE_CATALOG[id];
+        const lv = p.magicPassives?.[id] || 0;
+        const note =
+          id === 'magic_attack'
+            ? lv > 0 ? `дальн. ${lv} г.` : 'посох/жезл'
+            : `R${mp.blastRadius}, +${lv * 5}%`;
+        return renderHeroProgRow(selHero, { branchId: `magicPassive:${mp.id}`, title: mp.name, desc: `${mp.desc} (${note})`, rank: lv, accentColor: mp.color, tierRank: mp.tierRank || 1 }, showUnavailable);
       }),
       ...SPELL_IDS.map((id) => {
         const sp = SPELL_CATALOG[id];
@@ -690,35 +728,54 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         </button>
       </div>
 
-      <div class="homm-sec-label">Характеристики</div>
-      <div class="homm-stats-grid">
-        ${INVESTABLE_STATS.map((st) => {
-          const val = stats[st.id];
-          const inv = selHero.bonusStats?.[st.id] || 0;
-          return `
-            <div class="homm-stat-cell">
-              <div style="min-width:0;">
-                <div class="homm-stat-top">
-                  <span>${esc(st.name)}</span>
-                  <strong class="gold tabular">${val}</strong>
-                </div>
-                <div class="homm-stat-sub">${esc(st.desc)}${inv > 0 ? ` · +${inv}` : ''}</div>
-              </div>
-              <button
-                type="button"
-                class="btn-sm perk-plus ${pts > 0 ? 'btn-primary' : ''}"
-                data-modal-invest-stat="${esc(selHero.id)}:${esc(st.id)}"
-                ${pts > 0 ? '' : 'disabled'}
-                title="Вложить 1 очко развития"
-              >+</button>
-            </div>
-          `;
-        }).join('')}
-      </div>
+      <div class="homm-right-scroll scroll-y">
+        <button type="button" class="homm-sec-toggle" data-action="toggle-map-stats" aria-expanded="${statsOpen ? 'true' : 'false'}">
+          <span>${statsOpen ? '▾' : '▸'} Характеристики</span>
+          <span class="homm-sec-meta">${statsOpen ? 'Свернуть' : 'Развернуть'}</span>
+        </button>
+        ${
+          statsOpen
+            ? `<div class="homm-stats-grid">
+                ${INVESTABLE_STATS.map((st) => {
+                  const val = stats[st.id];
+                  const inv = selHero.bonusStats?.[st.id] || 0;
+                  const displayVal = st.isResist ? `${val}%${val > 200 ? '↑' : ''}` : val;
+                  const valCls = st.isResist
+                    ? val > 100
+                      ? 'emerald'
+                      : val === 100
+                        ? 'sapphire'
+                        : val < 0
+                          ? 'crimson'
+                          : 'gold'
+                    : 'gold';
+                  return `
+                    <div class="homm-stat-cell">
+                      <div style="min-width:0;">
+                        <div class="homm-stat-top">
+                          <span>${esc(st.name)}</span>
+                          <strong class="${valCls} tabular">${displayVal}</strong>
+                        </div>
+                        <div class="homm-stat-sub">${esc(st.desc)}${inv > 0 ? ` · +${inv}` : ''}</div>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn-sm perk-plus ${pts > 0 ? 'btn-primary' : ''}"
+                        data-modal-invest-stat="${esc(selHero.id)}:${esc(st.id)}"
+                        ${pts > 0 ? '' : 'disabled'}
+                        title="Вложить 1 очко развития"
+                      >+</button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>`
+            : ''
+        }
 
-      <div class="homm-sec-label" style="margin-top:8px;">Способности, магия и специализации</div>
-      <div class="homm-skills-list scroll-y">
-        ${skillRowsHtml || `<div class="muted" style="font-size:12px;padding:12px;text-align:center;">Изученных навыков пока нет. Нажмите «Показать все».</div>`}
+        <div class="homm-sec-label" style="margin-top:8px;">Способности, магия и специализации</div>
+        <div class="homm-skills-list">
+          ${skillRowsHtml || `<div class="muted" style="font-size:12px;padding:12px;text-align:center;">Изученных навыков пока нет. Нажмите «Показать все».</div>`}
+        </div>
       </div>
     `;
   } else if (selSupport) {
@@ -751,6 +808,10 @@ function renderSquadMenuModalHtml(exp, squad, app) {
                Бонус специализации зависит от уровня героя и не стакается между героями в отряде.
              </div>`
       }
+      <div class="homm-sec-label" style="margin-top:10px;">Сопротивление стихиям</div>
+      <div style="padding:5px 8px;border-radius:4px;background:rgba(16,12,8,0.62);border:1px solid rgba(202,158,76,0.28);">
+        ${renderResistsRowHtml(tpl.resists, { showLabel: true })}
+      </div>
       <div class="homm-sec-label" style="margin-top:12px;">Умение и аура</div>
       <div class="action-card" style="background:rgba(16,12,8,0.72);border-color:rgba(202,158,76,0.38);">
         <strong style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.skillName || 'Без активного умения')}</strong>
@@ -1081,8 +1142,12 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
             <strong style="color:${esc(tpl.color || '#f2ca6b')};">${esc(d.name)}</strong>
             <span class="castle-lv-badge tabular">${d.built ? `Ур. ${d.level || 1}/${d.maxLevel || 3}` : 'Не постр.'}</span>
           </div>
-          <div class="soft" style="font-size:12px;">${esc(tpl.name)}</div>
+          <div class="soft" style="font-size:12px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span>${esc(tpl.name)}</span>
+            ${renderTypeBadgeHtml(getCreatureTypeMeta(tpl))}
+          </div>
           <div class="muted tabular" style="font-size:11px;">Цена: <strong class="gold">${unitCost}з</strong> · Прирост: <strong>+${d.weeklyGrowth}/нед.</strong></div>
+          <div style="margin-top:3px;">${renderResistsRowHtml(tpl.resists, { showLabel: false, compact: true })}</div>
         </div>
       </div>
 
@@ -2327,6 +2392,9 @@ export function renderMapView(container, app, actions) {
   });
   container.querySelector('[data-action="toggle-map-unavailable"]')?.addEventListener('click', () => {
     actions.toggleUnavailableMapSkills();
+  });
+  container.querySelector('[data-action="toggle-map-stats"]')?.addEventListener('click', () => {
+    actions.toggleMapHeroStats?.();
   });
   container.querySelectorAll('[data-modal-invest-stat]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -147,6 +147,69 @@ export const SHOP_REFRESH_PRICE = 35;
 
 export const STORAGE_KEY = 'citadel_extraction_tactics_v1';
 
+export const ELEMENTS = {
+  water: { id: 'water', name: 'Вода', short: 'Вод', color: '#4ea8f0' },
+  earth: { id: 'earth', name: 'Земля', short: 'Зем', color: '#c2a06b' },
+  air: { id: 'air', name: 'Воздух', short: 'Воз', color: '#a3ebff' },
+  fire: { id: 'fire', name: 'Огонь', short: 'Огн', color: '#ff8a42' },
+  light: { id: 'light', name: 'Свет', short: 'Свт', color: '#ffec99' },
+  dark: { id: 'dark', name: 'Тьма', short: 'Тьм', color: '#a97be8' },
+};
+export const ELEMENT_IDS = ['water', 'earth', 'air', 'fire', 'light', 'dark'];
+
+export const CREATURE_TYPES = {
+  living: { id: 'living', name: 'Живое', short: 'Живое', color: '#ffec99', baseResistElement: 'light', baseResistPct: 200, desc: 'Базово +200% к сопротивлению свету.' },
+  undead: { id: 'undead', name: 'Нежить', short: 'Нежить', color: '#a97be8', baseResistElement: 'dark', baseResistPct: 200, desc: 'Базово +200% к сопротивлению тьме.' },
+  water: { id: 'water', name: 'Дитя воды', short: 'Вода', color: '#4ea8f0', baseResistElement: 'water', baseResistPct: 200, desc: 'Базово +200% к сопротивлению воде.' },
+  earth: { id: 'earth', name: 'Дитя земли', short: 'Земля', color: '#c2a06b', baseResistElement: 'earth', baseResistPct: 200, desc: 'Базово +200% к сопротивлению земле.' },
+  air: { id: 'air', name: 'Дитя воздуха', short: 'Воздух', color: '#a3ebff', baseResistElement: 'air', baseResistPct: 200, desc: 'Базово +200% к сопротивлению воздуху.' },
+  fire: { id: 'fire', name: 'Дитя огня', short: 'Огонь', color: '#ff8a42', baseResistElement: 'fire', baseResistPct: 200, desc: 'Базово +200% к сопротивлению огню.' },
+  light: { id: 'light', name: 'Дитя света', short: 'Свет', color: '#fff3ad', baseResistElement: 'light', baseResistPct: 200, desc: 'Базово +200% к сопротивлению свету.' },
+  dark: { id: 'dark', name: 'Дитя тьмы', short: 'Тьма', color: '#c084fc', baseResistElement: 'dark', baseResistPct: 200, desc: 'Базово +200% к сопротивлению тьме.' },
+};
+export const CREATURE_TYPE_IDS = Object.keys(CREATURE_TYPES);
+
+export function getCreatureTypeMeta(tplOrTypeId) {
+  if (!tplOrTypeId) return CREATURE_TYPES.living;
+  if (typeof tplOrTypeId === 'string') {
+    return CREATURE_TYPES[tplOrTypeId] || CREATURE_TYPES.living;
+  }
+  const tpl = tplOrTypeId;
+  if (tpl.creatureType && CREATURE_TYPES[tpl.creatureType]) {
+    return CREATURE_TYPES[tpl.creatureType];
+  }
+  if (tpl.faction === 'undead' || tpl.id === 'skeleton' || tpl.id === 'lich_archon' || tpl.id === 'dark_knight' || tpl.enemyTypeId === 'skeleton' || tpl.enemyTypeId === 'lich_archon' || tpl.enemyTypeId === 'dark_knight') {
+    return CREATURE_TYPES.undead;
+  }
+  if (tpl.element && CREATURE_TYPES[tpl.element]) {
+    return CREATURE_TYPES[tpl.element];
+  }
+  return CREATURE_TYPES.living;
+}
+
+export function createZeroResists() {
+  return { water: 0, earth: 0, air: 0, fire: 0, light: 0, dark: 0 };
+}
+
+export function getDefaultCreatureResists(tpl) {
+  const res = createZeroResists();
+  if (!tpl) {
+    res.light = 200;
+    return res;
+  }
+  if (tpl.resists && typeof tpl.resists === 'object') {
+    for (const id of ELEMENT_IDS) {
+      if (typeof tpl.resists[id] === 'number' && Number.isFinite(tpl.resists[id])) {
+        res[id] = Math.max(-100, Math.round(tpl.resists[id]));
+      }
+    }
+    return res;
+  }
+  const typeMeta = getCreatureTypeMeta(tpl);
+  res[typeMeta.baseResistElement] = typeMeta.baseResistPct;
+  return res;
+}
+
 // Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
 export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10, healBonus: 0 };
 export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 1.8, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2, healBonus: 0 };
@@ -233,7 +296,6 @@ export const ITEM_SLOTS = {
   boots: { id: 'boots', name: 'Обувь' },
   gloves: { id: 'gloves', name: 'Перчатки' },
   consumable: { id: 'consumable', name: 'Расходник' },
-  trinket: { id: 'trinket', name: 'Артефакт' },
 };
 
 export const STAT_LABELS = {
@@ -246,6 +308,18 @@ export const STAT_LABELS = {
   spd: { label: 'СКР', full: 'Скорость' },
   healBonus: { label: 'ЛЕЧ', full: 'Бонус лечения' },
   moveRange: { label: 'ХОД', full: 'Дальность хода' },
+  dmg_water: { label: 'Ур. вода', full: 'Урон водой', suffix: '%' },
+  dmg_earth: { label: 'Ур. земля', full: 'Урон землёй', suffix: '%' },
+  dmg_air: { label: 'Ур. воздух', full: 'Урон воздухом', suffix: '%' },
+  dmg_fire: { label: 'Ур. огонь', full: 'Урон огнём', suffix: '%' },
+  dmg_light: { label: 'Ур. свет', full: 'Урон светом', suffix: '%' },
+  dmg_dark: { label: 'Ур. тьма', full: 'Урон тьмой', suffix: '%' },
+  res_water: { label: 'Сопр. вода', full: 'Сопротивление воде', suffix: '%' },
+  res_earth: { label: 'Сопр. земля', full: 'Сопротивление земле', suffix: '%' },
+  res_air: { label: 'Сопр. воздух', full: 'Сопротивление воздуху', suffix: '%' },
+  res_fire: { label: 'Сопр. огонь', full: 'Сопротивление огню', suffix: '%' },
+  res_light: { label: 'Сопр. свет', full: 'Сопротивление свету', suffix: '%' },
+  res_dark: { label: 'Сопр. тьма', full: 'Сопротивление тьме', suffix: '%' },
 };
 
 export const INVESTABLE_STATS = [
@@ -255,6 +329,12 @@ export const INVESTABLE_STATS = [
   { id: 'ranged', name: 'Стрельба', desc: '+2 к урону лука', perPoint: 2 },
   { id: 'mag', name: 'Сила магии', desc: '+2 к заклинаниям и лечению', perPoint: 2 },
   { id: 'mp', name: 'MP', desc: '+12 к запасу маны для магии и аур', perPoint: 12 },
+  { id: 'res_water', name: 'Сопр. воде', desc: '+10% к сопр. воде (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'water' },
+  { id: 'res_earth', name: 'Сопр. земле', desc: '+10% к сопр. земле (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'earth' },
+  { id: 'res_air', name: 'Сопр. воздуху', desc: '+10% к сопр. воздуху (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'air' },
+  { id: 'res_fire', name: 'Сопр. огню', desc: '+10% к сопр. огню (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'fire' },
+  { id: 'res_light', name: 'Сопр. свету', desc: '+10% к сопр. свету (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'light' },
+  { id: 'res_dark', name: 'Сопр. тьме', desc: '+10% к сопр. тьме (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'dark' },
 ];
 
 export const CONSUMABLE_TEMPLATES = {
@@ -328,6 +408,8 @@ export const CONSUMABLE_IDS = Object.keys(CONSUMABLE_TEMPLATES);
 export const SUPPORT_UNIT_TYPES = {
   banner_guard: {
     id: 'banner_guard',
+    creatureType: 'living',
+    resists: { water: 10, earth: 15, air: 0, fire: 0, light: 200, dark: -10 },
     name: 'Знаменосец',
     role: 'Пассивная аура (1 гекс)',
     tier: 2,
@@ -348,6 +430,8 @@ export const SUPPORT_UNIT_TYPES = {
   },
   hex_acolyte: {
     id: 'hex_acolyte',
+    creatureType: 'living',
+    resists: { water: 15, earth: 0, air: 10, fire: 0, light: 200, dark: 25 },
     name: 'Колдун дебафов',
     role: 'Ослабление брони и замедление',
     tier: 2,
@@ -369,6 +453,8 @@ export const SUPPORT_UNIT_TYPES = {
   archer_servant: {
     id: 'archer_servant',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 0, earth: 10, air: 15, fire: 0, light: 200, dark: 0 },
     name: 'Стрелок',
     role: 'Дальний обстрел врагов',
     tier: 2,
@@ -386,6 +472,8 @@ export const SUPPORT_UNIT_TYPES = {
   },
   iron_squire: {
     id: 'iron_squire',
+    creatureType: 'living',
+    resists: { water: 10, earth: 25, air: 0, fire: 15, light: 200, dark: -10 },
     name: 'Страж',
     role: 'Щитовая аура строя',
     tier: 2,
@@ -405,6 +493,8 @@ export const SUPPORT_UNIT_TYPES = {
   },
   war_bard: {
     id: 'war_bard',
+    creatureType: 'living',
+    resists: { water: 10, earth: 0, air: 20, fire: 10, light: 200, dark: 0 },
     name: 'Боевой бард',
     role: 'Ускорение и бодрость',
     tier: 2,
@@ -427,6 +517,8 @@ export const SUPPORT_UNIT_TYPES = {
   militia: {
     id: 'militia',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 0, earth: 10, air: 0, fire: 0, light: 200, dark: -10 },
     name: 'Ополченец',
     short: 'ОПЛ',
     role: 'Лёгкая пехота замка',
@@ -447,6 +539,8 @@ export const SUPPORT_UNIT_TYPES = {
   royal_griffin: {
     id: 'royal_griffin',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 0, earth: -10, air: 30, fire: 10, light: 200, dark: 0 },
     name: 'Королевский грифон',
     short: 'ГРФ',
     role: 'Быстрый штурмовик',
@@ -467,6 +561,8 @@ export const SUPPORT_UNIT_TYPES = {
   swordsman: {
     id: 'swordsman',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 10, earth: 20, air: 0, fire: 15, light: 200, dark: -10 },
     name: 'Мечник-ветеран',
     short: 'МЧН',
     role: 'Тяжёлый строй пехоты',
@@ -488,6 +584,8 @@ export const SUPPORT_UNIT_TYPES = {
   chaplain: {
     id: 'chaplain',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 15, earth: 10, air: 10, fire: 10, light: 200, dark: 20 },
     name: 'Капеллан',
     short: 'КПЛ',
     role: 'Дальняя поддержка и свет',
@@ -512,6 +610,8 @@ export const SUPPORT_UNIT_TYPES = {
   paladin: {
     id: 'paladin',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 15, earth: 20, air: 10, fire: 20, light: 200, dark: 15 },
     name: 'Паладин',
     short: 'ПЛД',
     role: 'Ударная кавалерия',
@@ -532,6 +632,8 @@ export const SUPPORT_UNIT_TYPES = {
   archangel: {
     id: 'archangel',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 20, earth: 20, air: 35, fire: 30, light: 200, dark: 25 },
     name: 'Архангел',
     short: 'АРХ',
     role: 'Крылатый защитник зари',
@@ -556,6 +658,8 @@ export const SUPPORT_UNIT_TYPES = {
   seraph: {
     id: 'seraph',
     faction: 'human',
+    creatureType: 'living',
+    resists: { water: 30, earth: 30, air: 40, fire: 45, light: 200, dark: 35 },
     name: 'Серафим',
     short: 'СРФ',
     role: 'Верховный воин света',
@@ -580,6 +684,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_skeleton: {
     id: 'ud_skeleton',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 20, earth: 10, air: 10, fire: -15, light: -25, dark: 200 },
     name: 'Скелет',
     short: 'СКЛ',
     role: 'Костяная пехота',
@@ -600,6 +706,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_zombie: {
     id: 'ud_zombie',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 25, earth: 20, air: 0, fire: -25, light: -25, dark: 200 },
     name: 'Зомби',
     short: 'ЗМБ',
     role: 'Стойкий мертвец',
@@ -622,6 +730,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_wraith: {
     id: 'ud_wraith',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 30, earth: 20, air: 40, fire: 0, light: -20, dark: 200 },
     name: 'Призрак',
     short: 'ПРЗ',
     role: 'Быстрый дух ночи',
@@ -644,6 +754,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_vampire: {
     id: 'ud_vampire',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 15, earth: 10, air: 25, fire: -10, light: -30, dark: 200 },
     name: 'Вампир-лорд',
     short: 'ВМП',
     role: 'Ночной хищник',
@@ -664,6 +776,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_lich: {
     id: 'ud_lich',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 35, earth: 15, air: 15, fire: -10, light: -20, dark: 200 },
     name: 'Лич',
     short: 'ЛИЧ',
     role: 'Дальний некромант',
@@ -687,6 +801,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_dread_knight: {
     id: 'ud_dread_knight',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 25, earth: 30, air: 10, fire: 10, light: -20, dark: 200 },
     name: 'Рыцарь смерти',
     short: 'РСМ',
     role: 'Тёмный всадник',
@@ -707,6 +823,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_bone_dragon: {
     id: 'ud_bone_dragon',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 30, earth: 35, air: 20, fire: -10, light: -15, dark: 200 },
     name: 'Костяной дракон',
     short: 'КДР',
     role: 'Ужас некрополя',
@@ -729,6 +847,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_reaper: {
     id: 'ud_reaper',
     faction: 'undead',
+    creatureType: 'undead',
+    resists: { water: 35, earth: 25, air: 30, fire: 20, light: -15, dark: 200 },
     name: 'Архилич-жнец',
     short: 'АРЖ',
     role: 'Верховный жнец смерти',
@@ -753,6 +873,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_pixie: {
     id: 'el_pixie',
     faction: 'elemental',
+    element: 'light',
+    creatureType: 'light',
+    resists: { water: 15, earth: 0, air: 25, fire: -10, light: 200, dark: -15 },
     name: 'Фея',
     short: 'ФЕЯ',
     role: 'Быстрая крылатая искорка',
@@ -773,9 +896,13 @@ export const SUPPORT_UNIT_TYPES = {
   el_air: {
     id: 'el_air',
     faction: 'elemental',
+    element: 'air',
+    creatureType: 'air',
+    resists: { water: 15, earth: -20, air: 200, fire: 10, light: 20, dark: 0 },
+    attackMode: 'ranged',
     name: 'Элементаль воздуха',
     short: 'ЭЛВ',
-    role: 'Стремительный вихрь',
+    role: 'Стрелок вихря',
     tier: 2,
     cost: 70,
     color: '#a3ebff',
@@ -783,7 +910,7 @@ export const SUPPORT_UNIT_TYPES = {
     atk: 11,
     def: 7,
     spd: 13,
-    range: 1,
+    range: 5,
     moveRange: 6,
     skillType: 'debuff_enemy',
     skillName: 'Шквальный порыв',
@@ -795,6 +922,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_water: {
     id: 'el_water',
     faction: 'elemental',
+    element: 'water',
+    creatureType: 'water',
+    resists: { water: 200, earth: 20, air: -15, fire: 35, light: 10, dark: 0 },
     name: 'Элементаль воды',
     short: 'ЭВО',
     role: 'Водяной стрелок и лекарь',
@@ -818,6 +948,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_earth: {
     id: 'el_earth',
     faction: 'elemental',
+    element: 'earth',
+    creatureType: 'earth',
+    resists: { water: 15, earth: 200, air: -15, fire: 25, light: 0, dark: 10 },
     name: 'Элементаль земли',
     short: 'ЭЗМ',
     role: 'Каменный бастион',
@@ -839,6 +972,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_fire: {
     id: 'el_fire',
     faction: 'elemental',
+    element: 'fire',
+    creatureType: 'fire',
+    resists: { water: -25, earth: 15, air: 20, fire: 200, light: 15, dark: 0 },
     name: 'Элементаль огня',
     short: 'ЭОГ',
     role: 'Пылающий боец стихии',
@@ -860,6 +996,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_energy: {
     id: 'el_energy',
     faction: 'elemental',
+    element: 'light',
+    creatureType: 'light',
+    resists: { water: 20, earth: 10, air: 35, fire: 20, light: 200, dark: -15 },
     name: 'Элементаль энергии',
     short: 'ЭЭН',
     role: 'Дальний разряд арканы',
@@ -881,6 +1020,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_storm: {
     id: 'el_storm',
     faction: 'elemental',
+    element: 'air',
+    creatureType: 'air',
+    resists: { water: 35, earth: -15, air: 200, fire: 20, light: 30, dark: 10 },
     name: 'Элементаль бури',
     short: 'ЭБР',
     role: 'Грозовой великан',
@@ -904,6 +1046,9 @@ export const SUPPORT_UNIT_TYPES = {
   el_phoenix: {
     id: 'el_phoenix',
     faction: 'elemental',
+    element: 'fire',
+    creatureType: 'fire',
+    resists: { water: -20, earth: 15, air: 35, fire: 200, light: 45, dark: 10 },
     name: 'Феникс',
     short: 'ФНК',
     role: 'Бессмертная птица пламени',
@@ -1319,8 +1464,12 @@ export const HERO_STAT_PRESETS = [
 ];
 
 export const STARTING_ABILITY_CHOICES = [
-  { id: 'spell:fireball', group: 'Заклинание', name: 'Искра огня', desc: 'Ударная магия от Силы магии (12 MP). На новых уровнях открываются более сильные формы.' },
-  { id: 'spell:healing_light', group: 'Заклинание', name: 'Касание света', desc: 'Восстановление HP союзнику от Силы магии (12 MP).' },
+  { id: 'spell:healing_light', group: 'Заклинание', name: 'Луч света', desc: 'Ранг 1 (Свет, 8 MP). Лечит живых существ (200% сопр. свету) и наносит урон нежити.' },
+  { id: 'spell:ray_water', group: 'Заклинание', name: 'Луч воды', desc: 'Ранг 1 (Вода, 8 MP). Урон стихией воды (лечит при сопротивлении >100%).' },
+  { id: 'spell:ray_earth', group: 'Заклинание', name: 'Луч земли', desc: 'Ранг 1 (Земля, 8 MP). Урон стихией земли (лечит при сопротивлении >100%).' },
+  { id: 'spell:ray_air', group: 'Заклинание', name: 'Луч воздуха', desc: 'Ранг 1 (Воздух, 8 MP). Урон стихией воздуха (лечит при сопротивлении >100%).' },
+  { id: 'spell:ray_fire', group: 'Заклинание', name: 'Луч огня', desc: 'Ранг 1 (Огонь, 8 MP). Урон стихией огня (лечит при сопротивлении >100%).' },
+  { id: 'spell:ray_dark', group: 'Заклинание', name: 'Луч тьмы', desc: 'Ранг 1 (Тьма, 8 MP). Наносит урон живым и лечит нежить (200% сопр. тьме).' },
   { id: 'spell:war_cry', group: 'Заклинание', name: 'Ободрение', desc: 'Баф +АТК и +ЗАЩ союзнику (12 MP, 25% XP).' },
   { id: 'spell:weakness_curse', group: 'Заклинание', name: 'Сглаз', desc: 'Дебаф врагу: -ЗАЩ, -АТК, -СКР (12 MP).' },
   { id: 'melee:armor_crack', group: 'Ближний бой', name: 'Раскол брони', desc: 'Ближний удар снижает защиту цели.' },
@@ -1436,17 +1585,17 @@ export const ENEMY_GROUPS = [
 ];
 
 export const ENEMY_TEMPLATES = {
-  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, cost: 30, isCreature: true, hp: 20, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
-  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, cost: 40, isCreature: true, hp: 26, atk: 7, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 19 },
-  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, cost: 40, isCreature: true, hp: 28, atk: 6, def: 7, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 19 },
-  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, cost: 65, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
-  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, cost: 85, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
-  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, cost: 70, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
-  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, cost: 140, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
-  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, cost: 175, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
-  elder_dragon: { id: 'elder_dragon', name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, cost: 850, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
-  lich_archon: { id: 'lich_archon', name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, cost: 800, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
-  void_behemoth: { id: 'void_behemoth', name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, cost: 1100, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },
+  goblin: { id: 'goblin', creatureType: 'living', resists: { water: 0, earth: 10, air: 5, fire: -10, light: 200, dark: -10 }, name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, cost: 30, isCreature: true, hp: 20, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
+  wolf: { id: 'wolf', creatureType: 'living', resists: { water: 10, earth: 10, air: 15, fire: -15, light: 200, dark: 0 }, name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, cost: 40, isCreature: true, hp: 26, atk: 7, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 19 },
+  skeleton: { id: 'skeleton', creatureType: 'undead', faction: 'undead', resists: { water: 20, earth: 10, air: 10, fire: -15, light: -25, dark: 200 }, name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, cost: 40, isCreature: true, hp: 28, atk: 6, def: 7, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 19 },
+  bandit: { id: 'bandit', creatureType: 'living', resists: { water: 5, earth: 10, air: 5, fire: 0, light: 200, dark: -5 }, name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, cost: 65, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
+  orc: { id: 'orc', creatureType: 'living', resists: { water: 0, earth: 20, air: 0, fire: 15, light: 200, dark: 0 }, name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, cost: 85, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
+  cultist: { id: 'cultist', creatureType: 'living', resists: { water: 10, earth: 0, air: 10, fire: 15, light: 200, dark: 40 }, name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, cost: 70, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
+  dark_knight: { id: 'dark_knight', creatureType: 'undead', faction: 'undead', resists: { water: 20, earth: 25, air: 10, fire: 15, light: -20, dark: 200 }, name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, cost: 140, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
+  captain: { id: 'captain', creatureType: 'living', resists: { water: 15, earth: 20, air: 10, fire: 15, light: 200, dark: 10 }, name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, cost: 175, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
+  elder_dragon: { id: 'elder_dragon', creatureType: 'fire', element: 'fire', resists: { water: -15, earth: 35, air: 25, fire: 200, light: 25, dark: 20 }, name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, cost: 850, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
+  lich_archon: { id: 'lich_archon', creatureType: 'undead', faction: 'undead', resists: { water: 40, earth: 20, air: 25, fire: 0, light: -15, dark: 200 }, name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, cost: 800, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
+  void_behemoth: { id: 'void_behemoth', creatureType: 'dark', element: 'dark', resists: { water: 25, earth: 40, air: 20, fire: 25, light: -20, dark: 200 }, name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, cost: 1100, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },
 };
 
 export const MONSTER_TARGET_IDS = ['elder_dragon', 'lich_archon', 'void_behemoth'];
@@ -1563,10 +1712,13 @@ export function getCreatureTemplate(creatureId) {
   if (SUPPORT_UNIT_TYPES[creatureId]) {
     const tpl = SUPPORT_UNIT_TYPES[creatureId];
     const tier = Math.max(1, Math.floor(Number(tpl.tier || 2)));
+    const typeMeta = getCreatureTypeMeta(tpl);
     return {
       ...tpl,
       tier,
       mag: tpl.mag || 0,
+      creatureType: typeMeta.id,
+      resists: getDefaultCreatureResists(tpl),
       requiredHeroLevel: calcSpecRequiredHeroLevel(tier),
       enemyTypeId: null,
     };
@@ -1575,9 +1727,14 @@ export function getCreatureTemplate(creatureId) {
   const enemyTpl = ENEMY_TEMPLATES[enemyId];
   if (enemyTpl) {
     const tier = Math.max(1, Math.floor(Number(enemyTpl.tier || 1)));
+    const typeMeta = getCreatureTypeMeta(enemyTpl);
     return {
       id: creatureId.startsWith('enemy_') ? creatureId : getCreatureSpecKeyForEnemy(enemyId),
       enemyTypeId: enemyId,
+      faction: enemyTpl.faction || null,
+      element: enemyTpl.element || null,
+      creatureType: typeMeta.id,
+      resists: getDefaultCreatureResists(enemyTpl),
       name: enemyTpl.name,
       short: enemyTpl.short,
       role: enemyTpl.isBossMonster ? 'Чудище' : enemyTpl.range > 1 ? 'Стрелок' : 'Боец',

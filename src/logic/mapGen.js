@@ -574,13 +574,49 @@ export function createExpedition(
       : 0;
   const totalCastlesToPlace = Math.max(sizeSpec.castles, prelimRivalCount > 0 ? 1 + prelimRivalCount : sizeSpec.castles);
 
-  // Замки (вход всегда в (pos.x, pos.y), расчищаем площадку 3×2 над воротами для 2.5D-башен)
+  // Замки (первичный замок всегда в зоне досягаемости героя в первый день!)
   const castlePositions = [];
   let primaryCastleId = null;
   for (let i = 0; i < totalCastlesToPlace; i++) {
-    const minX = Math.max(6, Math.floor(cols * (0.18 + (i / Math.max(1, sizeSpec.castles)) * 0.58)));
-    const maxX = Math.min(cols - 5, Math.max(minX + 4, Math.floor(cols * (0.3 + (i / Math.max(1, sizeSpec.castles)) * 0.58))));
-    const pos = pickPoint(Math.max(5, Math.floor(cols * 0.14)), minX, maxX);
+    let pos;
+    if (i === 0) {
+      // BASE_MOVE_POINTS = 15 (дорога 0.75/клетка, луг 1.0/клетка).
+      // Держим первичный замок в пределах 6–9 клеток от старта, чтобы гарантированно дойти в День 1.
+      const preferredOffsets = [
+        [7, 0], [8, 0], [6, 1], [6, -1], [7, 1], [7, -1],
+        [8, 1], [8, -1], [6, 2], [6, -2], [7, 2], [7, -2],
+        [5, 0], [9, 0], [5, 2], [5, -2],
+      ];
+      let found = null;
+      for (const [dx, dy] of preferredOffsets) {
+        const cx = Math.max(2, Math.min(cols - 3, start.x + dx));
+        const cy = Math.max(2, Math.min(rows - 3, start.y + dy));
+        if (cx === start.x && cy === start.y) continue;
+        if (cx === nearDwellPos.x && cy === nearDwellPos.y) continue;
+        if (cx === portal.x && cy === portal.y) continue;
+        if (tiles[cy]?.[cx]?.object) continue;
+        if (Math.hypot(cx - start.x, cy - start.y) < 4) continue;
+        found = { x: cx, y: cy };
+        break;
+      }
+      pos = found || {
+        x: Math.max(2, Math.min(cols - 3, start.x + 7)),
+        y: Math.max(2, Math.min(rows - 3, start.y)),
+      };
+      // Расчищаем прямой коридор от старта к первичному замку
+      const steps = Math.max(Math.abs(pos.x - start.x), Math.abs(pos.y - start.y), 1);
+      for (let s = 0; s <= steps; s++) {
+        const rx = Math.round(start.x + ((pos.x - start.x) * s) / steps);
+        const ry = Math.round(start.y + ((pos.y - start.y) * s) / steps);
+        if (rx >= 0 && ry >= 0 && rx < cols && ry < rows && !isPassable(tiles[ry][rx])) {
+          tiles[ry][rx].type = TILE_TYPES.GRASS;
+        }
+      }
+    } else {
+      const minX = Math.max(6, Math.floor(cols * (0.18 + (i / Math.max(1, sizeSpec.castles)) * 0.58)));
+      const maxX = Math.min(cols - 5, Math.max(minX + 4, Math.floor(cols * (0.3 + (i / Math.max(1, sizeSpec.castles)) * 0.58))));
+      pos = pickPoint(Math.max(5, Math.floor(cols * 0.14)), minX, maxX);
+    }
     castlePositions.push(pos);
     // Расчищаем землю под визуальный силуэт замка (2×2–3×2), оставляя проходимую дорогу прямо к воротам
     for (let dy = -1; dy <= 1; dy++) {
@@ -651,11 +687,29 @@ export function createExpedition(
   const roadSet = new Set();
   const roadPaths = [];
 
+  const findFreeNearTile = (bx, by) => {
+    const sx = Math.max(2, Math.min(cols - 3, bx));
+    const sy = Math.max(2, Math.min(rows - 3, by));
+    if (!tiles[sy][sx].object) return { x: sx, y: sy };
+    for (let r = 1; r <= 5; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const cx = sx + dx;
+          const cy = sy + dy;
+          if (cx >= 2 && cy >= 2 && cx < cols - 2 && cy < rows - 2 && !tiles[cy][cx].object) {
+            return { x: cx, y: cy };
+          }
+        }
+      }
+    }
+    return pickPoint(3);
+  };
+
   // Золотые рудники — один прямо рядом со стартом, остальные по регионам
   for (let i = 0; i < sizeSpec.mines; i++) {
     const pos =
       i === 0
-        ? { x: Math.min(cols - 3, start.x + randInt(3, 5)), y: Math.max(2, start.y - randInt(2, 4)) }
+        ? findFreeNearTile(start.x + randInt(3, 5), start.y - randInt(2, 4))
         : pickPoint(4);
     const mineDef = MINE_RESOURCE_DEFS[i % MINE_RESOURCE_DEFS.length];
     placeObject(pos.x, pos.y, {
@@ -683,7 +737,7 @@ export function createExpedition(
     const tpl = SUPPORT_UNIT_TYPES[utId];
     const pos =
       i === 0
-        ? { x: Math.min(cols - 3, start.x + randInt(3, 6)), y: Math.min(rows - 3, start.y + randInt(2, 5)) }
+        ? findFreeNearTile(start.x + randInt(3, 6), start.y + randInt(2, 5))
         : pickPoint(4);
     placeObject(pos.x, pos.y, {
       id: makeId('dwell'),

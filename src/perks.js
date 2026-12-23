@@ -1,7 +1,11 @@
 import {
   ALL_CREATURE_SPEC_IDS,
+  CREATURE_TYPES,
+  ELEMENTAL_CASTLE_UNIT_IDS,
+  ELEMENTS,
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
+  calcSpecRequiredHeroLevel,
   getCreatureSpecMeta,
 } from './logic/constants.js';
 import { getHexNeighbors, inHexBounds, offsetToCube } from './logic/hex.js';
@@ -232,17 +236,148 @@ export const COMBAT_SKILL_IDS = Object.keys(COMBAT_SKILL_CATALOG);
 
 export const MAGIC_SUBTYPES = {
   strike: { id: 'strike', name: 'Удар', desc: 'Прямой магический урон' },
+  elemental_ray: { id: 'elemental_ray', name: 'Луч стихии', desc: 'Направленный луч (лечит при сопротивлении >100%)' },
+  elemental_aoe: { id: 'elemental_aoe', name: 'Область стихии', desc: 'Удар по площади (лечит при сопротивлении >100%)' },
+  summon: { id: 'summon', name: 'Призыв', desc: 'Призывает отряд существ на свободный гекс' },
   heal: { id: 'heal', name: 'Лечение', desc: 'Восстановление HP союзнику' },
   buff: { id: 'buff', name: 'Баф', desc: '+АТК/+ЗАЩ союзнику (25% XP от урона)' },
   debuff: { id: 'debuff', name: 'Дебаф', desc: 'Снижение брони и скорости врагу' },
 };
 
+const ELEMENT_GENITIVE = {
+  water: 'воды',
+  earth: 'земли',
+  air: 'воздуха',
+  fire: 'огня',
+  light: 'света',
+  dark: 'тьмы',
+};
+
+const SUMMON_PLURAL_GENITIVE = {
+  el_pixie: 'фей',
+  el_air: 'элементаля воздуха',
+  el_water: 'элементаля воды',
+  el_earth: 'элементаля земли',
+  el_fire: 'элементаля огня',
+  el_energy: 'элементаля энергии',
+  el_storm: 'элементаля бури',
+  el_phoenix: 'феникса',
+  ud_wraith: 'призраков',
+};
+
+function buildSummonSpells() {
+  const ids = [...ELEMENTAL_CASTLE_UNIT_IDS, 'ud_wraith'];
+  const out = {};
+  for (const unitId of ids) {
+    const tpl = SUPPORT_UNIT_TYPES[unitId];
+    if (!tpl) continue;
+    const tier = Math.max(1, Math.floor(Number(tpl.tier || 1)));
+    const reqLv = calcSpecRequiredHeroLevel(tier);
+    const mpCost = 8 + tier * 4 + (tier >= 7 ? (tier - 6) * 4 : 0);
+    const name = `Призыв ${SUMMON_PLURAL_GENITIVE[unitId] || tpl.name.toLowerCase()}`;
+    out[`summon_${unitId}`] = {
+      id: `summon_${unitId}`,
+      mode: 'summon',
+      summonUnitId: unitId,
+      element: tpl.element || (tpl.faction === 'undead' ? 'dark' : 'light'),
+      name,
+      short: name,
+      desc: `Ранг ${tier} (с ${reqLv} ур. героя, ${mpCost} MP). Призывает на свободный гекс или в призванный отряд того же вида (увеличивая численность): «${tpl.name}».`,
+      target: 'empty_hex',
+      color: tpl.color || '#7ad9ff',
+      mpCost,
+      cooldown: 0,
+      tierRank: tier,
+      requiredLevel: reqLv,
+    };
+  }
+  return out;
+}
+
+function makeElementalRaySpell(id, element) {
+  const el = ELEMENTS[element];
+  const gen = ELEMENT_GENITIVE[element];
+  const healHint =
+    element === 'light'
+      ? 'Лечит живых (200% сопр. свету) и бьёт нежить.'
+      : element === 'dark'
+        ? 'Лечит нежить (200% сопр. тьме) и бьёт живых.'
+        : `Лечит цели с сопротивлением «${el.name}» >100%.`;
+  return {
+    id,
+    mode: 'elemental_ray',
+    element,
+    name: `Луч ${gen}`,
+    short: `Луч ${gen}`,
+    desc: `Ранг 1 (${el.name}, 8 MP). Направленный луч по любой цели от МАГ. ${healHint}`,
+    target: 'any',
+    color: el.color,
+    mpCost: 8,
+    cooldown: 1,
+    areaRadius: 0,
+    tierRank: 1,
+    requiredLevel: 1,
+  };
+}
+
+function makeElementalAoeSpell(id, element, kind) {
+  const el = ELEMENTS[element];
+  const gen = ELEMENT_GENITIVE[element];
+  const isStorm = kind === 'storm';
+  const tierRank = isStorm ? 3 : 2;
+  const requiredLevel = isStorm ? 20 : 10;
+  const areaRadius = isStorm ? 2 : 1;
+  const mpCost = isStorm ? 22 : 14;
+  const name = isStorm ? `Шторм ${gen}` : `Кольцо ${gen}`;
+  return {
+    id,
+    mode: 'elemental_aoe',
+    element,
+    name,
+    short: name,
+    desc: `Ранг ${tierRank} (${el.name}, с ${requiredLevel} ур., ${mpCost} MP). Область: ${areaRadius} гекс. от точки. Наносит урон или лечит при сопротивлении >100%.`,
+    target: 'hex',
+    color: el.color,
+    mpCost,
+    cooldown: isStorm ? 2 : 1,
+    areaRadius,
+    tierRank,
+    requiredLevel,
+  };
+}
+
 export const SPELL_CATALOG = {
-  fireball: { id: 'fireball', mode: 'strike', name: 'Огненный шар', short: 'Огн. шар', desc: 'Ударная магия: прямой огненный урон от МАГ', target: 'enemy', color: '#ff8a4d', tierRank: 1, requiredLevel: 1 },
-  healing_light: { id: 'healing_light', mode: 'heal', name: 'Целительный свет', short: 'Исцеление', desc: 'Заклинание: восстановление HP союзнику от МАГ (+бонус лечения)', target: 'ally', color: '#77e29a', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
+  // === Ранг 1: Лучи стихий (healing_light сохранён как ID «Луча света» для совместимости сохранений) ===
+  ray_water: makeElementalRaySpell('ray_water', 'water'),
+  ray_earth: makeElementalRaySpell('ray_earth', 'earth'),
+  ray_air: makeElementalRaySpell('ray_air', 'air'),
+  ray_fire: makeElementalRaySpell('ray_fire', 'fire'),
+  healing_light: makeElementalRaySpell('healing_light', 'light'),
+  ray_dark: makeElementalRaySpell('ray_dark', 'dark'),
+
+  // === Ранг 2: Кольца стихий (область: 1 гекс от точки) ===
+  ring_water: makeElementalAoeSpell('ring_water', 'water', 'ring'),
+  ring_earth: makeElementalAoeSpell('ring_earth', 'earth', 'ring'),
+  ring_air: makeElementalAoeSpell('ring_air', 'air', 'ring'),
+  ring_fire: makeElementalAoeSpell('ring_fire', 'fire', 'ring'),
+  ring_light: makeElementalAoeSpell('ring_light', 'light', 'ring'),
+  ring_dark: makeElementalAoeSpell('ring_dark', 'dark', 'ring'),
+
+  // === Ранг 3: Штормы стихий (область: 2 гекса от точки) ===
+  storm_water: makeElementalAoeSpell('storm_water', 'water', 'storm'),
+  storm_earth: makeElementalAoeSpell('storm_earth', 'earth', 'storm'),
+  storm_air: makeElementalAoeSpell('storm_air', 'air', 'storm'),
+  storm_fire: makeElementalAoeSpell('storm_fire', 'fire', 'storm'),
+  storm_light: makeElementalAoeSpell('storm_light', 'light', 'storm'),
+  storm_dark: makeElementalAoeSpell('storm_dark', 'dark', 'storm'),
+
+  // === Поддержка / контроль ===
   war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2', tierRank: 1, requiredLevel: 1 },
   weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7', tierRank: 1, requiredLevel: 1 },
   banner_power: { id: 'banner_power', mode: 'class_buff', name: 'Знамя силы', short: 'Знамя силы', desc: 'Заклинание: +35% АТК и +25% ЗАЩ союзнику на 3 хода (+5% за ур., 25% XP от урона)', target: 'ally', color: '#8ab8f2', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
+
+  // === Призыв существ замка элементалей и призраков (ранг = рангу существа) ===
+  ...buildSummonSpells(),
 };
 export const SPELL_IDS = Object.keys(SPELL_CATALOG);
 
@@ -263,13 +398,14 @@ export const CLASS_SPELL_CATALOG = {
   },
   healing_light: {
     id: 'healing_light',
-    mode: 'heal',
-    name: 'Целительный свет',
-    short: 'Исцеление',
-    desc: 'Заклинание: восстанавливает HP союзнику от Силы магии (6 MP)',
-    target: 'ally',
-    color: '#77e29a',
-    mpCost: 6,
+    mode: 'elemental_ray',
+    element: 'light',
+    name: 'Луч света',
+    short: 'Луч света',
+    desc: 'Заклинание света (8 MP): лечит живых существ (200% сопр. свету) и наносит урон нежити',
+    target: 'any',
+    color: '#ffec99',
+    mpCost: 8,
     cooldown: 1,
     isClassSpell: true,
     tierRank: 1,
@@ -278,8 +414,12 @@ export const CLASS_SPELL_CATALOG = {
 };
 
 export const SPELL_TIER_NAMES = {
-  fireball: ['Искра огня', 'Огненная стрела', 'Огненный шар', 'Пылающий метеор', 'Огненная буря', 'Инферно'],
-  healing_light: ['Касание света', 'Целительный свет', 'Луч исцеления', 'Благодать небес', 'Сияние жизни', 'Воскрешающий свет'],
+  ray_water: ['Луч воды', 'Ледяной луч', 'Поток прилива', 'Луч бездны', 'Копьё океана', 'Неистовый ливень'],
+  ray_earth: ['Луч земли', 'Каменный шип', 'Луч гранита', 'Гнев скал', 'Копьё монолита', 'Катаклизм недр'],
+  ray_air: ['Луч воздуха', 'Порыв ветра', 'Луч бури', 'Молния небес', 'Гнев циклона', 'Громовой луч'],
+  ray_fire: ['Луч огня', 'Пламенный луч', 'Жало солнца', 'Луч магмы', 'Пылающее копьё', 'Инферно-луч'],
+  healing_light: ['Луч света', 'Сияющий луч', 'Луч зари', 'Благодать небес', 'Луч вознесения', 'Солнечный суд'],
+  ray_dark: ['Луч тьмы', 'Теневой луч', 'Луч ночи', 'Луч забвения', 'Копьё бездны', 'Проклятый луч'],
   war_cry: ['Ободрение', 'Боевой клич', 'Песнь доблести', 'Гимн героев', 'Ярость титанов', 'Знамя победы'],
   weakness_curse: ['Сглаз', 'Проклятие слабости', 'Порча немощи', 'Печать упадка', 'Чума отчаяния', 'Рок забвения'],
   banner_power: ['Знамя силы', 'Знамя мощи', 'Знамя отваги', 'Стяг победы', 'Стяг титанов', 'Вечное знамя'],
@@ -288,8 +428,10 @@ export const SPELL_TIER_NAMES = {
 export function getSpellTierName(spellId, level = 1) {
   const tiers = SPELL_TIER_NAMES[spellId];
   const base = SPELL_CATALOG[spellId]?.name || spellId;
-  if (!tiers || !tiers.length) return base;
   const lv = Math.max(1, Math.floor(Number(level || 1)));
+  if (!tiers || !tiers.length) {
+    return lv <= 1 ? base : `${base} +${lv - 1}`;
+  }
   if (lv <= tiers.length) return tiers[lv - 1];
   return `${tiers[tiers.length - 1]} +${lv - tiers.length}`;
 }
@@ -397,6 +539,80 @@ export const GLOBAL_SKILL_CATALOG = {
 };
 export const GLOBAL_SKILL_IDS = Object.keys(GLOBAL_SKILL_CATALOG);
 
+export const RACE_CATALOG = {
+  undead: {
+    id: 'undead',
+    name: 'Нежить',
+    element: 'dark',
+    color: CREATURE_TYPES.undead.color,
+    desc: 'Переключает тип героя с «Живое» на «Нежить»: забирает 200% сопр. свету и даёт 200% сопр. тьме. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  water: {
+    id: 'water',
+    name: 'Дитя воды',
+    element: 'water',
+    color: CREATURE_TYPES.water.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя воды»: забирает 200% сопр. свету и даёт 200% сопр. воде. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  earth: {
+    id: 'earth',
+    name: 'Дитя земли',
+    element: 'earth',
+    color: CREATURE_TYPES.earth.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя земли»: забирает 200% сопр. свету и даёт 200% сопр. земле. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  air: {
+    id: 'air',
+    name: 'Дитя воздуха',
+    element: 'air',
+    color: CREATURE_TYPES.air.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя воздуха»: забирает 200% сопр. свету и даёт 200% сопр. воздуху. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  fire: {
+    id: 'fire',
+    name: 'Дитя огня',
+    element: 'fire',
+    color: CREATURE_TYPES.fire.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя огня»: забирает 200% сопр. свету и даёт 200% сопр. огню. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  light: {
+    id: 'light',
+    name: 'Дитя света',
+    element: 'light',
+    color: CREATURE_TYPES.light.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя света»: заменяет базовые 200% сопр. свету от «Живое» на 200% сопр. свету от расы. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+  dark: {
+    id: 'dark',
+    name: 'Дитя тьмы',
+    element: 'dark',
+    color: CREATURE_TYPES.dark.color,
+    desc: 'Переключает тип героя с «Живое» на «Дитя тьмы»: забирает 200% сопр. свету и даёт 200% сопр. тьме. Можно выбрать только 1 расу.',
+    tierRank: 1,
+    requiredLevel: 1,
+    maxRank: 1,
+  },
+};
+export const RACE_IDS = Object.keys(RACE_CATALOG);
+
 export const PERK_BRANCHES = [
   { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол брони)' },
   { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
@@ -404,6 +620,53 @@ export const PERK_BRANCHES = [
   { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
   { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (ранг = ур. существа, мин. ур. героя = 10 × (ранг − 1))' },
 ];
+
+export const MAGIC_PASSIVE_CATALOG = {
+  magic_attack: {
+    id: 'magic_attack',
+    name: 'Магическая атака',
+    desc: 'Пассивная (только с посохом или жезлом). Даёт дальнюю магическую атаку с дальностью 1 гекс за уровень. Стоимость удваивается каждый уровень (1, 2, 4, 8…).',
+    tierRank: 1,
+    requiredLevel: 1,
+    costType: 'exp2',
+    passive: true,
+    color: '#7ec4ff',
+  },
+  explosive_magic_2: {
+    id: 'explosive_magic_2',
+    name: 'Разрывная магия II',
+    desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 1 гекс (5% от силы атаки за уровень).',
+    tierRank: 2,
+    requiredLevel: 10,
+    blastRadius: 1,
+    pctPerLevel: 0.05,
+    passive: true,
+    color: '#ff9d5c',
+  },
+  explosive_magic_3: {
+    id: 'explosive_magic_3',
+    name: 'Разрывная магия III',
+    desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 2 гекса (5% от силы атаки за уровень).',
+    tierRank: 3,
+    requiredLevel: 20,
+    blastRadius: 2,
+    pctPerLevel: 0.05,
+    passive: true,
+    color: '#ff7b47',
+  },
+  explosive_magic_4: {
+    id: 'explosive_magic_4',
+    name: 'Разрывная магия IV',
+    desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 3 гекса (5% от силы атаки за уровень).',
+    tierRank: 4,
+    requiredLevel: 30,
+    blastRadius: 3,
+    pctPerLevel: 0.05,
+    passive: true,
+    color: '#ff5252',
+  },
+};
+export const MAGIC_PASSIVE_IDS = Object.keys(MAGIC_PASSIVE_CATALOG);
 
 export function createDefaultPerks() {
   const creatureSpecs = {};
@@ -416,20 +679,27 @@ export function createDefaultPerks() {
   for (const id of GLOBAL_SKILL_IDS) globalSkills[id] = 0;
   const combatSkills = {};
   for (const id of COMBAT_SKILL_IDS) combatSkills[id] = 0;
+  const magicPassives = {};
+  for (const id of MAGIC_PASSIVE_IDS) magicPassives[id] = 0;
+
+  const spells = {};
+  for (const id of SPELL_IDS) spells[id] = 0;
 
   return {
     standard: 0,
+    raceId: null,
     meleeSkills: { armor_crack: 0 },
     rangedSkills,
     combatSkills,
-    spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
+    magicPassives,
+    spells,
     auras,
     creatureSpecs,
     globalSkills,
     // Синхронизируемые поля совместимости со старым боевым и рендер-кодом
     meleeDebuff: { rank: 0, mode: 'armor_crack' },
     ranged: { rank: 0, mode: 'line' },
-    magic: { rank: 0, mode: 'strike' },
+    magic: { rank: 0, mode: 'elemental_ray' },
     aura: { rank: 0, mode: 'buff', element: 'fire', radius: 1, id: 'valor' },
     creatureSpec: { rank: 0, unitTypeId: 'banner_guard' },
   };
@@ -439,7 +709,7 @@ function spellIdFromMode(mode) {
   if (mode === 'heal') return 'healing_light';
   if (mode === 'buff') return 'war_cry';
   if (mode === 'debuff') return 'weakness_curse';
-  return 'fireball';
+  return 'ray_fire';
 }
 
 function auraIdFromMode(mode) {
@@ -552,17 +822,21 @@ export function normalizeHeroPerks(hero) {
     combatSkills[id] = Math.max(0, Math.floor(Number(cur.combatSkills?.[id] || 0)));
   }
 
-  const spells = {
-    fireball: Math.max(0, Number(cur.spells?.fireball || 0)),
-    healing_light: Math.max(0, Number(cur.spells?.healing_light || 0)),
-    war_cry: Math.max(0, Number(cur.spells?.war_cry || 0)),
-    weakness_curse: Math.max(0, Number(cur.spells?.weakness_curse || 0)),
-    banner_power: Math.max(0, Number(cur.spells?.banner_power || 0)),
-  };
+  const magicPassives = {};
+  for (const id of MAGIC_PASSIVE_IDS) {
+    magicPassives[id] = Math.max(0, Math.floor(Number(cur.magicPassives?.[id] || 0)));
+  }
+
+  const legacyFireballRefund = Math.max(0, Math.floor(Number(cur.spells?.fireball || 0)));
+  const spells = {};
+  for (const id of SPELL_IDS) {
+    spells[id] = Math.max(0, Number(cur.spells?.[id] || 0));
+  }
   if (!cur.spells && (cur.magic?.rank || 0) > 0) {
     const sid = spellIdFromMode(cur.magic.mode);
-    spells[sid] = Math.max(spells[sid], Math.floor(Number(cur.magic.rank || 0)));
+    spells[sid] = Math.max(spells[sid] || 0, Math.floor(Number(cur.magic.rank || 0)));
   }
+  legacyRangedRefund += legacyFireballRefund;
 
   const auras = {};
   for (const id of AURA_IDS) {
@@ -595,11 +869,15 @@ export function normalizeHeroPerks(hero) {
     globalSkills[id] = Math.max(0, Math.floor(Number(cur.globalSkills?.[id] || 0)));
   }
 
+  const raceId = cur.raceId && RACE_CATALOG[cur.raceId] ? cur.raceId : null;
+
   hero.perks = {
     standard: 0,
+    raceId,
     meleeSkills,
     rangedSkills,
     combatSkills,
+    magicPassives,
     spells,
     auras,
     creatureSpecs,
@@ -656,10 +934,19 @@ export function countSpentPerks(hero) {
       const cost = Math.max(1, Math.floor(Number(COMBAT_SKILL_CATALOG[id]?.cost || 1)));
       return a + rank * cost;
     }, 0);
+    const magicPassiveSpent = Object.entries(p.magicPassives || {}).reduce((a, [id, v]) => {
+      const rank = Math.max(0, Math.floor(Number(v || 0)));
+      if (MAGIC_PASSIVE_CATALOG[id]?.costType === 'exp2') {
+        return a + (rank > 0 ? Math.pow(2, rank) - 1 : 0);
+      }
+      return a + rank;
+    }, 0);
     return (
+      (p.raceId && RACE_CATALOG[p.raceId] ? 1 : 0) +
       sumObj(p.meleeSkills) +
       sumObj(p.rangedSkills) +
       combatSpent +
+      magicPassiveSpent +
       sumObj(p.spells) +
       sumObj(p.auras) +
       sumObj(p.creatureSpecs) +
@@ -696,6 +983,11 @@ export function getAbilityRequirement(hero, branchId) {
     const req = meta?.requiredLevel || 1;
     return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
   }
+  if (branchId.startsWith('magicPassive:')) {
+    const meta = MAGIC_PASSIVE_CATALOG[branchId.slice(13)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
   if (branchId.startsWith('spell:')) {
     const meta = SPELL_CATALOG[branchId.slice(6)];
     const req = meta?.requiredLevel || 1;
@@ -723,11 +1015,39 @@ export function getAbilityRequirement(hero, branchId) {
       kind: meta?.kind || 'support',
     };
   }
+  if (branchId.startsWith('race:')) {
+    const key = branchId.slice(5);
+    const meta = RACE_CATALOG[key];
+    if (!meta) return { allowed: false, requiredLevel: 1, tierRank: 1, reason: 'Неизвестная раса.' };
+    const chosenRace = hero?.perks?.raceId && RACE_CATALOG[hero.perks.raceId] ? hero.perks.raceId : null;
+    if (chosenRace === key) {
+      return { allowed: false, requiredLevel: 1, tierRank: 1, alreadyTaken: true, reason: 'Раса уже выбрана.' };
+    }
+    if (chosenRace && chosenRace !== key) {
+      return {
+        allowed: false,
+        requiredLevel: 1,
+        tierRank: 1,
+        blockedByRace: chosenRace,
+        reason: `Уже выбрана раса «${RACE_CATALOG[chosenRace].name}» (доступна только одна).`,
+      };
+    }
+    return { allowed: true, requiredLevel: 1, tierRank: 1 };
+  }
   return { allowed: true, requiredLevel: 1, tierRank: 1 };
 }
 
 export function getPerkUpgradeCost(hero, branchId) {
   if (!branchId) return 1;
+  if (branchId.startsWith('magicPassive:')) {
+    const key = branchId.slice(13);
+    const meta = MAGIC_PASSIVE_CATALOG[key];
+    if (meta?.costType === 'exp2') {
+      const curLv = Math.max(0, Math.floor(Number(hero?.perks?.magicPassives?.[key] || 0)));
+      return Math.pow(2, curLv);
+    }
+    return 1;
+  }
   if (branchId.startsWith('combat:')) {
     const key = branchId.slice(7);
     const meta = COMBAT_SKILL_CATALOG[key];
@@ -760,12 +1080,21 @@ export function investPerkPoint(hero, branchId) {
   if (!req.allowed) {
     return {
       ok: false,
-      reason: `Требуется уровень героя ≥ ${req.requiredLevel}${req.tierRank ? ` (ранг ${req.tierRank}, 10×(${req.tierRank}−1))` : ''}.`,
+      reason:
+        req.reason ||
+        `Требуется уровень героя ≥ ${req.requiredLevel}${req.tierRank ? ` (ранг ${req.tierRank}, 10×(${req.tierRank}−1))` : ''}.`,
     };
   }
 
   if (branchId === 'standard') {
     return { ok: false, reason: 'Способность «Стандартный бой» удалена.' };
+  } else if (branchId.startsWith('race:')) {
+    const key = branchId.slice(5);
+    if (!RACE_CATALOG[key]) return { ok: false, reason: 'Неизвестная способность расы.' };
+    if (hero.perks.raceId) {
+      return { ok: false, reason: `Способность расы уже выбрана («${RACE_CATALOG[hero.perks.raceId]?.name || hero.perks.raceId}»).` };
+    }
+    hero.perks.raceId = key;
   } else if (branchId.startsWith('combat:')) {
     const key = branchId.slice(7);
     if (!COMBAT_SKILL_CATALOG[key]) return { ok: false, reason: 'Неизвестная способность.' };
@@ -780,6 +1109,11 @@ export function investPerkPoint(hero, branchId) {
     if (!RANGED_MODES[key]) return { ok: false, reason: 'Неизвестный выстрел.' };
     hero.perks.rangedSkills[key] = (hero.perks.rangedSkills[key] || 0) + 1;
     hero.perks.ranged.mode = key;
+  } else if (branchId.startsWith('magicPassive:')) {
+    const key = branchId.slice(13);
+    if (!MAGIC_PASSIVE_CATALOG[key]) return { ok: false, reason: 'Неизвестная пассивная способность магии.' };
+    if (!hero.perks.magicPassives) hero.perks.magicPassives = {};
+    hero.perks.magicPassives[key] = (hero.perks.magicPassives[key] || 0) + 1;
   } else if (branchId.startsWith('spell:')) {
     const key = branchId.slice(6);
     if (!SPELL_CATALOG[key]) return { ok: false, reason: 'Неизвестное заклинание.' };
@@ -926,6 +1260,43 @@ export function getHeroUnlockedSpells(heroOrUnit) {
   }
 
   return out;
+}
+
+export function getHeroMagicAttackRange(heroOrUnit) {
+  const mp = heroOrUnit?.perks?.magicPassives;
+  return Math.max(0, Math.floor(Number(mp?.magic_attack || 0)));
+}
+
+export function getHeroExplosiveMagicSpec(heroOrUnit) {
+  const mp = heroOrUnit?.perks?.magicPassives;
+  if (!mp) return null;
+  const tiers = ['explosive_magic_2', 'explosive_magic_3', 'explosive_magic_4']
+    .map((id) => {
+      const meta = MAGIC_PASSIVE_CATALOG[id];
+      const level = Math.max(0, Math.floor(Number(mp[id] || 0)));
+      return {
+        id,
+        name: meta.name,
+        tierRank: meta.tierRank,
+        radius: meta.blastRadius,
+        pctPerLevel: meta.pctPerLevel,
+        level,
+        color: meta.color,
+      };
+    })
+    .filter((t) => t.level > 0);
+  if (!tiers.length) return null;
+  const maxRadius = Math.max(...tiers.map((t) => t.radius));
+  const highest = tiers[tiers.length - 1];
+  const pctAtDist = (dist) =>
+    tiers.reduce((sum, t) => (t.radius >= dist ? sum + t.level * t.pctPerLevel : sum), 0);
+  return {
+    tiers,
+    maxRadius,
+    color: highest.color,
+    pctAtDist,
+    blastPctNear: pctAtDist(1),
+  };
 }
 
 export function getHeroCombatPassiveBonuses(heroOrUnit) {
