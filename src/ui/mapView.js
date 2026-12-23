@@ -520,13 +520,11 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
   const canClick = (hero.perkPoints || 0) >= cost && !locked;
   const rankTag = tierRank || req.tierRank;
   const reqBadge = locked
-    ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}${req.creatureLevel ? ` (${req.creatureLevel}×10)` : ''}</span>`
+    ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}</span>`
     : '';
-  const tierBadge = branchId.startsWith('spec:')
-    ? `<span class="prog-tier-tag">Ур. сущ. ${req.creatureLevel || 1}</span>`
-    : rankTag
-      ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
-      : '';
+  const tierBadge = rankTag
+    ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
+    : '';
   return `
     <div class="prog-row homm-prog-row ${locked ? 'locked' : ''}">
       <div class="prog-row-info">
@@ -632,10 +630,12 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const outPct = Math.round((lv || 1) * (6 + hLv * 1));
         const inPct = Math.min(60, Math.round((lv || 1) * (4 + hLv * 0.8)));
         const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
+        const rankNum = meta.tierRank || meta.creatureLevel || 1;
+        const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
         const desc =
           meta.kind === 'wandering'
-            ? `Ур. существа ${meta.creatureLevel} (герой ≥ ${meta.requiredHeroLevel}) · ${cost} оч. · +${outPct}% урон / -${inPct}% получ.`
-            : `${meta.desc || meta.role} · ${cost} оч. · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя)`;
+            ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч. · +${outPct}% урон / -${inPct}% получ.`
+            : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч. · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя)`;
         return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
       }),
     ].join('');

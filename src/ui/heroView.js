@@ -195,13 +195,11 @@ export function renderHeroView(container, app, actions) {
     const canClick = perkPoints >= cost && !locked;
     const rankTag = tierRank || req.tierRank;
     const reqBadge = locked
-      ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}${req.creatureLevel ? ` (${req.creatureLevel}×10)` : ''}</span>`
+      ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}</span>`
       : '';
-    const tierBadge = branchId.startsWith('spec:')
-      ? `<span class="prog-tier-tag">Ур. сущ. ${req.creatureLevel || 1}</span>`
-      : rankTag
-        ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
-        : '';
+    const tierBadge = rankTag
+      ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
+      : '';
     return `
       <div class="prog-row ${locked ? 'locked' : ''}">
         <div class="prog-row-info">
@@ -349,10 +347,12 @@ export function renderHeroView(container, app, actions) {
     const curOutPct = Math.round(lv * (6 + hLv * 1));
     const curInPct = Math.min(60, Math.round(lv * (4 + hLv * 0.8)));
     const cost = getPerkUpgradeCost(hero, `spec:${id}`);
+    const rankNum = meta.tierRank || meta.creatureLevel || 1;
+    const minLvNote = meta.requiredHeroLevel > 1 ? `, герой ≥ ${meta.requiredHeroLevel}` : ', с 1 ур.';
     const desc =
       meta.kind === 'wandering'
-        ? `Бродячее (ур. ${meta.creatureLevel}, нужен герой ≥ ${meta.requiredHeroLevel}) · цена след. ранга: ${cost} оч. · +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается)`
-        : `${meta.desc || meta.role} · цена след. ранга: ${cost} оч. · ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ранг, макс. в отряде).`;
+        ? `Бродячее (ранг ${rankNum}${minLvNote}) · цена след. ур.: ${cost} оч. · +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается)`
+        : `${meta.desc || meta.role} (ранг ${rankNum}${minLvNote}) · цена след. ур.: ${cost} оч. · ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ур., макс. в отряде).`;
     return renderPerkRow({
       branchId: `spec:${id}`,
       title: meta.name,

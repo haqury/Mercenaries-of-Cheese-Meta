@@ -70,15 +70,17 @@ function getBranchSummary(perks, branchId, hero = null) {
     const r = perks.creatureSpecs?.[uid] ?? perks.creatureSpec.rank;
     const meta = getCreatureSpecMeta(uid);
     const bonus = hero ? getHeroSpecBonus(hero, uid) : null;
-    if (meta?.kind === 'enemy') {
+    const rankNum = meta?.tierRank || meta?.creatureLevel || 1;
+    const minLvNote = (meta?.requiredHeroLevel || 1) > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
+    if (meta?.kind === 'wandering') {
       const outPct = bonus && r > 0 ? Math.round(bonus.dmgOutPct * 100) : 6 + Math.max(1, hero?.level || 1);
       const inPct = bonus && r > 0 ? Math.round(bonus.dmgInReducePct * 100) : Math.round(4 + Math.max(1, hero?.level || 1) * 0.8);
-      return `Бродячее (ур. ${meta.creatureLevel}, герой ≥ ${meta.requiredHeroLevel}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`;
+      return `Бродячее (ранг ${rankNum}, ${minLvNote}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`;
     }
     const statPct = bonus && r > 0 ? Math.round(bonus.statPct * 100) : 0;
     return r > 0
-      ? `+${statPct}% статов (${meta?.name || ''}), +2%/ур. героя (не стак., макс. в отряде)`
-      : '+6% +2%/ур. героя к статам вида (не стак., макс. в отряде)';
+      ? `Ранг ${rankNum} (${minLvNote}) · +${statPct}% статов (${meta?.name || ''}), +2%/ур. героя (не стак., макс. в отряде)`
+      : `Ранг ${rankNum} (${minLvNote}) · +6% +2%/ур. героя к статам вида (не стак., макс. в отряде)`;
   }
   return '';
 }
@@ -140,10 +142,9 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
             const specOpts = ALL_CREATURE_SPEC_IDS.map((id) => {
               const meta = getCreatureSpecMeta(id);
               const specCost = getPerkUpgradeCost(hero, `spec:${id}`);
-              const label =
-                meta?.kind === 'wandering'
-                  ? `${meta.name} (ур. ${meta.creatureLevel} · герой ≥ ${meta.requiredHeroLevel} · ${specCost} оч.)`
-                  : `${meta?.name || id} (ур. ${meta?.creatureLevel || 2} · ${specCost} оч.)`;
+              const rankNum = meta?.tierRank || meta?.creatureLevel || 1;
+              const minLvNote = (meta?.requiredHeroLevel || 1) > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
+              const label = `${meta?.name || id} (ранг ${rankNum} · ${minLvNote} · ${specCost} оч.)`;
               return `<option value="${esc(id)}" ${id === p.creatureSpec.unitTypeId ? 'selected' : ''}>${esc(label)}</option>`;
             }).join('');
             controls = `

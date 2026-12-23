@@ -200,7 +200,7 @@ export const PERK_BRANCHES = [
   { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
   { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
   { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
-  { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (бродячие юниты: ур. героя ≥ ур. существа × 10)' },
+  { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (ранг = ур. существа, мин. ур. героя = 10 × (ранг − 1))' },
 ];
 
 export function createDefaultPerks() {
@@ -455,7 +455,7 @@ export function countSpentPerks(hero) {
 
 /**
  * Проверяет, доступен ли герою выбранный навык/заклинание/специализация по уровню.
- * Для бродячих юнитов необходимый уровень героя = уровень существа × 10.
+ * Для всех специализаций: ранг = уровень существа, необходимый уровень героя = 10 × (ранг − 1).
  */
 export function getAbilityRequirement(hero, branchId) {
   const heroLv = Math.max(1, Number(hero?.level || 1));
@@ -486,11 +486,13 @@ export function getAbilityRequirement(hero, branchId) {
   }
   if (branchId.startsWith('spec:')) {
     const meta = getCreatureSpecMeta(branchId.slice(5));
-    const req = meta?.requiredHeroLevel || 1;
+    const tierRank = Math.max(1, Math.floor(Number(meta?.tierRank || meta?.creatureLevel || 1)));
+    const req = meta?.requiredHeroLevel || Math.max(1, 10 * (tierRank - 1));
     return {
       allowed: heroLv >= req,
       requiredLevel: req,
-      creatureLevel: meta?.creatureLevel || 1,
+      tierRank,
+      creatureLevel: tierRank,
       kind: meta?.kind || 'support',
     };
   }
@@ -528,7 +530,7 @@ export function investPerkPoint(hero, branchId) {
   if (!req.allowed) {
     return {
       ok: false,
-      reason: `Требуется уровень героя ≥ ${req.requiredLevel}${req.creatureLevel ? ` (ур. существа ${req.creatureLevel} × 10)` : ''}.`,
+      reason: `Требуется уровень героя ≥ ${req.requiredLevel}${req.tierRank ? ` (ранг ${req.tierRank}, 10×(${req.tierRank}−1))` : ''}.`,
     };
   }
 
@@ -583,7 +585,7 @@ export function investPerkPoint(hero, branchId) {
     const uid = hero.perks.creatureSpec.unitTypeId || 'banner_guard';
     const specReq = getAbilityRequirement(hero, `spec:${uid}`);
     if (!specReq.allowed) {
-      return { ok: false, reason: `Требуется уровень героя ≥ ${specReq.requiredLevel} (ур. существа ${specReq.creatureLevel} × 10).` };
+      return { ok: false, reason: `Требуется уровень героя ≥ ${specReq.requiredLevel} (ранг ${specReq.tierRank}, 10×(${specReq.tierRank}−1)).` };
     }
     hero.perks.creatureSpecs[uid] = (hero.perks.creatureSpecs[uid] || 0) + 1;
   } else {

@@ -1447,6 +1447,10 @@ const actions = {
     const orderedRoleIds = [...new Set([...missingRoles, ...ROLE_IDS])];
     const hasAllRoles = ROLE_IDS.every((id) => app.save.heroes.some((h) => h.role === id));
 
+    const avgLv =
+      app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
+    const hireHeroLevel = Math.max(1, Math.round(Math.max(1, avgLv - 0.3)));
+
     if (!config) {
       sfx.click();
       openHireHeroModal({
@@ -1456,6 +1460,7 @@ const actions = {
         startingAbilities: STARTING_ABILITY_CHOICES,
         usedNames: app.save.heroes.map((h) => h.name),
         price,
+        heroLevel: hireHeroLevel,
         hasAllRoles,
         hasSquadRoom,
         hasReserveRoom,
@@ -1464,9 +1469,6 @@ const actions = {
       });
       return;
     }
-
-    const avgLv =
-      app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
     const hero =
       typeof config === 'string'
         ? createHeroOfRole(config, app.save.heroes, Math.max(1, avgLv - 0.3))

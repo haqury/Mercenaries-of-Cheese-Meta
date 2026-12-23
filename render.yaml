@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: citadel-extraction-tactics
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: ACCESS_PASSWORD
+        value: "18111990"
+      - key: SESSION_SECRET
+        generateValue: true

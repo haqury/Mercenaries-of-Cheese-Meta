@@ -389,8 +389,8 @@ export const STARTING_ABILITY_CHOICES = [
   { id: 'melee:armor_crack', group: 'Ближний бой', name: 'Раскол брони', desc: 'Ближний удар снижает защиту цели.' },
   { id: 'ranged:line', group: 'Дальний бой', name: 'Пробивающий выстрел I', desc: 'Пробивает по прямой: 1 гекс. Уровень увеличивает только урон (II с ур. 10, III с ур. 20).' },
   { id: 'aura:valor', group: 'Аура', name: 'Аура доблести I', desc: 'Пассивный баф союзников в радиусе 1 гекса. Уровень усиливает эффект (II с ур. 10, III с ур. 20).' },
-  { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец', desc: 'Открывает найм знаменосца (пассивная аура в радиусе 1 гекса) и +1 к лимиту в отряде.' },
-  { id: 'spec:archer_servant', group: 'Специализация', name: 'Стрелок', desc: 'Открывает найм стрелка и +1 к лимиту в отряде.' },
+  { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец', desc: 'Ранг 2 (с 10 ур. героя). Открывает найм знаменосца (пассивная аура в радиусе 1 гекса) и +1 к лимиту в отряде.', requiredLevel: 10 },
+  { id: 'spec:archer_servant', group: 'Специализация', name: 'Стрелок', desc: 'Ранг 2 (с 10 ур. героя). Открывает найм стрелка и +1 к лимиту в отряде.', requiredLevel: 10 },
 ];
 
 export const TILE_TYPES = {
@@ -504,6 +504,15 @@ export function getCreatureSpecKeyForEnemy(enemyId) {
   return `enemy_${enemyId}`;
 }
 
+/**
+ * Мин. уровень героя для специализации: ранг соответствует уровню существа,
+ * требование = 10 * (ранг - 1) (для 1-го ранга доступно с 1-го уровня героя).
+ */
+export function calcSpecRequiredHeroLevel(rank) {
+  const r = Math.max(1, Math.floor(Number(rank || 1)));
+  return Math.max(1, 10 * (r - 1));
+}
+
 export function buildAllCreatureSpecs() {
   const entries = [];
   for (const id of Object.keys(SUPPORT_UNIT_TYPES)) {
@@ -519,7 +528,8 @@ export function buildAllCreatureSpecs() {
       cost: tpl.cost,
       skillName: tpl.skillName,
       creatureLevel,
-      requiredHeroLevel: 1,
+      tierRank: creatureLevel,
+      requiredHeroLevel: calcSpecRequiredHeroLevel(creatureLevel),
     });
   }
   for (const id of Object.keys(ENEMY_TEMPLATES)) {
@@ -535,7 +545,8 @@ export function buildAllCreatureSpecs() {
       desc: tpl.isBossMonster ? 'Чудище 7+ уровня' : (tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит'),
       color: tpl.color,
       creatureLevel,
-      requiredHeroLevel: creatureLevel * 10,
+      tierRank: creatureLevel,
+      requiredHeroLevel: calcSpecRequiredHeroLevel(creatureLevel),
     });
   }
   entries.sort((a, b) => a.creatureLevel - b.creatureLevel || (a.kind === b.kind ? 0 : a.kind === 'support' ? -1 : 1) || a.name.localeCompare(b.name, 'ru'));
@@ -552,6 +563,7 @@ export function getCreatureSpecMeta(specId) {
   if (CREATURE_SPEC_CATALOG[specId]) return CREATURE_SPEC_CATALOG[specId];
   if (SUPPORT_UNIT_TYPES[specId]) {
     const tpl = SUPPORT_UNIT_TYPES[specId];
+    const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 2)));
     return {
       id: specId,
       kind: 'support',
@@ -561,8 +573,9 @@ export function getCreatureSpecMeta(specId) {
       color: tpl.color,
       cost: tpl.cost,
       skillName: tpl.skillName,
-      creatureLevel: Math.max(1, Math.floor(Number(tpl.tier || 2))),
-      requiredHeroLevel: 1,
+      creatureLevel,
+      tierRank: creatureLevel,
+      requiredHeroLevel: calcSpecRequiredHeroLevel(creatureLevel),
     };
   }
   if (specId.startsWith('enemy_')) {
@@ -578,7 +591,8 @@ export function getCreatureSpecMeta(specId) {
         role: tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит',
         color: tpl.color,
         creatureLevel,
-        requiredHeroLevel: creatureLevel * 10,
+        tierRank: creatureLevel,
+        requiredHeroLevel: calcSpecRequiredHeroLevel(creatureLevel),
       };
     }
   }
@@ -593,11 +607,12 @@ export function getCreatureTemplate(creatureId) {
   if (!creatureId) return null;
   if (SUPPORT_UNIT_TYPES[creatureId]) {
     const tpl = SUPPORT_UNIT_TYPES[creatureId];
+    const tier = Math.max(1, Math.floor(Number(tpl.tier || 2)));
     return {
       ...tpl,
-      tier: Math.max(1, Math.floor(Number(tpl.tier || 2))),
+      tier,
       mag: tpl.mag || 0,
-      requiredHeroLevel: 1,
+      requiredHeroLevel: calcSpecRequiredHeroLevel(tier),
       enemyTypeId: null,
     };
   }
@@ -626,7 +641,7 @@ export function getCreatureTemplate(creatureId) {
       skillType: null,
       skillName: null,
       skillDesc: null,
-      requiredHeroLevel: tier * 10,
+      requiredHeroLevel: calcSpecRequiredHeroLevel(tier),
     };
   }
   return null;

@@ -89,6 +89,7 @@ export function openHireHeroModal({
   hasSquadRoom = true,
   hasReserveRoom = true,
   price,
+  heroLevel = 1,
   drawPortrait,
   onSelect,
 }) {
@@ -204,12 +205,15 @@ export function openHireHeroModal({
         <div class="hire-ability-grid scroll-y">
           ${startingAbilities
             .map((ab) => {
-              const selected = state.startingAbilityId === ab.id;
+              const reqLv = Math.max(1, Number(ab.requiredLevel || 1));
+              const locked = heroLevel < reqLv;
+              const selected = state.startingAbilityId === ab.id && !locked;
               return `
-                <button type="button" class="hire-option-card ${selected ? 'selected' : ''}" data-pick-ability="${esc(ab.id)}">
+                <button type="button" class="hire-option-card ${selected ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pick-ability="${esc(ab.id)}" ${locked ? `disabled title="Требуется уровень героя ≥ ${reqLv}"` : ''}>
                   <div class="hire-option-top">
                     <span class="hire-group-tag">${esc(ab.group)}</span>
                     <strong>${esc(ab.name)}</strong>
+                    ${locked ? `<span class="prog-req-badge">С ур. ${reqLv}</span>` : ''}
                   </div>
                   <div class="muted" style="font-size:11.5px;">${esc(ab.desc)}</div>
                 </button>
@@ -296,6 +300,7 @@ export function openHireHeroModal({
     });
     backdrop.querySelectorAll('[data-pick-ability]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         state.startingAbilityId = btn.getAttribute('data-pick-ability');
         renderModal();
       });
