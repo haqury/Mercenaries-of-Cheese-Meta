@@ -11,6 +11,9 @@ export function renderSummaryView(container, app, actions) {
   const pendingLoot = sum.droppedItems ? sum.droppedItems.filter((d) => !d.decision).length : 0;
   const routeToLootModal = isExpeditionBattle && sum.victory && pendingLoot > 0;
 
+  const isFled = Boolean(sum.fled);
+  const canStayOnMap = Boolean(sum.stayOnMap);
+
   const continueLabel = isExtraction || sum.expeditionComplete
     ? 'Вернуться в таверну'
     : isPvp
@@ -19,7 +22,9 @@ export function renderSummaryView(container, app, actions) {
         ? routeToLootModal
           ? `Распределить добычу (${pendingLoot})`
           : 'Вернуться на карту'
-        : 'В таверну (без добычи)';
+        : isFled || canStayOnMap
+          ? 'Вернуться на карту'
+          : 'В таверну (без добычи)';
 
   const postBonus = sum.castlePostBonus;
   const postCreaturesText =
@@ -37,9 +42,11 @@ export function renderSummaryView(container, app, actions) {
       ? sum.winnerTeam === 'ally'
         ? 'ПОБЕДА ИГРОКА 1'
         : 'ПОБЕДА ИГРОКА 2'
-      : sum.victory
-        ? 'ПОБЕДА'
-        : 'ПОРАЖЕНИЕ';
+      : isFled
+        ? 'ПОБЕГ'
+        : sum.victory
+          ? 'ПОБЕДА'
+          : 'ПОРАЖЕНИЕ';
 
   container.innerHTML = `
     <div class="summary-screen">
@@ -127,6 +134,46 @@ export function renderSummaryView(container, app, actions) {
                         `<span class="soft">${esc(l.name)}: <strong class="crimson">-${l.lost}</strong> <span class="muted">(${l.before} → ${l.after}${l.after === 0 ? ', стек погиб' : ''})</span></span>`
                     )
                     .join('')}
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          sum.fallenHeroes && sum.fallenHeroes.length > 0
+            ? `
+              <div class="action-card" style="background:rgba(207,86,79,0.12);border-color:rgba(207,86,79,0.5);">
+                <div class="crimson" style="font-weight:700;">Погибшие герои (удалены из отряда)</div>
+                <div class="soft" style="font-size:12.5px;">
+                  ${sum.fallenHeroes.map((h) => `<strong>${esc(h.name)}</strong> (ур. ${h.level || 1})`).join(', ')} — можно воскресить за золото в лазарете замка.
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          sum.fledHeroes && sum.fledHeroes.length > 0
+            ? `
+              <div class="action-card" style="background:rgba(223,179,80,0.12);border-color:rgba(223,179,80,0.45);">
+                <div class="gold" style="font-weight:700;">Сбежавшие герои</div>
+                <div class="soft" style="font-size:12.5px;">
+                  ${sum.fledHeroes.map((h) => `<strong>${esc(h.name)}</strong> (ур. ${h.level || 1})`).join(', ')} — можно вернуть в строй за золото в лазарете замка. Все существа отряда погибли при побеге.
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          sum.necromancyRaised && sum.necromancyRaised.count > 0
+            ? `
+              <div class="action-card" style="background:rgba(106,217,207,0.1);border-color:rgba(106,217,207,0.45);">
+                <div style="color:#6ad9cf;font-weight:700;">Некромантия</div>
+                <div class="soft tabular" style="font-size:12.5px;">
+                  Возрождено: <strong style="color:#6ad9cf;">+${sum.necromancyRaised.count} ${esc(sum.necromancyRaised.name)}</strong>
+                  <span class="muted">(${sum.necromancyRaised.pct}% от ${sum.necromancyRaised.slain} павших существ, с округлением вверх)</span>
                 </div>
               </div>
             `
@@ -238,7 +285,13 @@ export function renderSummaryView(container, app, actions) {
                 </div>
               `
               : !sum.victory && isExpeditionBattle
-                ? `<div class="empty-state">Вылазка завершена поражением. Добыча, золото карты и опыт текущей вылазки не перенесены в таверну.</div>`
+                ? `<div class="empty-state">${
+                    isFled
+                      ? 'Отряд сбежал с поля боя: существа погибли, а сбежавшие герои ждут возвращения в лазарете замка.'
+                      : canStayOnMap
+                        ? 'Отряд разбит, но у вас остались герои или захваченный замок — можно продолжить вылазку и воскресить павших в лазарете.'
+                        : 'Вылазка завершена поражением. Добыча, золото карты и опыт текущей вылазки не перенесены в таверну.'
+                  }</div>`
                 : ''
         }
 

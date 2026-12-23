@@ -295,6 +295,17 @@ export const GLOBAL_SKILL_CATALOG = {
     requiredLevel: 1,
     perRank: 1,
   },
+  necromancy: {
+    id: 'necromancy',
+    name: 'Некромантия',
+    short: 'Некромантия',
+    desc: 'После победы 1% убитых существ за уровень (округляется в большую сторону) возрождаются в виде скелетов.',
+    color: '#6ad9cf',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    unit: '%',
+  },
 };
 export const GLOBAL_SKILL_IDS = Object.keys(GLOBAL_SKILL_CATALOG);
 
@@ -1123,11 +1134,12 @@ export function getHeroGlobalSkillBonuses(hero) {
     mapSpeed: Math.max(0, Math.floor(Number(gs.map_speed || 0))) * GLOBAL_SKILL_CATALOG.map_speed.perRank,
     hpRegen: Math.max(0, Math.floor(Number(gs.hp_regen || 0))) * GLOBAL_SKILL_CATALOG.hp_regen.perRank,
     mpRegen: Math.max(0, Math.floor(Number(gs.mp_regen || 0))) * GLOBAL_SKILL_CATALOG.mp_regen.perRank,
+    necromancyPct: Math.max(0, Math.floor(Number(gs.necromancy || 0))) * GLOBAL_SKILL_CATALOG.necromancy.perRank,
   };
 }
 
 export function getSquadGlobalBonuses(heroes) {
-  const sum = { gold: 0, wood: 0, metal: 0, mapSpeed: 0, hpRegen: 0, mpRegen: 0 };
+  const sum = { gold: 0, wood: 0, metal: 0, mapSpeed: 0, hpRegen: 0, mpRegen: 0, necromancyPct: 0 };
   for (const h of heroes || []) {
     const b = getHeroGlobalSkillBonuses(h);
     sum.gold += b.gold;
@@ -1136,6 +1148,7 @@ export function getSquadGlobalBonuses(heroes) {
     sum.mapSpeed += b.mapSpeed;
     sum.hpRegen += b.hpRegen;
     sum.mpRegen += b.mpRegen;
+    sum.necromancyPct += b.necromancyPct;
   }
   return sum;
 }

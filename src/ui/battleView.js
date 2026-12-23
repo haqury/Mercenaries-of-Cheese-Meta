@@ -406,6 +406,13 @@ export function renderBattleView(container, app, actions) {
           <button type="button" data-action="defend" ${isPlayerTurn && !animLocked ? '' : 'disabled'}>
             Оборона
           </button>
+          ${
+            !isHotseat && battle.mode !== 'pvp' && battle.mode !== 'pvp_hotseat'
+              ? `<button type="button" class="btn-danger" data-action="flee" ${isPlayerTurn && !animLocked ? '' : 'disabled'} title="Сбежать с поля боя: все существа погибнут, живые герои укроются в лазарете замка">
+                   Сбежать
+                 </button>`
+              : ''
+          }
         </div>
 
         ${
@@ -503,6 +510,7 @@ export function renderBattleView(container, app, actions) {
   container.querySelector('[data-action="close-inspect"]')?.addEventListener('click', () => actions.inspectBattleUnit(null));
   container.querySelector('[data-action="wait"]')?.addEventListener('click', () => actions.battleWait());
   container.querySelector('[data-action="defend"]')?.addEventListener('click', () => actions.battleDefend());
+  container.querySelector('[data-action="flee"]')?.addEventListener('click', () => actions.battleFlee());
   container.querySelectorAll('[data-use-belt]').forEach((btn) => {
     btn.addEventListener('click', () => actions.battleUseConsumable(Number(btn.getAttribute('data-use-belt'))));
   });

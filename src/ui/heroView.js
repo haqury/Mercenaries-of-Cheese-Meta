@@ -374,7 +374,8 @@ export function renderHeroView(container, app, actions) {
     const sk = GLOBAL_SKILL_CATALOG[id];
     const lv = p.globalSkills?.[id] || 0;
     const totalBonus = lv > 0 ? lv * sk.perRank : sk.perRank;
-    const bonusNote = lv > 0 ? `Сейчас: +${totalBonus}` : `На ур. 1: +${totalBonus}`;
+    const unitSuffix = sk.unit || '';
+    const bonusNote = lv > 0 ? `Сейчас: +${totalBonus}${unitSuffix}` : `На ур. 1: +${totalBonus}${unitSuffix}`;
     return renderPerkRow({
       branchId: `global:${id}`,
       title: sk.name,
@@ -497,7 +498,8 @@ export function renderHeroView(container, app, actions) {
             </div>
 
             <div class="doll-preview-wrap">
-              <canvas id="hero-doll-canvas" width="220" height="250"></canvas>
+              <canvas id="hero-doll-canvas" width="220" height="250" data-action="cycle-appearance" title="Кликните, чтобы сменить внешность" style="cursor:pointer;"></canvas>
+              <button type="button" class="btn-xs btn-ghost" data-action="cycle-appearance" style="margin-top:-4px;font-size:10.5px;opacity:0.85;">Клик по портрету — внешность</button>
               <div class="doll-stats-strip tabular">
                 <span title="Здоровье">HP <strong>${stats.hp}</strong></span>
                 <span title="Сила (ближний бой)">СИЛ <strong>${stats.atk}</strong></span>
@@ -671,6 +673,9 @@ export function renderHeroView(container, app, actions) {
   container.querySelector('[data-action="prev-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(-1));
   container.querySelector('[data-action="next-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(1));
   container.querySelector('[data-action="toggle-squad"]')?.addEventListener('click', () => actions.toggleActiveHero(hero.id));
+  container.querySelectorAll('[data-action="cycle-appearance"]').forEach((el) => {
+    el.addEventListener('click', () => actions.cycleHeroAppearance(hero.id));
+  });
 
   container.querySelectorAll('[data-doll-unequip]').forEach((btn) => {
     btn.addEventListener('click', () => actions.heroUnequipDollSlot(hero.id, btn.getAttribute('data-doll-unequip')));

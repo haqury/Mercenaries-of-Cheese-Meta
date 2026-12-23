@@ -238,7 +238,9 @@ function renderZoneModalContent(zoneId, app) {
         <div class="muted" style="font-size:12px;">
           Существа в походе: ${esc(deploySummary)}
         </div>
-        <div class="modal-actions">
+      `,
+      footer: `
+        <div class="modal-actions tavern-zone-footer">
           <button type="button" data-action="close-zone">Закрыть</button>
           <button type="button" class="btn-primary" data-action="start-expedition" ${canLaunch ? '' : 'disabled'}>
             Начать вылазку · ${esc(selectedSize.id)} · ${esc(selectedCastleMeta.short)} · Сл. ${selectedDiff.id} · ${esc(goalBtnText)}
@@ -898,7 +900,8 @@ export function renderTavernView(container, app, actions) {
                     <h3 class="modal-title">${esc(modalMeta.title)}</h3>
                     <button type="button" class="btn-sm btn-ghost" data-action="close-zone" aria-label="Закрыть">✕</button>
                   </div>
-                  ${modalMeta.body}
+                  <div class="tavern-zone-body scroll-y">${modalMeta.body}</div>
+                  ${modalMeta.footer || ''}
                 </div>
               </div>
             `
@@ -982,7 +985,9 @@ export function renderTavernView(container, app, actions) {
   container.querySelector('[data-action="close-servant-bg"]')?.addEventListener('click', (e) => {
     if (e.target.getAttribute('data-action') === 'close-servant-bg') actions.inspectTavernServant(null);
   });
-  container.querySelector('[data-action="start-expedition"]')?.addEventListener('click', () => actions.startExpedition());
+  container.querySelectorAll('[data-action="start-expedition"]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.startExpedition());
+  });
   container.querySelectorAll('[data-map-size]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setMapSize(btn.getAttribute('data-map-size')));
   });

@@ -2100,11 +2100,27 @@ input[type='range'] {
 
 .tavern-zone-modal {
   max-width: 620px;
-  max-height: 86%;
+  max-height: 92%;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.tavern-zone-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.tavern-zone-footer {
+  flex-shrink: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .zone-stats-grid {
@@ -5042,25 +5058,26 @@ input[type='range'] {
 .homm3-castle-main {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .castle-town-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 270px;
   gap: 10px;
-  align-items: stretch;
+  align-items: start;
 }
 
 .castle-scene-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 960 / 420;
+  aspect-ratio: 960 / 540;
   border-radius: 6px;
   overflow: hidden;
   border: 2px solid rgba(181, 141, 61, 0.72);
-  background: #23384d;
-  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.4), 0 6px 18px rgba(0, 0, 0, 0.5);
+  background: #141923;
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45), 0 6px 18px rgba(0, 0, 0, 0.52);
 }
 
 .castle-scene-wrap canvas {
@@ -5075,75 +5092,132 @@ input[type='range'] {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  padding: 2px;
-  background: rgba(255, 224, 128, 0);
-  border: 1.5px solid transparent;
+  padding: 2px 2px 5px;
+  background: transparent;
+  border: none;
   border-radius: 6px;
+  overflow: visible;
   cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  z-index: 1;
 }
 
-.castle-hotspot:hover {
-  background: rgba(255, 224, 128, 0.14);
-  border-color: rgba(255, 218, 112, 0.72);
+.castle-hotspot.edge-left {
+  align-items: flex-start;
+  padding-left: 6px;
+}
+
+.castle-hotspot.edge-right {
+  align-items: flex-end;
+  padding-right: 10px;
+}
+
+.castle-hotspot:hover,
+.castle-hotspot:focus-visible {
+  z-index: 5;
+  outline: none;
 }
 
 .castle-hotspot.selected {
-  background: rgba(255, 224, 128, 0.18);
+  z-index: 4;
+}
+
+.castle-spot-plate {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  max-width: none;
+  padding: 3px 9px;
+  background: rgba(14, 12, 8, 0.86);
+  border: 1px solid rgba(212, 184, 122, 0.52);
+  border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.68);
+  pointer-events: none;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.castle-hotspot.unbuilt .castle-spot-plate {
+  background: rgba(16, 15, 13, 0.82);
+  border-style: dashed;
+  border-color: rgba(190, 174, 136, 0.5);
+}
+
+.castle-hotspot:hover .castle-spot-plate,
+.castle-hotspot:focus-visible .castle-spot-plate {
+  background: rgba(24, 19, 11, 0.94);
+  border-style: solid;
   border-color: #ffe285;
-  box-shadow: 0 0 0 2px rgba(255, 206, 84, 0.35), inset 0 0 18px rgba(255, 224, 128, 0.16);
+  box-shadow: 0 0 12px rgba(255, 208, 84, 0.45), 0 3px 8px rgba(0, 0, 0, 0.78);
+  transform: translateY(-1px);
+}
+
+.castle-hotspot.selected .castle-spot-plate {
+  background: rgba(28, 22, 12, 0.95);
+  border-style: solid;
+  border-color: #ffe285;
+  box-shadow: 0 0 14px rgba(255, 206, 84, 0.55), 0 3px 8px rgba(0, 0, 0, 0.82);
 }
 
 .castle-spot-label {
-  max-width: 100%;
-  padding: 1px 5px;
-  font-size: 9.5px;
+  display: inline-block;
+  width: max-content;
+  max-width: none;
+  padding: 0;
+  font-size: 10px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   color: #f6e7c2;
-  background: rgba(14, 12, 8, 0.78);
-  border: 1px solid rgba(212, 184, 122, 0.4);
-  border-radius: 3px;
+  background: transparent;
+  border: none;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  overflow: visible;
+  text-overflow: clip;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
 .castle-hotspot.unbuilt .castle-spot-label {
-  color: #c8bca0;
-  border-style: dashed;
+  color: #d6cbb2;
 }
 
 .castle-spot-lv {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: -8px;
+  right: -9px;
+  min-width: 17px;
+  height: 17px;
   padding: 0 4px;
-  font-size: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
   font-weight: 800;
+  line-height: 1;
   color: #ffe49c;
-  background: rgba(20, 16, 10, 0.85);
-  border: 1px solid rgba(223, 179, 80, 0.55);
-  border-radius: 3px;
+  background: rgba(22, 17, 10, 0.96);
+  border: 1px solid rgba(223, 179, 80, 0.78);
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
 .castle-hotspot.unbuilt .castle-spot-lv {
-  color: #a9d6a0;
-  border-color: rgba(120, 195, 110, 0.55);
+  color: #a9f0a4;
+  background: rgba(16, 36, 20, 0.96);
+  border-color: rgba(114, 208, 118, 0.82);
 }
 
 .castle-spot-stock {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
   font-size: 9px;
   font-weight: 800;
+  line-height: 1.1;
   color: #8bf0ab;
-  background: rgba(16, 42, 24, 0.9);
-  border: 1px solid rgba(78, 168, 109, 0.75);
+  background: rgba(16, 42, 24, 0.92);
+  border: 1px solid rgba(78, 168, 109, 0.78);
   border-radius: 3px;
+  white-space: nowrap;
 }
 
 .castle-inspector {

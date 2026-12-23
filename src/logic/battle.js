@@ -37,6 +37,7 @@ import {
   getRangedModeBase,
   getSpellTierName,
   getSquadBestCreatureSpec,
+  getSquadGlobalBonuses,
   normalizeHeroPerks,
 } from '../perks.js';
 import {
@@ -1673,6 +1674,21 @@ export function performWait(battle) {
   return true;
 }
 
+export function performFlee(battle) {
+  if (!battle || battle.finished) return false;
+  if (battle.hotseat || battle.mode === 'pvp_hotseat' || battle.mode === 'pvp') return false;
+  battle.winner = 'enemy';
+  battle.finished = true;
+  battle.fled = true;
+  battle.events.push({
+    type: 'text',
+    text: 'Побег!',
+    color: '#ef8a84',
+  });
+  battle.log.unshift('Отряд сбежал с поля боя. Все существа погибли, живые герои укрылись в лазарете.');
+  return true;
+}
+
 export function performUseConsumable(battle, beltIndex, targetId = null) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive || unit.team !== 'ally' || !Array.isArray(unit.belt)) {
@@ -2040,61 +2056,118 @@ export function runEnemyAiTurn(battle) {
 
 export function buildBattleSummary(battle, targetHeroes, targetSupports = null) {
   const victory = battle.winner === 'ally';
+  const fled = Boolean(battle.fled);
+  const isHotseat = Boolean(battle.hotseat || battle.mode === 'pvp_hotseat');
+  const isPvp = battle.mode === 'pvp' || battle.mode === 'pvp_hotseat';
   const rows = [];
   const supportLosses = [];
+  const fallenHeroes = [];
+  const fledHeroes = [];
 
   if (Array.isArray(targetSupports)) {
-    const allySupportUnits = battle.units.filter((u) => u.team === 'ally' && u.unitKind === 'support');
-    const matchedIds = new Set();
-    for (let i = targetSupports.length - 1; i >= 0; i--) {
-      const sup = targetSupports[i];
-      if (!sup) continue;
-      const bUnit =
-        allySupportUnits.find((u) => u.sourceSupportId && u.sourceSupportId === sup.id && !matchedIds.has(u.id)) ||
-        allySupportUnits.find((u) => !u.sourceSupportId && u.supportTypeId === sup.typeId && !matchedIds.has(u.id));
-      if (!bUnit) continue;
-      matchedIds.add(bUnit.id);
-      const before = Math.max(1, Math.floor(Number(sup.count || bUnit.initialStackCount || 1)));
-      const after = Math.min(before, getAliveStackCount(bUnit));
-      const lost = Math.max(0, before - after);
-      if (lost > 0) {
+    if (fled && !isHotseat && !isPvp) {
+      // При побеге с поля боя все существа отряда погибают
+      for (let i = targetSupports.length - 1; i >= 0; i--) {
+        const sup = targetSupports[i];
+        if (!sup) continue;
+        const bUnit = battle.units.find(
+          (u) => u.team === 'ally' && u.unitKind === 'support' && (u.sourceSupportId === sup.id || u.supportTypeId === sup.typeId)
+        );
+        const before = Math.max(1, Math.floor(Number(sup.count || bUnit?.initialStackCount || 1)));
         supportLosses.push({
           typeId: sup.typeId,
-          name: bUnit.name || sup.name || sup.typeId,
+          name: bUnit?.name || sup.name || getCreatureTemplate(sup.typeId)?.name || sup.typeId,
           before,
-          after,
-          lost,
+          after: 0,
+          lost: before,
         });
-      }
-      if (after <= 0) {
         targetSupports.splice(i, 1);
-      } else {
-        sup.count = after;
       }
+      supportLosses.reverse();
+    } else {
+      const allySupportUnits = battle.units.filter((u) => u.team === 'ally' && u.unitKind === 'support');
+      const matchedIds = new Set();
+      for (let i = targetSupports.length - 1; i >= 0; i--) {
+        const sup = targetSupports[i];
+        if (!sup) continue;
+        const bUnit =
+          allySupportUnits.find((u) => u.sourceSupportId && u.sourceSupportId === sup.id && !matchedIds.has(u.id)) ||
+          allySupportUnits.find((u) => !u.sourceSupportId && u.supportTypeId === sup.typeId && !matchedIds.has(u.id));
+        if (!bUnit) continue;
+        matchedIds.add(bUnit.id);
+        const before = Math.max(1, Math.floor(Number(sup.count || bUnit.initialStackCount || 1)));
+        const after = Math.min(before, getAliveStackCount(bUnit));
+        const lost = Math.max(0, before - after);
+        if (lost > 0) {
+          supportLosses.push({
+            typeId: sup.typeId,
+            name: bUnit.name || sup.name || sup.typeId,
+            before,
+            after,
+            lost,
+          });
+        }
+        if (after <= 0) {
+          targetSupports.splice(i, 1);
+        } else {
+          sup.count = after;
+        }
+      }
+      supportLosses.reverse();
     }
-    supportLosses.reverse();
   }
 
   for (const h of targetHeroes) {
     const rec = battle.contributions[h.id];
     const unit = battle.units.find((u) => u.sourceHeroId === h.id);
+    const heroDied = Boolean(unit && !unit.alive);
+
     if (unit) {
-      // ХП и МП героя не восстанавливаются сами по себе после боя (на существ не распространяется)
-      const remainHp = unit.alive ? Math.max(1, Math.round(unit.hp)) : 1;
-      h.currentHp = Math.min(Math.max(1, unit.maxHp), remainHp);
-      h.currentHpRatio = h.currentHp / Math.max(1, unit.maxHp);
-      h.currentMp = Math.max(0, Math.min(Math.max(0, unit.maxMp || 0), Math.round(unit.mp || 0)));
       if (Array.isArray(unit.belt)) {
         h.belt = clone(unit.belt);
       }
       if (Array.isArray(unit.quickSpells)) {
         h.quickSpells = clone(unit.quickSpells);
       }
+
+      if (heroDied && !isHotseat && !isPvp) {
+        // Погибшие герои не воскресают автоматически после боя — отправляются в список павших (лазарет)
+        h.currentHp = 0;
+        h.currentHpRatio = 0;
+        h.currentMp = 0;
+        fallenHeroes.push({
+          id: h.id,
+          name: h.name,
+          role: h.role,
+          level: h.level,
+          status: 'dead',
+          hero: h,
+        });
+      } else if (fled && !isHotseat && !isPvp) {
+        const remainHp = Math.max(1, Math.round(unit.hp));
+        h.currentHp = Math.min(Math.max(1, unit.maxHp), remainHp);
+        h.currentHpRatio = h.currentHp / Math.max(1, unit.maxHp);
+        h.currentMp = Math.max(0, Math.min(Math.max(0, unit.maxMp || 0), Math.round(unit.mp || 0)));
+        fledHeroes.push({
+          id: h.id,
+          name: h.name,
+          role: h.role,
+          level: h.level,
+          status: 'fled',
+          hero: h,
+        });
+      } else {
+        // ХП и МП героя не восстанавливаются сами по себе после боя (на существ не распространяется)
+        const remainHp = unit.alive ? Math.max(1, Math.round(unit.hp)) : 1;
+        h.currentHp = Math.min(Math.max(1, unit.maxHp), remainHp);
+        h.currentHpRatio = h.currentHp / Math.max(1, unit.maxHp);
+        h.currentMp = Math.max(0, Math.min(Math.max(0, unit.maxMp || 0), Math.round(unit.mp || 0)));
+      }
     }
 
     if (!rec) continue;
-    const totalXp = Math.round(victory ? rec.totalXp + 18 : rec.totalXp * 0.65);
-    const { levelsGained, newLevel } = victory
+    const totalXp = fled ? 0 : Math.round(victory ? rec.totalXp + 18 : rec.totalXp * 0.65);
+    const { levelsGained, newLevel } = victory && !heroDied
       ? applyHeroXp(h, totalXp)
       : { levelsGained: 0, newLevel: h.level };
 
@@ -2107,26 +2180,64 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
   }
 
   const droppedItems = [];
-  // Предметы выпадают ТОЛЬКО за штурм замков, PvP и дуэли с соперниками (не за бродячих монстров на карте)
-  const canDropItems = battle.mode === 'map_castle' || battle.mode === 'pvp' || battle.mode === 'raid_duel';
-  if (victory && canDropItems) {
-    const count = battle.mode === 'map_castle' ? 2 : 1 + (Math.random() < 0.45 ? 1 : 0);
+  // Предметы выпадают ТОЛЬКО за PvP и дуэли с соперниками (не за бродячих монстров и не за захват замка)
+  const canDropItems = battle.mode === 'pvp' || battle.mode === 'raid_duel';
+  if (victory && !fled && canDropItems) {
+    const count = 1 + (Math.random() < 0.45 ? 1 : 0);
     for (let i = 0; i < count; i++) {
-      const bonusLv = battle.mode === 'map_castle' ? 1 : 0;
-      const forced = battle.mode === 'map_castle' && i === 0 ? 'rare' : null;
       droppedItems.push({
-        item: generateItem(battle.lootLevel + bonusLv, forced),
+        item: generateItem(battle.lootLevel, null),
         decision: null,
       });
     }
   }
 
-  const isHotseat = Boolean(battle.hotseat || battle.mode === 'pvp_hotseat');
+  let necromancyRaised = null;
+  if (!isHotseat && victory && !fled && Array.isArray(targetSupports) && battle.mode !== 'pvp') {
+    const livingHeroes = targetHeroes.filter((h) => !fallenHeroes.some((fh) => fh.id === h.id));
+    const globalBonuses = getSquadGlobalBonuses(livingHeroes);
+    const necromancyPct = Math.max(0, Number(globalBonuses?.necromancyPct || 0));
+    if (necromancyPct > 0) {
+      let slain = 0;
+      for (const u of battle.units) {
+        if (u.team !== 'enemy' || u.unitKind === 'hero') continue;
+        const before = Math.max(1, Math.floor(Number(u.initialStackCount || 1)));
+        const after = getAliveStackCount(u);
+        slain += Math.max(0, before - after);
+      }
+      if (slain > 0) {
+        const raisedCount = Math.ceil(slain * (necromancyPct / 100));
+        const skelTpl = getCreatureTemplate('ud_skeleton');
+        const skelName = skelTpl?.name || 'Скелет';
+        const existing = targetSupports.find((s) => s && s.typeId === 'ud_skeleton');
+        if (existing) {
+          existing.count = Math.max(1, Math.floor(Number(existing.count || 0))) + raisedCount;
+        } else {
+          targetSupports.push({
+            id: makeId('sup'),
+            typeId: 'ud_skeleton',
+            name: skelName,
+            count: raisedCount,
+          });
+        }
+        necromancyRaised = {
+          unitTypeId: 'ud_skeleton',
+          name: skelName,
+          count: raisedCount,
+          slain,
+          pct: necromancyPct,
+        };
+      }
+    }
+  }
+
   const title = isHotseat
     ? `${victory ? 'Победа Игрока 1' : 'Победа Игрока 2'}: ${battle.title}`
-    : victory
-      ? `Победа: ${battle.title}`
-      : `Поражение: ${battle.title}`;
+    : fled
+      ? `Побег с поля боя: ${battle.title}`
+      : victory
+        ? `Победа: ${battle.title}`
+        : `Поражение: ${battle.title}`;
 
   return {
     type: battle.mode === 'pvp' || battle.mode === 'pvp_hotseat' ? 'pvp' : 'battle',
@@ -2134,11 +2245,15 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
     winnerTeam: battle.winner,
     title,
     victory,
+    fled,
     mode: battle.mode,
     rounds: battle.round,
-    goldReward: isHotseat ? 0 : victory ? battle.goldReward : 0,
+    goldReward: isHotseat || fled ? 0 : victory ? battle.goldReward : 0,
     rows: isHotseat ? [] : rows,
     supportLosses: isHotseat ? [] : supportLosses,
+    fallenHeroes: isHotseat ? [] : fallenHeroes,
+    fledHeroes: isHotseat ? [] : fledHeroes,
+    necromancyRaised: isHotseat ? null : necromancyRaised,
     droppedItems: isHotseat ? [] : droppedItems,
     mapTilePos: battle.mapTilePos,
     rival: battle.rival,

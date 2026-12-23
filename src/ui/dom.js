@@ -98,11 +98,9 @@ export function openHireHeroModal({
 
   const initialRole = roleIds[0] || 'warrior';
   const state = {
-    step: 1,
     roleId: initialRole,
     portraitSeed: Math.floor(Math.random() * 5),
     name: pickRandomName(initialRole, usedNames),
-    startingAbilityId: startingAbilities[0]?.id || 'melee:armor_crack',
     presetId: presets[0]?.id || 'ratnik',
     joinSquad: hasSquadRoom,
   };
@@ -119,115 +117,85 @@ export function openHireHeroModal({
   const renderModal = () => {
     const curRole = roles[state.roleId] || roles.warrior;
     const curPreset = presets.find((p) => p.id === state.presetId) || presets[0];
-    const curAbility = startingAbilities.find((a) => a.id === state.startingAbilityId) || startingAbilities[0];
 
-    let stepBody = '';
-    if (state.step === 1) {
-      stepBody = `
-        <div class="hire-appearance-strip">
-          ${roleIds
-            .map((roleId) => {
-              const role = roles[roleId];
-              if (!role) return '';
-              const selected = state.roleId === roleId;
-              return `
-                <button
-                  type="button"
-                  class="hire-appearance-tile ${selected ? 'selected' : ''}"
-                  data-pick-role="${esc(role.id)}"
-                  aria-label="Образ"
-                >
-                  <canvas class="hire-appearance-canvas" width="92" height="110" data-hire-portrait="${esc(role.id)}"></canvas>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="hire-variant-dots" role="group" aria-label="Вариант">
-          ${[0, 1, 2, 3, 4]
-            .map(
-              (seed) =>
-                `<button type="button" class="hire-variant-dot ${state.portraitSeed === seed ? 'active' : ''}" data-pick-seed="${seed}" aria-label="${seed + 1}"></button>`
-            )
-            .join('')}
-        </div>
-        <div class="hire-preset-grid scroll-y">
-          ${presets
-            .map((pr) => {
-              const selected = state.presetId === pr.id;
-              const st = computePreviewStats(curRole, pr);
-              return `
-                <button type="button" class="hire-option-card ${selected ? 'selected' : ''}" data-pick-preset="${esc(pr.id)}">
-                  <div class="hire-option-top">
-                    <strong class="gold">${esc(pr.name)}</strong>
-                    <span class="muted" style="font-size:11px;">${esc(pr.summary)}</span>
-                  </div>
-                  <div class="hire-class-stats tabular">
-                    <span>HP <strong>${st.hp}</strong></span>
-                    <span>СИЛ <strong>${st.atk}</strong></span>
-                    <span>ЗАЩ <strong>${st.def}</strong></span>
-                    <span>СТР <strong>${st.ranged}</strong></span>
-                    <span>МАГ <strong>${st.mag}</strong></span>
-                    <span>MP <strong>${st.mp}</strong></span>
-                  </div>
-                  <div class="muted" style="font-size:11px;">Снаряжение: ${esc(pr.gearLabel)}</div>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="hire-customize-row">
-          <label class="hire-field">
-            <span class="muted">Имя героя</span>
-            <div style="display:flex;gap:6px;">
-              <input type="text" class="hire-name-input" id="hire-hero-name" maxlength="20" value="${esc(state.name)}" placeholder="Введите имя" />
-              <button type="button" class="btn-sm" data-action="rand-name" title="Случайное имя">🎲</button>
-            </div>
-          </label>
-          <div class="hire-field">
-            <span class="muted">Куда поместить</span>
-            <div class="hire-dest-row">
-              <button type="button" class="btn-sm ${state.joinSquad ? 'btn-active' : ''}" data-pick-dest="squad" ${hasSquadRoom ? '' : 'disabled'}>
-                В отряд
+    const stepBody = `
+      <div class="hire-appearance-strip">
+        ${roleIds
+          .map((roleId) => {
+            const role = roles[roleId];
+            if (!role) return '';
+            const selected = state.roleId === roleId;
+            return `
+              <button
+                type="button"
+                class="hire-appearance-tile ${selected ? 'selected' : ''}"
+                data-pick-role="${esc(role.id)}"
+                aria-label="Образ"
+              >
+                <canvas class="hire-appearance-canvas" width="92" height="110" data-hire-portrait="${esc(role.id)}"></canvas>
               </button>
-              <button type="button" class="btn-sm ${!state.joinSquad ? 'btn-active' : ''}" data-pick-dest="reserve" ${hasReserveRoom ? '' : 'disabled'}>
-                В резерв
+            `;
+          })
+          .join('')}
+      </div>
+      <div class="hire-variant-dots" role="group" aria-label="Вариант">
+        ${[0, 1, 2, 3, 4]
+          .map(
+            (seed) =>
+              `<button type="button" class="hire-variant-dot ${state.portraitSeed === seed ? 'active' : ''}" data-pick-seed="${seed}" aria-label="${seed + 1}"></button>`
+          )
+          .join('')}
+      </div>
+      <div class="hire-preset-grid scroll-y">
+        ${presets
+          .map((pr) => {
+            const selected = state.presetId === pr.id;
+            const st = computePreviewStats(curRole, pr);
+            return `
+              <button type="button" class="hire-option-card ${selected ? 'selected' : ''}" data-pick-preset="${esc(pr.id)}">
+                <div class="hire-option-top">
+                  <strong class="gold">${esc(pr.name)}</strong>
+                  <span class="muted" style="font-size:11px;">${esc(pr.summary)}</span>
+                </div>
+                <div class="hire-class-stats tabular">
+                  <span>HP <strong>${st.hp}</strong></span>
+                  <span>СИЛ <strong>${st.atk}</strong></span>
+                  <span>ЗАЩ <strong>${st.def}</strong></span>
+                  <span>СТР <strong>${st.ranged}</strong></span>
+                  <span>МАГ <strong>${st.mag}</strong></span>
+                  <span>MP <strong>${st.mp}</strong></span>
+                </div>
+                <div class="muted" style="font-size:11px;">Снаряжение: ${esc(pr.gearLabel)}</div>
               </button>
-            </div>
+            `;
+          })
+          .join('')}
+      </div>
+      <div class="hire-customize-row">
+        <label class="hire-field">
+          <span class="muted">Имя героя</span>
+          <div style="display:flex;gap:6px;">
+            <input type="text" class="hire-name-input" id="hire-hero-name" maxlength="20" value="${esc(state.name)}" placeholder="Введите имя" />
+            <button type="button" class="btn-sm" data-action="rand-name" title="Случайное имя">🎲</button>
+          </div>
+        </label>
+        <div class="hire-field">
+          <span class="muted">Куда поместить</span>
+          <div class="hire-dest-row">
+            <button type="button" class="btn-sm ${state.joinSquad ? 'btn-active' : ''}" data-pick-dest="squad" ${hasSquadRoom ? '' : 'disabled'}>
+              В отряд
+            </button>
+            <button type="button" class="btn-sm ${!state.joinSquad ? 'btn-active' : ''}" data-pick-dest="reserve" ${hasReserveRoom ? '' : 'disabled'}>
+              В резерв
+            </button>
           </div>
         </div>
-      `;
-    } else {
-      stepBody = `
-        <div class="soft" style="font-size:12.5px;">
-          Выберите стартовую способность — она откроется сразу на <strong>1 уровне</strong>:
-        </div>
-        <div class="hire-ability-grid scroll-y">
-          ${startingAbilities
-            .map((ab) => {
-              const reqLv = Math.max(1, Number(ab.requiredLevel || 1));
-              const locked = heroLevel < reqLv;
-              const selected = state.startingAbilityId === ab.id && !locked;
-              return `
-                <button type="button" class="hire-option-card ${selected ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pick-ability="${esc(ab.id)}" ${locked ? `disabled title="Требуется уровень героя ≥ ${reqLv}"` : ''}>
-                  <div class="hire-option-top">
-                    <span class="hire-group-tag">${esc(ab.group)}</span>
-                    <strong>${esc(ab.name)}</strong>
-                    ${locked ? `<span class="prog-req-badge">С ур. ${reqLv}</span>` : ''}
-                  </div>
-                  <div class="muted" style="font-size:11.5px;">${esc(ab.desc)}</div>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="hire-summary-strip">
-          <span>Имя: <strong>${esc(state.name || curRole.name)}</strong></span>
-          <span>Тип: <strong class="gold">${esc(curPreset?.name || '—')}</strong></span>
-          <span>Навык: <strong class="emerald">${esc(curAbility?.name || '—')}</strong></span>
-        </div>
-      `;
-    }
+      </div>
+      <div class="hire-summary-strip">
+        <span>Тип: <strong class="gold">${esc(curPreset?.name || '—')}</strong></span>
+        <span>Навык: <strong class="emerald">+1 очко способностей</strong> (выбор в окне героя)</span>
+      </div>
+    `;
 
     backdrop.innerHTML = `
       <div class="modal-box hire-modal-box hire-wizard-box" role="dialog" aria-modal="true" aria-label="Создание героя">
@@ -235,45 +203,15 @@ export function openHireHeroModal({
           <h3 class="modal-title">Найм героя</h3>
           <span class="gold tabular" style="font-weight:700;">${esc(price)} зол.</span>
         </div>
-        <div class="hire-stepper">
-          ${[
-            [1, '1. Персонаж'],
-            [2, '2. Способность'],
-          ]
-            .map(
-              ([num, label]) =>
-                `<button type="button" class="hire-step-btn ${state.step === num ? 'active' : state.step > num ? 'done' : ''}" data-goto-step="${num}">${label}</button>`
-            )
-            .join('')}
-        </div>
         <div class="hire-step-body">${stepBody}</div>
         <div class="modal-actions">
           <button type="button" data-action="cancel">Отмена</button>
-          ${state.step > 1 ? '<button type="button" data-action="prev-step">← Назад</button>' : ''}
-          ${
-            state.step < 2
-              ? '<button type="button" class="btn-primary" data-action="next-step">Далее →</button>'
-              : `<button type="button" class="btn-primary" data-action="confirm-hire">Нанять за ${esc(price)} зол.</button>`
-          }
+          <button type="button" class="btn-primary" data-action="confirm-hire">Нанять за ${esc(price)} зол.</button>
         </div>
       </div>
     `;
 
     backdrop.querySelector('[data-action="cancel"]').addEventListener('click', close);
-    backdrop.querySelector('[data-action="prev-step"]')?.addEventListener('click', () => {
-      state.step = Math.max(1, state.step - 1);
-      renderModal();
-    });
-    backdrop.querySelector('[data-action="next-step"]')?.addEventListener('click', () => {
-      state.step = Math.min(2, state.step + 1);
-      renderModal();
-    });
-    backdrop.querySelectorAll('[data-goto-step]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.step = Number(btn.getAttribute('data-goto-step'));
-        renderModal();
-      });
-    });
 
     backdrop.querySelectorAll('[data-pick-role]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -298,13 +236,6 @@ export function openHireHeroModal({
         renderModal();
       });
     });
-    backdrop.querySelectorAll('[data-pick-ability]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (btn.disabled) return;
-        state.startingAbilityId = btn.getAttribute('data-pick-ability');
-        renderModal();
-      });
-    });
     backdrop.querySelectorAll('[data-pick-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.presetId = btn.getAttribute('data-pick-preset');
@@ -323,7 +254,6 @@ export function openHireHeroModal({
         roleId: state.roleId,
         portraitSeed: state.portraitSeed,
         name: (state.name || '').trim() || pickRandomName(state.roleId, usedNames),
-        startingAbilityId: state.startingAbilityId,
         presetId: state.presetId,
         joinSquad: state.joinSquad,
       };

@@ -1,6 +1,7 @@
 import {
   BASE_MOVE_POINTS,
   EXPEDITION_RESOURCE_KEYS,
+  INFIRMARY_LEVELS,
   MAGE_GUILD_LEVELS,
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
@@ -425,6 +426,195 @@ export function mergeSquads(expedition, fromSquadId, intoSquadId) {
   return { ok: true, squad: into };
 }
 
+/**
+ * Послотовый обмен/перенос/слияние героев и существ между двумя союзными отрядами (как в HoMM3).
+ */
+export function transferSquadExchangeSlot(expedition, leftSquadId, rightSquadId, fromSide, fromIdx, toSide, toIdx) {
+  const left = expedition?.squads?.find((s) => s.id === leftSquadId);
+  const right = expedition?.squads?.find((s) => s.id === rightSquadId);
+  if (!left || !right || left.id === right.id) {
+    return { ok: false, reason: 'Отряд для обмена не найден.' };
+  }
+  const dist = Math.max(Math.abs(left.x - right.x), Math.abs(left.y - right.y));
+  if (dist > 2) return { ok: false, reason: 'Отряды слишком далеко друг от друга.' };
+  if (fromSide === toSide && fromIdx === toIdx) return { ok: true, noop: true };
+
+  const buildSlotArr = (sq) => {
+    const arr = new Array(MAX_EXPEDITION_UNITS).fill(null);
+    let i = 0;
+    for (const h of sq.heroes || []) if (i < MAX_EXPEDITION_UNITS) arr[i++] = { kind: 'hero', hero: h };
+    for (const u of sq.supportUnits || []) if (i < MAX_EXPEDITION_UNITS) arr[i++] = { kind: 'support', unit: u };
+    return arr;
+  };
+
+  const srcSq = fromSide === 'left' ? left : right;
+  const dstSq = toSide === 'left' ? left : right;
+  const srcSlots = buildSlotArr(srcSq);
+  const dstSlots = buildSlotArr(dstSq);
+  const src = srcSlots[fromIdx] || null;
+  const dst = dstSlots[toIdx] || null;
+  if (!src) return { ok: false, reason: 'Исходная ячейка пуста.' };
+
+  // 1) Внутри одного отряда — слияние одинаковых существ или перестановка существ
+  if (fromSide === toSide) {
+    if (src.kind === 'support' && dst && dst.kind === 'support') {
+      const sIdx = srcSq.supportUnits.findIndex((u) => u.id === src.unit.id);
+      const dIdx = srcSq.supportUnits.findIndex((u) => u.id === dst.unit.id);
+      if (sIdx === -1 || dIdx === -1) return { ok: true, noop: true };
+      if (src.unit.typeId === dst.unit.typeId) {
+        dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+        dst.unit.specRank = Math.max(dst.unit.specRank || 0, src.unit.specRank || 0);
+        srcSq.supportUnits.splice(sIdx, 1);
+      } else {
+        const tmp = srcSq.supportUnits[sIdx];
+        srcSq.supportUnits[sIdx] = srcSq.supportUnits[dIdx];
+        srcSq.supportUnits[dIdx] = tmp;
+      }
+      syncSquadSlotOrder(srcSq);
+      syncActiveSquadMirror(expedition);
+      return { ok: true, action: 'reorder' };
+    }
+    return { ok: true, noop: true };
+  }
+
+  // 2) Перенос / обмен героя между отрядами
+  if (src.kind === 'hero' || (dst && dst.kind === 'hero')) {
+    if (src.kind === 'hero' && dst && dst.kind === 'hero') {
+      const sIdx = srcSq.heroes.findIndex((h) => h.id === src.hero.id);
+      const dIdx = dstSq.heroes.findIndex((h) => h.id === dst.hero.id);
+      if (sIdx === -1 || dIdx === -1) return { ok: false, reason: 'Герой не найден.' };
+      const tmp = srcSq.heroes[sIdx];
+      srcSq.heroes[sIdx] = dstSq.heroes[dIdx];
+      dstSq.heroes[dIdx] = tmp;
+      srcSq.name = srcSq.heroes[0]?.name || srcSq.name;
+      dstSq.name = dstSq.heroes[0]?.name || dstSq.name;
+      syncSquadSlotOrder(srcSq);
+      syncSquadSlotOrder(dstSq);
+      syncActiveSquadMirror(expedition);
+      expedition.log.unshift(`Обмен героями: ${src.hero.name} ↔ ${dst.hero.name}.`);
+      return { ok: true, action: 'swap_hero' };
+    }
+    if (src.kind === 'hero') {
+      if ((srcSq.heroes?.length || 0) <= 1) {
+        return { ok: false, reason: 'В отряде должен остаться минимум 1 герой (или обменяйте его с другим героем).' };
+      }
+      if ((dstSq.heroes?.length || 0) + (dstSq.supportUnits?.length || 0) >= MAX_EXPEDITION_UNITS) {
+        return { ok: false, reason: `В отряде «${dstSq.name}» нет свободных ячеек.` };
+      }
+      const sIdx = srcSq.heroes.findIndex((h) => h.id === src.hero.id);
+      if (sIdx === -1) return { ok: false, reason: 'Герой не найден.' };
+      const [movedHero] = srcSq.heroes.splice(sIdx, 1);
+      dstSq.heroes.push(movedHero);
+      srcSq.name = srcSq.heroes[0]?.name || srcSq.name;
+      dstSq.name = dstSq.heroes[0]?.name || dstSq.name;
+      syncSquadSlotOrder(srcSq);
+      syncSquadSlotOrder(dstSq);
+      syncActiveSquadMirror(expedition);
+      expedition.log.unshift(`${movedHero.name} перешёл в отряд «${dstSq.name}».`);
+      return { ok: true, action: 'move_hero' };
+    }
+    return { ok: false, reason: 'Нельзя обменять существо на героя.' };
+  }
+
+  // 3) Слияние / перенос / обмен стеков существ между двумя отрядами
+  if (dst && dst.kind === 'support' && src.unit.typeId === dst.unit.typeId) {
+    const sIdx = srcSq.supportUnits.findIndex((u) => u.id === src.unit.id);
+    if (sIdx !== -1) srcSq.supportUnits.splice(sIdx, 1);
+    dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+    dst.unit.specRank = Math.max(dst.unit.specRank || 0, src.unit.specRank || 0);
+    syncSquadSlotOrder(srcSq);
+    syncSquadSlotOrder(dstSq);
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: 'merge' };
+  }
+
+  if (!dst) {
+    const existingDst = dstSq.supportUnits.find((u) => u.typeId === src.unit.typeId);
+    if (!existingDst && (dstSq.heroes?.length || 0) + (dstSq.supportUnits?.length || 0) >= MAX_EXPEDITION_UNITS) {
+      return { ok: false, reason: `В отряде «${dstSq.name}» все ${MAX_EXPEDITION_UNITS} ячеек заняты.` };
+    }
+    const sIdx = srcSq.supportUnits.findIndex((u) => u.id === src.unit.id);
+    if (sIdx === -1) return { ok: false, reason: 'Стек не найден.' };
+    const [moved] = srcSq.supportUnits.splice(sIdx, 1);
+    mergeOrPushSupport(dstSq.supportUnits, moved);
+    syncSquadSlotOrder(srcSq);
+    syncSquadSlotOrder(dstSq);
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: existingDst ? 'merge' : 'move' };
+  }
+
+  // Обмен двух разных стеков существ
+  const sIdx = srcSq.supportUnits.findIndex((u) => u.id === src.unit.id);
+  const dIdx = dstSq.supportUnits.findIndex((u) => u.id === dst.unit.id);
+  if (sIdx !== -1 && dIdx !== -1) {
+    const tmp = srcSq.supportUnits[sIdx];
+    srcSq.supportUnits[sIdx] = dstSq.supportUnits[dIdx];
+    dstSq.supportUnits[dIdx] = tmp;
+    syncSquadSlotOrder(srcSq);
+    syncSquadSlotOrder(dstSq);
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: 'swap' };
+  }
+  return { ok: false, reason: 'Не удалось обменять стеки.' };
+}
+
+export function swapAllSquadCreatures(expedition, leftSquadId, rightSquadId) {
+  const left = expedition?.squads?.find((s) => s.id === leftSquadId);
+  const right = expedition?.squads?.find((s) => s.id === rightSquadId);
+  if (!left || !right || left.id === right.id) {
+    return { ok: false, reason: 'Отряд для обмена не найден.' };
+  }
+  const leftSupports = left.supportUnits || [];
+  const rightSupports = right.supportUnits || [];
+  if (leftSupports.length === 0 && rightSupports.length === 0) {
+    return { ok: false, reason: 'В обоих отрядах нет существ для обмена.' };
+  }
+  if (
+    (left.heroes?.length || 0) + rightSupports.length > MAX_EXPEDITION_UNITS ||
+    (right.heroes?.length || 0) + leftSupports.length > MAX_EXPEDITION_UNITS
+  ) {
+    return { ok: false, reason: `Не хватает ячеек (макс. ${MAX_EXPEDITION_UNITS}) для обмена всеми существами.` };
+  }
+  left.supportUnits = rightSupports;
+  right.supportUnits = leftSupports;
+  syncSquadSlotOrder(left);
+  syncSquadSlotOrder(right);
+  syncActiveSquadMirror(expedition);
+  expedition.log.unshift(`Обмен существами между отрядами «${left.name}» и «${right.name}».`);
+  return { ok: true };
+}
+
+export function moveAllCreaturesBetweenSquads(expedition, fromSquadId, intoSquadId) {
+  const from = expedition?.squads?.find((s) => s.id === fromSquadId);
+  const into = expedition?.squads?.find((s) => s.id === intoSquadId);
+  if (!from || !into || from.id === into.id) {
+    return { ok: false, reason: 'Отряд не найден.' };
+  }
+  if (!Array.isArray(from.supportUnits) || from.supportUnits.length === 0) {
+    return { ok: false, reason: `В отряде «${from.name}» нет существ для передачи.` };
+  }
+  let moved = 0;
+  for (let i = 0; i < from.supportUnits.length; ) {
+    const unit = from.supportUnits[i];
+    const existing = into.supportUnits.find((u) => u.typeId === unit.typeId);
+    const hasSlot = (into.heroes?.length || 0) + (into.supportUnits?.length || 0) < MAX_EXPEDITION_UNITS;
+    if (!existing && !hasSlot) {
+      i += 1;
+      continue;
+    }
+    from.supportUnits.splice(i, 1);
+    mergeOrPushSupport(into.supportUnits, unit);
+    moved += 1;
+  }
+  if (moved === 0) {
+    return { ok: false, reason: `В отряде «${into.name}» нет свободных ячеек.` };
+  }
+  syncSquadSlotOrder(from);
+  syncSquadSlotOrder(into);
+  syncActiveSquadMirror(expedition);
+  return { ok: true, moved };
+}
+
 // ---------- Быстрый A* с двоичной кучей для карт до 144×144 (8 направлений!) ----------
 class MinHeap {
   constructor() {
@@ -677,6 +867,12 @@ export function ensureCastleState(castleObj, expedition = null) {
   if (!castleObj.mageGuild || typeof castleObj.mageGuild !== 'object') {
     castleObj.mageGuild = { level: 0, maxLevel: MAGE_GUILD_LEVELS.length - 1 };
   }
+  if (!castleObj.infirmary || typeof castleObj.infirmary !== 'object') {
+    castleObj.infirmary = { level: 0, maxLevel: INFIRMARY_LEVELS.length - 1 };
+  }
+  if (expedition && !Array.isArray(expedition.fallenHeroes)) {
+    expedition.fallenHeroes = [];
+  }
   if (!Array.isArray(castleObj.garrisonSupports)) {
     castleObj.garrisonSupports = [];
   }
@@ -755,6 +951,158 @@ export function upgradeMageGuild(expedition, castleObj) {
   castleObj.mageGuild.level = next.level;
   expedition.log.unshift(`В замке «${castleObj.label}» улучшена ${next.name} (+${next.mpRegen} MP/ход героям в замке).`);
   return { ok: true, mageGuild: next };
+}
+
+export function getInfirmaryInfo(castleObj) {
+  ensureCastleState(castleObj);
+  const curLv = Math.max(0, Math.min(INFIRMARY_LEVELS.length - 1, castleObj.infirmary?.level || 0));
+  const current = INFIRMARY_LEVELS[curLv] || INFIRMARY_LEVELS[0];
+  const next = curLv < INFIRMARY_LEVELS.length - 1 ? INFIRMARY_LEVELS[curLv + 1] : null;
+  return { current, next, maxLevel: INFIRMARY_LEVELS.length - 1 };
+}
+
+export function upgradeInfirmary(expedition, castleObj) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  const { next } = getInfirmaryInfo(castleObj);
+  if (!next) return { ok: false, reason: 'Лазарет уже на максимальном уровне (5).' };
+  const check = checkResourceCost(expedition, next.upgradeCost);
+  if (!check.ok) return check;
+  spendResourceCost(expedition, next.upgradeCost);
+  castleObj.infirmary.level = next.level;
+  expedition.log.unshift(`В замке «${castleObj.label}» построен ${next.name} (+${next.hpRegen} HP/ход героям в замке).`);
+  return { ok: true, infirmary: next };
+}
+
+export function getHeroHealCost(hero) {
+  if (!hero) return 0;
+  const stats = getHeroTotalStats(hero);
+  const maxHp = Math.max(1, stats.hp);
+  const curHp = getHeroCurrentHp(hero, maxHp);
+  return Math.max(0, Math.round(maxHp - curHp));
+}
+
+export function getCastleHealableHeroes(expedition, castleObj) {
+  if (!castleObj || !expedition) return [];
+  const list = [];
+  const seen = new Set();
+  const pushHero = (h, locationLabel) => {
+    if (!h || seen.has(h.id)) return;
+    seen.add(h.id);
+    const stats = getHeroTotalStats(h);
+    const maxHp = Math.max(1, stats.hp);
+    const curHp = getHeroCurrentHp(h, maxHp);
+    const missing = Math.max(0, Math.round(maxHp - curHp));
+    list.push({ hero: h, curHp, maxHp, cost: missing, locationLabel });
+  };
+  if (castleObj.garrisonHero) {
+    pushHero(castleObj.garrisonHero, 'Гарнизон');
+  }
+  const visitingSq = getSquadAt(expedition, castleObj.x, castleObj.y) || getActiveSquad(expedition);
+  if (visitingSq) {
+    for (const h of visitingSq.heroes || []) {
+      pushHero(h, 'Отряд в замке');
+    }
+  }
+  return list;
+}
+
+export function healHeroInCastle(expedition, castleObj, heroId) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  ensureCastleState(castleObj, expedition);
+  if ((castleObj.infirmary?.level || 0) <= 0) {
+    return { ok: false, reason: 'Сначала постройте лазарет в замке.' };
+  }
+  const entry = getCastleHealableHeroes(expedition, castleObj).find((e) => e.hero.id === heroId);
+  if (!entry) return { ok: false, reason: 'Герой не найден в замке.' };
+  if (entry.cost <= 0) return { ok: false, reason: 'У героя уже полное здоровье.' };
+  if ((expedition.localGold || 0) < entry.cost) {
+    return { ok: false, reason: `Нужно ${entry.cost} зол. карты (1 HP = 1 зол.).` };
+  }
+  expedition.localGold -= entry.cost;
+  entry.hero.currentHp = entry.maxHp;
+  entry.hero.currentHpRatio = 1;
+  expedition.log.unshift(`Лазарет («${castleObj.label}»): ${entry.hero.name} полностью исцелён (+${entry.cost} HP за ${entry.cost} зол.).`);
+  return { ok: true, hero: entry.hero, cost: entry.cost, healed: entry.cost };
+}
+
+export function getResurrectCost(fallenEntry) {
+  if (!fallenEntry) return 0;
+  const lv = Math.max(1, Number(fallenEntry.hero?.level || fallenEntry.level || 1));
+  return fallenEntry.status === 'fled' ? Math.max(40, lv * 50) : Math.max(80, lv * 90);
+}
+
+export function resurrectHeroInCastle(expedition, castleObj, heroId) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  ensureCastleState(castleObj, expedition);
+  if ((castleObj.infirmary?.level || 0) <= 0) {
+    return { ok: false, reason: 'Сначала постройте лазарет в замке.' };
+  }
+  const fallen = expedition.fallenHeroes || [];
+  const idx = fallen.findIndex((e) => (e.id || e.hero?.id) === heroId);
+  if (idx < 0) return { ok: false, reason: 'Герой не найден в списке павших или сбежавших.' };
+  const entry = fallen[idx];
+  const cost = getResurrectCost(entry);
+  if ((expedition.localGold || 0) < cost) {
+    return { ok: false, reason: `Недостаточно золота: нужно ${cost} зол. карты.` };
+  }
+  const hero = entry.hero;
+  if (!hero) return { ok: false, reason: 'Данные героя недоступны.' };
+
+  expedition.localGold -= cost;
+  fallen.splice(idx, 1);
+
+  const stats = getHeroTotalStats(hero);
+  const maxHp = Math.max(1, stats.hp);
+  if (entry.status === 'fled') {
+    const savedHp = Math.max(1, Math.min(maxHp, Math.round(hero.currentHp || maxHp)));
+    hero.currentHp = savedHp;
+    hero.currentHpRatio = savedHp / maxHp;
+  } else {
+    const reviveHp = Math.max(1, Math.round(maxHp * 0.5));
+    hero.currentHp = reviveHp;
+    hero.currentHpRatio = reviveHp / maxHp;
+    hero.currentMp = Math.max(0, Math.round((stats.mp || 0) * 0.5));
+  }
+
+  let placement = 'garrison';
+  const visitingSq = getSquadAt(expedition, castleObj.x, castleObj.y);
+  if (visitingSq && (visitingSq.heroes?.length || 0) + (visitingSq.supportUnits?.length || 0) < MAX_EXPEDITION_UNITS) {
+    visitingSq.heroes.push(hero);
+    syncSquadSlotOrder(visitingSq);
+    placement = 'squad';
+  } else if (!castleObj.garrisonHero) {
+    castleObj.garrisonHero = hero;
+    placement = 'garrison';
+  } else {
+    const newSq = {
+      id: makeId('sq'),
+      name: hero.name,
+      owner: 'p1',
+      x: castleObj.x,
+      y: castleObj.y,
+      movePoints: BASE_MOVE_POINTS,
+      maxMovePoints: BASE_MOVE_POINTS,
+      heroes: [hero],
+      supportUnits: [],
+      queuedPath: null,
+    };
+    syncSquadSlotOrder(newSq);
+    expedition.squads.push(newSq);
+    expedition.activeSquadId = newSq.id;
+    placement = 'new_squad';
+  }
+
+  recalcCastleBonuses(expedition);
+  syncActiveSquadMirror(expedition);
+  const verb = entry.status === 'fled' ? 'возвращён в строй' : 'воскрешён';
+  expedition.log.unshift(`Лазарет («${castleObj.label}»): ${hero.name} ${verb} за ${cost} зол.`);
+  return { ok: true, hero, cost, status: entry.status, placement };
 }
 
 export function getDwellingUpgradeInfo(dwelling) {
@@ -1123,39 +1471,45 @@ export function endExpeditionTurn(expedition) {
   expedition.gems = (expedition.gems || 0) + gemsIncome;
 
   const castleMageMap = new Map();
+  const castleInfirmaryMap = new Map();
   for (const c of castles) {
     const mLv = c.mageGuild?.level || 0;
     if (mLv > 0 && c.x != null && c.y != null) {
       castleMageMap.set(`${c.x},${c.y}`, mLv * 10);
     }
+    const iLv = c.infirmary?.level || 0;
+    if (iLv > 0 && c.x != null && c.y != null) {
+      castleInfirmaryMap.set(`${c.x},${c.y}`, iLv * 10);
+    }
   }
 
-  const applyHeroTurnRegen = (h, extraMp = 0) => {
+  const applyHeroTurnRegen = (h, extraMp = 0, extraHp = 0) => {
     const stats = getHeroTotalStats(h);
     const maxHp = Math.max(1, stats.hp);
     const maxMp = Math.max(0, stats.mp);
     const gb = getHeroGlobalSkillBonuses(h);
     const castleHeal = healPct > 0 ? Math.round(maxHp * healPct) : 0;
-    const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + castleHeal);
+    const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + castleHeal + extraHp);
     const nextMp = Math.min(maxMp, getHeroCurrentMp(h, maxMp) + gb.mpRegen + extraMp);
     h.currentHp = nextHp;
     h.currentHpRatio = nextHp / maxHp;
     h.currentMp = nextMp;
   };
 
-  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков/Гильдии магов!
+  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков/Гильдии магов/Лазарета!
   for (const sq of expedition.squads || []) {
     const sqMaxMove = BASE_MOVE_POINTS + Math.min(6, bonusMove) + getSquadGlobalBonuses(sq.heroes || []).mapSpeed;
     sq.maxMovePoints = sqMaxMove;
     sq.movePoints = sqMaxMove;
     const castleMpBonus = castleMageMap.get(`${sq.x},${sq.y}`) || 0;
+    const castleHpBonus = castleInfirmaryMap.get(`${sq.x},${sq.y}`) || 0;
     for (const h of sq.heroes || []) {
-      applyHeroTurnRegen(h, castleMpBonus);
+      applyHeroTurnRegen(h, castleMpBonus, castleHpBonus);
     }
   }
   for (const c of castles) {
     if (c.garrisonHero) {
-      applyHeroTurnRegen(c.garrisonHero, (c.mageGuild?.level || 0) * 10);
+      applyHeroTurnRegen(c.garrisonHero, (c.mageGuild?.level || 0) * 10, (c.infirmary?.level || 0) * 10);
     }
   }
   if (expedition.hotseat) {

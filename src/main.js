@@ -26,6 +26,7 @@ import {
   getActiveUnit,
   performBasicAttack,
   performDefend,
+  performFlee,
   performMagicCast,
   performMove,
   performRangedAttack,
@@ -37,6 +38,7 @@ import {
 import { calcSquadPower } from './logic/formulas.js';
 import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
 import { generateShopStock } from './logic/items.js';
+import { triggerBuildingRevealFlash } from './castleScene.js';
 import { createExpedition, revealTilesAround } from './logic/mapGen.js';
 import {
   applyChestReward,
@@ -48,30 +50,37 @@ import {
   findMapPath,
   getActiveSquad,
   getAllExpeditionHeroes,
+  getCapturedCastles,
   getGarrisonedHeroes,
   getSquadAt,
   getStepCost,
+  healHeroInCastle,
   hireCastleCreature,
   hireFromDwelling,
   hireSupportUnit,
   mergeSquads,
+  moveAllCreaturesBetweenSquads,
   moveItemToExtractSlot,
   moveItemToFieldLoot,
   moveSquadSlot,
   recalcCastleBonuses,
+  resurrectHeroInCastle,
   retrieveHeroFromCastle,
   selectSquad,
   sellFieldItem,
   splitHeroToNewSquad,
+  swapAllSquadCreatures,
   syncActiveSquadMirror,
   storeAllCreaturesInCastle,
   swapCastleHeroes,
   syncSquadSlotOrder,
   takeAllCreaturesFromCastle,
   transferCastleSlot,
+  transferSquadExchangeSlot,
   transferUnitBetweenSquads,
   upgradeCastle,
   upgradeCastleDwelling,
+  upgradeInfirmary,
   upgradeMageGuild,
   upgradeTownHall,
 } from './logic/mapLogic.js';
@@ -160,6 +169,7 @@ const app = {
   castleSelectedBuilding: 'town_hall',
   castleViewTab: 'town',
   castleSelectedSlot: null,
+  exchangeModal: null, // { leftSquadId, rightSquadId, selectedSlot: { side, idx } | null } | null
   lootModal: null, // { title, items: [], selected: { kind, id } } | null
   chestModal: null, // { chestId, label, options: [], pos } | null
   inventoryFilter: 'all',
@@ -247,12 +257,50 @@ function finalizeBattleNow() {
   const activeSqForLosses = !isHotseat && !isPvp && app.expedition ? getActiveSquad(app.expedition) : null;
   const targetSupports = activeSqForLosses ? activeSqForLosses.supportUnits : null;
   const summary = buildBattleSummary(app.battle, targetHeroes, targetSupports);
-  if (app.battle.mode === 'map_enemy') {
+  if (app.battle.mode === 'map_enemy' || app.battle.mode === 'map_castle') {
     summary.droppedItems = [];
   }
   if (activeSqForLosses && app.expedition) {
+    if (!Array.isArray(app.expedition.fallenHeroes)) app.expedition.fallenHeroes = [];
+    const removeFromSquadIds = new Set();
+    const recordFallen = (entry, status) => {
+      const hId = entry.id || entry.hero?.id;
+      if (!hId) return;
+      removeFromSquadIds.add(hId);
+      if (!app.expedition.fallenHeroes.some((f) => (f.id || f.hero?.id) === hId)) {
+        app.expedition.fallenHeroes.push({
+          id: hId,
+          name: entry.name || entry.hero?.name || 'Герой',
+          role: entry.role || entry.hero?.role,
+          level: entry.level || entry.hero?.level || 1,
+          status,
+          hero: entry.hero,
+        });
+      }
+    };
+    for (const fh of summary.fallenHeroes || []) recordFallen(fh, 'dead');
+    for (const fh of summary.fledHeroes || []) recordFallen(fh, 'fled');
+    if (removeFromSquadIds.size > 0) {
+      activeSqForLosses.heroes = (activeSqForLosses.heroes || []).filter((h) => !removeFromSquadIds.has(h.id));
+    }
+    if ((summary.fallenHeroes || []).length > 0) {
+      app.expedition.log.unshift(
+        `Погибли в бою: ${(summary.fallenHeroes || []).map((h) => h.name).join(', ')}. Их можно воскресить в лазарете замка.`
+      );
+    }
+    if (summary.fled) {
+      app.expedition.log.unshift('Отряд сбежал с поля боя. Все существа погибли, живых героев можно вернуть в лазарете замка.');
+    }
     syncSquadSlotOrder(activeSqForLosses);
     syncActiveSquadMirror(app.expedition);
+    if (summary.necromancyRaised?.count > 0) {
+      app.expedition.log.unshift(
+        `Некромантия: возрождено ${summary.necromancyRaised.count} ${summary.necromancyRaised.name} (${summary.necromancyRaised.pct}% от ${summary.necromancyRaised.slain} павших).`
+      );
+    }
+    const remainingHeroes = getAllExpeditionHeroes(app.expedition);
+    const ownedCastles = getCapturedCastles(app.expedition);
+    summary.stayOnMap = Boolean(remainingHeroes.length > 0 || ownedCastles.length > 0);
   }
   if (isHotseat) {
     sfx.victory();
@@ -719,7 +767,7 @@ function resolveTileArrival(exp, step) {
   return false;
 }
 
-function animateMapTravel(exp, steps, remainingSteps = []) {
+function animateMapTravel(exp, steps, remainingSteps = [], afterArrival = null) {
   const squad = getActiveSquad(exp);
   if (!squad || !steps.length) return;
   let idx = 0;
@@ -802,6 +850,8 @@ function animateMapTravel(exp, steps, remainingSteps = []) {
         app.travelRafId = null;
         if (!stop && remainingSteps.length > 0) {
           showToast(`ОД закончились. Осталось ${remainingSteps.length} кл. пути — нажмите «Конец хода».`);
+        } else if (!stop && typeof afterArrival === 'function') {
+          afterArrival();
         }
         render();
         return;
@@ -1593,6 +1643,19 @@ const actions = {
     render();
   },
 
+  cycleHeroAppearance(heroId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    const curIdx = ROLE_IDS.indexOf(hero.role);
+    const nextRole = ROLE_IDS[(curIdx + 1) % ROLE_IDS.length];
+    hero.role = nextRole;
+    hero.portraitSeed = ((hero.portraitSeed || 0) + 1) % 5;
+    sfx.click();
+    showToast(`Внешность героя: ${ROLES[nextRole]?.name || nextRole}.`);
+    saveProgress();
+    render();
+  },
+
   sellInventoryItem(itemId) {
     const idx = app.save.inventory.findIndex((it) => it.id === itemId);
     if (idx === -1) return;
@@ -1976,7 +2039,59 @@ const actions = {
         animateMapTravel(exp, affordableSteps, remainingSteps);
         return;
       }
-      actions.selectMapSquad(clickedSquad.id);
+      // Союзный отряд: открываем меню обмена как в HoMM3 (если рядом — сразу, иначе подходим)
+      const dist = Math.max(Math.abs(clickedSquad.x - activeSquad.x), Math.abs(clickedSquad.y - activeSquad.y));
+      if (dist <= 1) {
+        actions.openSquadExchange(activeSquad.id, clickedSquad.id);
+        return;
+      }
+      let bestPath = null;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = clickedSquad.x + dx;
+          const ny = clickedSquad.y + dy;
+          const cand = findMapPath(exp, nx, ny, activeSquad);
+          if (cand && (!bestPath || cand.cost < bestPath.cost)) bestPath = cand;
+        }
+      }
+      if (!bestPath) {
+        showToast('Невозможно подойти к союзному отряду для обмена.');
+        return;
+      }
+      const affordableSteps = [];
+      const remainingSteps = [];
+      let remain = activeSquad.movePoints;
+      let prevX = activeSquad.x;
+      let prevY = activeSquad.y;
+      let outOfMp = false;
+      for (const step of bestPath.path) {
+        const cost = getStepCost(exp, prevX, prevY, step.x, step.y);
+        if (!outOfMp && cost <= remain + 0.001) {
+          remain -= cost;
+          affordableSteps.push(step);
+          prevX = step.x;
+          prevY = step.y;
+        } else {
+          outOfMp = true;
+          remainingSteps.push(step);
+        }
+      }
+      if (affordableSteps.length === 0) {
+        activeSquad.queuedPath = bestPath.path;
+        showToast('Недостаточно ОД — подойдите ближе к союзному отряду для обмена.');
+        render();
+        return;
+      }
+      animateMapTravel(exp, affordableSteps, remainingSteps, () => {
+        const distNow = Math.max(Math.abs(clickedSquad.x - activeSquad.x), Math.abs(clickedSquad.y - activeSquad.y));
+        if (distNow <= 1) {
+          app.castleModalId = null;
+          app.squadModalSquadId = null;
+          app.exchangeModal = { leftSquadId: activeSquad.id, rightSquadId: clickedSquad.id, selectedSlot: null };
+          sfx.click();
+        }
+      });
       return;
     }
 
@@ -2205,6 +2320,7 @@ const actions = {
     if (!castleObj) return;
     const res = upgradeTownHall(app.expedition, castleObj);
     if (res.ok) {
+      triggerBuildingRevealFlash('town_hall');
       sfx.buff();
       showToast(`Построено: ${res.townHall.name} (+${res.townHall.goldIncome} зол./день).`);
     } else {
@@ -2219,8 +2335,53 @@ const actions = {
     if (!castleObj) return;
     const res = upgradeMageGuild(app.expedition, castleObj);
     if (res.ok) {
+      triggerBuildingRevealFlash('mage_guild');
       sfx.buff();
       showToast(`${res.mageGuild.name}: +${res.mageGuild.mpRegen} MP/ход героям в замке.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  upgradeCastleInfirmary(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = upgradeInfirmary(app.expedition, castleObj);
+    if (res.ok) {
+      triggerBuildingRevealFlash('infirmary');
+      sfx.buff();
+      showToast(`${res.infirmary.name}: +${res.infirmary.hpRegen} HP/ход героям в замке.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  healCastleHero(castleId, heroId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = healHeroInCastle(app.expedition, castleObj, heroId);
+    if (res.ok) {
+      sfx.heal();
+      showToast(`${res.hero.name}: полностью исцелён за ${res.cost} зол.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  resurrectCastleHero(castleId, heroId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = resurrectHeroInCastle(app.expedition, castleObj, heroId);
+    if (res.ok) {
+      sfx.buff();
+      const verb = res.status === 'fled' ? 'возвращён в строй' : 'воскрешён';
+      showToast(`${res.hero.name} ${verb} за ${res.cost} зол.`);
     } else {
       showToast(res.reason);
     }
@@ -2233,6 +2394,7 @@ const actions = {
     if (!castleObj) return;
     const res = upgradeCastleDwelling(app.expedition, castleObj, unitTypeId);
     if (res.ok) {
+      triggerBuildingRevealFlash(unitTypeId);
       sfx.buff();
       showToast(`${res.dwelling.name} ур. ${res.dwelling.level}: прирост ${res.dwelling.weeklyGrowth}/нед. (+${res.addedStock} в наличии).`);
     } else {
@@ -2265,6 +2427,108 @@ const actions = {
     } else if (!res.noop) {
       sfx.click();
     }
+    render();
+  },
+
+  openSquadExchange(leftSquadId, rightSquadId) {
+    if (!app.expedition) return;
+    if (!leftSquadId || !rightSquadId || leftSquadId === rightSquadId) return;
+    app.castleModalId = null;
+    app.squadModalSquadId = null;
+    app.exchangeModal = { leftSquadId, rightSquadId, selectedSlot: null };
+    sfx.click();
+    render();
+  },
+
+  closeSquadExchange() {
+    if (!app.exchangeModal) return;
+    app.exchangeModal = null;
+    sfx.click();
+    render();
+  },
+
+  clickExchangeSlot(side, idx) {
+    const ex = app.exchangeModal;
+    if (!ex || !app.expedition) return;
+    const sel = ex.selectedSlot;
+    if (!sel) {
+      ex.selectedSlot = { side, idx };
+      sfx.click();
+      render();
+      return;
+    }
+    if (sel.side === side && sel.idx === idx) {
+      ex.selectedSlot = null;
+      sfx.click();
+      render();
+      return;
+    }
+    const res = transferSquadExchangeSlot(
+      app.expedition,
+      ex.leftSquadId,
+      ex.rightSquadId,
+      sel.side,
+      sel.idx,
+      side,
+      idx
+    );
+    ex.selectedSlot = null;
+    if (!res.ok) {
+      showToast(res.reason || 'Невозможно выполнить обмен.');
+    } else if (!res.noop) {
+      sfx.click();
+    }
+    render();
+  },
+
+  swapExchangeCreatures() {
+    const ex = app.exchangeModal;
+    if (!ex || !app.expedition) return;
+    const res = swapAllSquadCreatures(app.expedition, ex.leftSquadId, ex.rightSquadId);
+    ex.selectedSlot = null;
+    if (res.ok) {
+      sfx.buff();
+      showToast('Стеки существ поменялись местами.');
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  moveAllExchangeCreatures(direction) {
+    const ex = app.exchangeModal;
+    if (!ex || !app.expedition) return;
+    const fromId = direction === 'right_to_left' ? ex.rightSquadId : ex.leftSquadId;
+    const intoId = direction === 'right_to_left' ? ex.leftSquadId : ex.rightSquadId;
+    const res = moveAllCreaturesBetweenSquads(app.expedition, fromId, intoId);
+    ex.selectedSlot = null;
+    if (res.ok) {
+      sfx.click();
+      showToast(`Передано стеков существ: ${res.moved}.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  mergeExchangeSquads() {
+    const ex = app.exchangeModal;
+    if (!ex || !app.expedition) return;
+    const res = mergeSquads(app.expedition, ex.rightSquadId, ex.leftSquadId);
+    if (res.ok) {
+      app.exchangeModal = null;
+      sfx.buff();
+      showToast(`Отряды объединены под началом «${res.squad.name}».`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  switchActiveFromExchange(squadId) {
+    if (!app.expedition || !squadId) return;
+    selectSquad(app.expedition, squadId);
+    sfx.click();
     render();
   },
 
@@ -2333,6 +2597,7 @@ const actions = {
     if (!castleObj) return;
     const res = buildCastleDwelling(app.expedition, castleObj, unitTypeId);
     if (res.ok) {
+      triggerBuildingRevealFlash(unitTypeId);
       sfx.buff();
       showToast(`Построено: ${res.dwelling.name} (доступно ${res.dwelling.stock} ${res.dwelling.unitName}).`);
     } else {
@@ -3050,6 +3315,24 @@ const actions = {
     }
   },
 
+  battleFlee() {
+    if (!app.battle || isCombatAnimating(app.combatAnimator)) return;
+    if (app.battle.hotseat || app.battle.mode === 'pvp_hotseat' || app.battle.mode === 'pvp') return;
+    openConfirmModal({
+      title: 'Сбежать с поля боя?',
+      body: 'Все существа в отряде погибнут. Живые герои укроются и смогут вернуться в строй за золото в лазарете замка.',
+      confirmText: 'Сбежать',
+      cancelText: 'Остаться',
+      danger: true,
+      onConfirm: () => {
+        if (!app.battle || !performFlee(app.battle)) return;
+        flushBattleEvents();
+        checkAndHandleBattleEnd();
+        render();
+      },
+    });
+  },
+
   battleUseConsumable(beltIndex, targetId = null) {
     if (!app.battle || isCombatAnimating(app.combatAnimator)) return;
     const active = getActiveUnit(app.battle);
@@ -3141,11 +3424,54 @@ const actions = {
       saveProgress();
     }
 
-    if ((sum.type === 'battle' || sum.mode === 'raid_duel') && !sum.expeditionComplete && !sum.hotseat && sum.victory && app.expedition) {
-      const pendingItems = sum.mode === 'map_enemy' ? [] : (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
+    const canStayExpedition = Boolean(
+      (sum.type === 'battle' || sum.mode === 'raid_duel') &&
+        !sum.expeditionComplete &&
+        !sum.hotseat &&
+        app.expedition &&
+        (sum.victory || sum.fled || sum.stayOnMap)
+    );
+
+    if (canStayExpedition) {
+      const pendingItems =
+        sum.mode === 'map_enemy' || sum.mode === 'map_castle' || !sum.victory
+          ? []
+          : (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
       app.battle = null;
       app.summary = null;
       app.screen = 'MAP';
+
+      const curSq = getActiveSquad(app.expedition);
+      if (curSq && (curSq.heroes?.length || 0) === 0 && (curSq.supportUnits?.length || 0) === 0) {
+        const otherSq = (app.expedition.squads || []).find(
+          (s) => s.id !== curSq.id && ((s.heroes?.length || 0) > 0 || (s.supportUnits?.length || 0) > 0)
+        );
+        if (otherSq) {
+          app.expedition.activeSquadId = otherSq.id;
+          app.expedition.selectedTile = { x: otherSq.x, y: otherSq.y };
+          if (app.expedition.camera) {
+            app.expedition.camera.x = otherSq.x;
+            app.expedition.camera.y = otherSq.y;
+          }
+          syncActiveSquadMirror(app.expedition);
+        } else {
+          const ownedCastles = getCapturedCastles(app.expedition);
+          if (ownedCastles[0]) {
+            curSq.x = ownedCastles[0].x;
+            curSq.y = ownedCastles[0].y;
+            app.expedition.selectedTile = { x: curSq.x, y: curSq.y };
+            if (app.expedition.camera) {
+              app.expedition.camera.x = curSq.x;
+              app.expedition.camera.y = curSq.y;
+            }
+            syncActiveSquadMirror(app.expedition);
+            app.castleModalId = ownedCastles[0].id;
+            app.castleViewTab = 'town';
+            app.castleSelectedBuilding = 'infirmary';
+          }
+        }
+      }
+
       if (pendingItems.length > 0) {
         const activeSq = getActiveSquad(app.expedition);
         const firstHero = activeSq?.heroes?.[0] || null;

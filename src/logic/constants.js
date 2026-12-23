@@ -580,8 +580,8 @@ export const SUPPORT_UNIT_TYPES = {
   ud_skeleton: {
     id: 'ud_skeleton',
     faction: 'undead',
-    name: 'Скелет-воин',
-    short: 'СКВ',
+    name: 'Скелет',
+    short: 'СКЛ',
     role: 'Костяная пехота',
     tier: 1,
     cost: 32,
@@ -818,6 +818,15 @@ export const MAGE_GUILD_LEVELS = [
   { level: 3, name: 'Гильдия магов III', mpRegen: 30, upgradeCost: { gold: 340, wood: 4, metal: 4, mercury: 3, crystals: 3, sulfur: 2, gems: 2 } },
   { level: 4, name: 'Гильдия магов IV', mpRegen: 40, upgradeCost: { gold: 480, wood: 5, metal: 5, mercury: 4, crystals: 4, sulfur: 3, gems: 3 } },
   { level: 5, name: 'Гильдия магов V', mpRegen: 50, upgradeCost: { gold: 660, wood: 6, metal: 6, mercury: 5, crystals: 5, sulfur: 4, gems: 4 } },
+];
+
+export const INFIRMARY_LEVELS = [
+  { level: 0, name: 'Не построен', hpRegen: 0, upgradeCost: null },
+  { level: 1, name: 'Лазарет I', hpRegen: 10, upgradeCost: { gold: 100, wood: 2, metal: 2 } },
+  { level: 2, name: 'Лазарет II', hpRegen: 20, upgradeCost: { gold: 200, wood: 3, metal: 3, mercury: 1 } },
+  { level: 3, name: 'Лазарет III', hpRegen: 30, upgradeCost: { gold: 320, wood: 4, metal: 4, mercury: 2, crystals: 1 } },
+  { level: 4, name: 'Лазарет IV', hpRegen: 40, upgradeCost: { gold: 460, wood: 5, metal: 5, mercury: 2, crystals: 2, gems: 1 } },
+  { level: 5, name: 'Лазарет V', hpRegen: 50, upgradeCost: { gold: 640, wood: 6, metal: 6, mercury: 3, crystals: 3, gems: 2 } },
 ];
 
 export const MINE_RESOURCE_DEFS = [
@@ -1175,6 +1184,7 @@ export const MONSTER_TARGET_IDS = ['elder_dragon', 'lich_archon', 'void_behemoth
 
 // Единый реестр специализаций для всех существ игры
 export function getCreatureSpecKeyForEnemy(enemyId) {
+  if (enemyId === 'skeleton') return 'ud_skeleton';
   return `enemy_${enemyId}`;
 }
 
@@ -1207,6 +1217,8 @@ export function buildAllCreatureSpecs() {
     });
   }
   for (const id of Object.keys(ENEMY_TEMPLATES)) {
+    // Единый скелет 1-го уровня — ud_skeleton («Скелет»); убираем дубль из списка специализаций
+    if (id === 'skeleton') continue;
     const tpl = ENEMY_TEMPLATES[id];
     const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
     const specId = getCreatureSpecKeyForEnemy(id);

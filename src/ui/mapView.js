@@ -25,10 +25,13 @@ import {
   getCapturedCastles,
   getCapturedMines,
   getCastleGarrisonSlots,
+  getCastleHealableHeroes,
   getDwellingUpgradeInfo,
   getExpeditionResourceValue,
   getGarrisonedHeroes,
+  getInfirmaryInfo,
   getMageGuildInfo,
+  getResurrectCost,
   getSquadAt,
   getSquadSlots,
   getTownHallInfo,
@@ -37,6 +40,7 @@ import {
   CASTLE_SCENE_H,
   CASTLE_SCENE_W,
   getCastleBuildingSpots,
+  preloadTownPanoramas,
   renderCastleSceneCanvas,
 } from '../castleScene.js';
 import {
@@ -649,7 +653,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       ...GLOBAL_SKILL_IDS.map((id) => {
         const sk = GLOBAL_SKILL_CATALOG[id];
         const lv = p.globalSkills?.[id] || 0;
-        const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}` : `на ур.1 +${sk.perRank}`;
+        const unitSuffix = sk.unit || '';
+        const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}${unitSuffix}` : `на ур.1 +${sk.perRank}${unitSuffix}`;
         return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
       }),
       ...ALL_CREATURE_SPEC_IDS.map((id) => {
@@ -882,6 +887,10 @@ function getCastleBuildingStatus(castleObj, key) {
     const mg = getMageGuildInfo(castleObj);
     return { level: mg.current.level, maxLevel: mg.maxLevel, built: mg.current.level > 0, stock: 0, name: mg.current.name };
   }
+  if (key === 'infirmary') {
+    const inf = getInfirmaryInfo(castleObj);
+    return { level: inf.current.level, maxLevel: inf.maxLevel, built: inf.current.level > 0, stock: 0, name: inf.current.name };
+  }
   const d = castleObj.dwellings?.[key];
   if (!d) return { level: 0, maxLevel: 3, built: false, stock: 0, name: key };
   return {
@@ -950,6 +959,97 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
             ${mg.current.level > 0 ? `Улучшить до ур. ${mg.next.level}` : 'Построить Гильдию магов I'}
           </button>
         ` : ''}
+      </div>
+    `;
+  }
+
+  if (selectedKey === 'infirmary') {
+    const inf = getInfirmaryInfo(castleObj);
+    const canUp = Boolean(inf.next && checkResourceCost(exp, inf.next.upgradeCost).ok);
+    const isBuilt = inf.current.level > 0;
+    const healable = getCastleHealableHeroes(exp, castleObj);
+    const fallen = Array.isArray(exp.fallenHeroes) ? exp.fallenHeroes : [];
+    return `
+      <div class="castle-inspector-card">
+        <div class="castle-insp-head">
+          <div class="castle-insp-title-row">
+            <strong class="emerald">${isBuilt ? esc(inf.current.name) : 'Лазарет'}</strong>
+            <span class="castle-lv-badge tabular">Ур. ${inf.current.level}/${inf.maxLevel}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;">+10 реген HP/ход за уровень для героев в замке, полное исцеление (1 HP = 1 зол.) и воскрешение павших или сбежавших героев.</div>
+        </div>
+        <div class="castle-insp-stats tabular">
+          <div class="castle-stat-line"><span>Текущий реген HP:</span><strong class="emerald">+${inf.current.hpRegen} HP/ход</strong></div>
+          ${inf.next ? `<div class="castle-stat-line"><span>Уровень ${inf.next.level}:</span><strong class="emerald">+${inf.next.hpRegen} HP/ход</strong></div>` : '<div class="castle-stat-line"><span class="emerald">Максимальный уровень лазарета!</span></div>'}
+        </div>
+        ${inf.next ? `
+          <div class="castle-insp-cost">
+            <span class="muted" style="font-size:10.5px;">Стоимость ${isBuilt ? 'улучшения' : 'постройки'}:</span>
+            ${renderResCostPills(inf.next.upgradeCost, exp)}
+          </div>
+          <button type="button" class="btn-sm btn-primary" data-upgrade-infirmary="${esc(castleObj.id)}" ${canUp ? '' : 'disabled'}>
+            ${isBuilt ? `Улучшить до ур. ${inf.next.level}` : 'Построить Лазарет I'}
+          </button>
+        ` : ''}
+
+        <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;">
+          <div class="soft" style="font-size:11.5px;font-weight:700;margin-bottom:6px;">Исцеление героев в замке (1 HP = 1 зол.)</div>
+          ${
+            !isBuilt
+              ? '<div class="muted" style="font-size:11px;">Постройте лазарет, чтобы лечить героев.</div>'
+              : healable.length === 0
+                ? '<div class="muted" style="font-size:11px;">В замке сейчас нет героев.</div>'
+                : healable
+                    .map((entry) => {
+                      const canAfford = (exp.localGold || 0) >= entry.cost;
+                      return `
+                        <div class="castle-stat-line" style="align-items:center;gap:6px;margin-bottom:4px;">
+                          <span style="font-size:11.5px;">
+                            <strong>${esc(entry.hero.name)}</strong>
+                            <span class="muted">(${entry.curHp}/${entry.maxHp} HP)</span>
+                          </span>
+                          ${
+                            entry.cost > 0
+                              ? `<button type="button" class="btn-xs btn-emerald" data-heal-hero-castle="${esc(castleObj.id)}:${esc(entry.hero.id)}" ${canAfford ? '' : 'disabled'}>Лечить (${entry.cost}з)</button>`
+                              : '<span class="emerald" style="font-size:11px;">Полное HP</span>'
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')
+          }
+        </div>
+
+        <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;">
+          <div class="soft" style="font-size:11.5px;font-weight:700;margin-bottom:6px;">Павшие и сбежавшие герои (${fallen.length})</div>
+          ${
+            !isBuilt
+              ? '<div class="muted" style="font-size:11px;">Постройте лазарет, чтобы возвращать героев в строй.</div>'
+              : fallen.length === 0
+                ? '<div class="muted" style="font-size:11px;">Нет погибших или сбежавших героев.</div>'
+                : fallen
+                    .map((entry) => {
+                      const cost = getResurrectCost(entry);
+                      const canAfford = (exp.localGold || 0) >= cost;
+                      const isFled = entry.status === 'fled';
+                      const heroId = entry.id || entry.hero?.id;
+                      const heroName = entry.hero?.name || entry.name || 'Герой';
+                      const heroLv = entry.hero?.level || entry.level || 1;
+                      return `
+                        <div class="castle-stat-line" style="align-items:center;gap:6px;margin-bottom:4px;">
+                          <span style="font-size:11.5px;">
+                            <strong>${esc(heroName)}</strong>
+                            <span class="${isFled ? 'gold' : 'crimson'}" style="font-size:10.5px;">${isFled ? 'сбежал' : 'пал'} · ур.${heroLv}</span>
+                          </span>
+                          <button type="button" class="btn-xs btn-primary" data-resurrect-hero="${esc(castleObj.id)}:${esc(heroId)}" ${canAfford ? '' : 'disabled'}>
+                            ${isFled ? 'Вернуть' : 'Воскресить'} (${cost}з)
+                          </button>
+                        </div>
+                      `;
+                    })
+                    .join('')
+          }
+        </div>
       </div>
     `;
   }
@@ -1030,6 +1130,9 @@ function renderCastleListGridHtml(exp, activeSquad, castleObj) {
   const canTh = Boolean(th.next && checkResourceCost(exp, th.next.upgradeCost).ok);
   const mg = getMageGuildInfo(castleObj);
   const canMg = Boolean(mg.next && checkResourceCost(exp, mg.next.upgradeCost).ok);
+  const inf = getInfirmaryInfo(castleObj);
+  const canInf = Boolean(inf.next && checkResourceCost(exp, inf.next.upgradeCost).ok);
+  const fallenCount = Array.isArray(exp.fallenHeroes) ? exp.fallenHeroes.length : 0;
   const castleDwellings = castleObj.dwellings || {};
   const orderedIds = getCastleUnitIds(castleObj.faction).filter((id) => castleDwellings[id]);
 
@@ -1053,6 +1156,19 @@ function renderCastleListGridHtml(exp, activeSquad, castleObj) {
         <div class="muted tabular" style="font-size:11px;">Реген MP в замке: <strong class="sapphire">+${mg.current.mpRegen} MP/ход</strong></div>
         ${mg.next ? renderResCostPills(mg.next.upgradeCost, exp) : '<span class="emerald" style="font-size:11px;">Макс. уровень</span>'}
         ${mg.next ? `<button type="button" class="btn-xs btn-primary" data-upgrade-mage-guild="${esc(castleObj.id)}" ${canMg ? '' : 'disabled'}>${mg.current.level > 0 ? `Ур. ${mg.next.level}` : 'Построить'} (+${mg.next.mpRegen} MP)</button>` : ''}
+      </div>
+
+      <div class="castle-building-card special">
+        <div class="castle-card-top">
+          <strong class="emerald">${inf.current.level > 0 ? esc(inf.current.name) : 'Лазарет'}</strong>
+          <span class="castle-lv-badge tabular">Ур. ${inf.current.level}/${inf.maxLevel}</span>
+        </div>
+        <div class="muted tabular" style="font-size:11px;">Реген HP в замке: <strong class="emerald">+${inf.current.hpRegen} HP/ход</strong> · В ожидании: ${fallenCount}</div>
+        ${inf.next ? renderResCostPills(inf.next.upgradeCost, exp) : '<span class="emerald" style="font-size:11px;">Макс. уровень</span>'}
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          ${inf.next ? `<button type="button" class="btn-xs btn-primary" data-upgrade-infirmary="${esc(castleObj.id)}" ${canInf ? '' : 'disabled'}>${inf.current.level > 0 ? `Ур. ${inf.next.level}` : 'Построить'} (+${inf.next.hpRegen} HP)</button>` : ''}
+          <button type="button" class="btn-xs" data-castle-spot="infirmary" data-castle-tab="town">Открыть</button>
+        </div>
       </div>
 
       ${orderedIds
@@ -1152,6 +1268,144 @@ function renderCastleArmySlotHtml(castleObj, row, idx, slot, selectedSlot) {
   `;
 }
 
+function renderExchangeArmySlotHtml(side, idx, slot, selectedSlot) {
+  const isSel = selectedSlot && selectedSlot.side === side && selectedSlot.idx === idx;
+  const attr = `data-exchange-slot="${side}:${idx}"`;
+  if (!slot) {
+    return `
+      <button type="button" class="homm3-castle-slot empty ${isSel ? 'selected' : ''}" ${attr} title="Свободная ячейка (${idx + 1})">
+        <span class="muted" style="font-size:11px;opacity:0.5;">—</span>
+      </button>
+    `;
+  }
+  if (slot.kind === 'hero') {
+    const h = slot.data;
+    if (!h) {
+      return `<button type="button" class="homm3-castle-slot empty" ${attr}><span class="muted">—</span></button>`;
+    }
+    return `
+      <button type="button" class="homm3-castle-slot hero ${isSel ? 'selected' : ''}" ${attr} title="${esc(h.name)} (ур. ${h.level}) — нажмите для обмена/переноса">
+        <canvas width="34" height="38" data-exchange-hero-canvas="${esc(h.id)}"></canvas>
+        <span class="homm3-castle-slot-name">${esc(h.name)}</span>
+        <span class="homm3-castle-slot-badge gold">ур.${h.level}</span>
+      </button>
+    `;
+  }
+  const su = slot.data;
+  if (!su) {
+    return `<button type="button" class="homm3-castle-slot empty" ${attr}><span class="muted">—</span></button>`;
+  }
+  const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
+  return `
+    <button type="button" class="homm3-castle-slot support ${isSel ? 'selected' : ''}" ${attr} title="${esc(tpl.name)} ×${su.count} — нажмите для переноса/слияния/обмена">
+      <canvas width="34" height="38" data-exchange-support-canvas="${esc(su.typeId)}"></canvas>
+      <span class="homm3-castle-slot-name">${esc(tpl.name)}</span>
+      <span class="homm3-castle-slot-badge emerald">×${su.count}</span>
+    </button>
+  `;
+}
+
+function renderSquadExchangeModalHtml(exp, exchangeModal) {
+  if (!exchangeModal) return '';
+  const leftSq = (exp.squads || []).find((s) => s.id === exchangeModal.leftSquadId);
+  const rightSq = (exp.squads || []).find((s) => s.id === exchangeModal.rightSquadId);
+  if (!leftSq || !rightSq || leftSq.id === rightSq.id) return '';
+
+  const sel = exchangeModal.selectedSlot || null;
+  const leftSlots = getSquadSlots(leftSq);
+  const rightSlots = getSquadSlots(rightSq);
+  const leftUsed = (leftSq.heroes?.length || 0) + (leftSq.supportUnits?.length || 0);
+  const rightUsed = (rightSq.heroes?.length || 0) + (rightSq.supportUnits?.length || 0);
+  const leftHero = leftSq.heroes?.[0] || null;
+  const rightHero = rightSq.heroes?.[0] || null;
+
+  const canSwapAll =
+    ((leftSq.supportUnits?.length || 0) > 0 || (rightSq.supportUnits?.length || 0) > 0) &&
+    (leftSq.heroes?.length || 0) + (rightSq.supportUnits?.length || 0) <= MAX_EXPEDITION_UNITS &&
+    (rightSq.heroes?.length || 0) + (leftSq.supportUnits?.length || 0) <= MAX_EXPEDITION_UNITS;
+
+  const mergedTypes = new Set([
+    ...(leftSq.supportUnits || []).map((u) => u.typeId),
+    ...(rightSq.supportUnits || []).map((u) => u.typeId),
+  ]);
+  const canMerge =
+    (leftSq.heroes?.length || 0) + (rightSq.heroes?.length || 0) + mergedTypes.size <= MAX_EXPEDITION_UNITS;
+
+  return `
+    <div class="modal-backdrop homm3-castle-overlay" data-action="close-exchange-bg">
+      <div class="homm3-castle-modal homm-map-frame" role="dialog" aria-modal="true" aria-label="Обмен между отрядами" style="max-width:780px;height:auto;max-height:92vh;">
+        <span class="homm-rivet tl" aria-hidden="true"></span>
+        <span class="homm-rivet tr" aria-hidden="true"></span>
+        <span class="homm-rivet bl" aria-hidden="true"></span>
+        <span class="homm-rivet br" aria-hidden="true"></span>
+
+        <div class="homm3-castle-header">
+          <div class="homm3-castle-title-wrap">
+            <div>
+              <h2 style="margin:0;font-size:18px;color:#dfb350;">Обмен между отрядами</h2>
+              <div class="muted" style="font-size:11.5px;">Нажмите ячейку, затем целевую ячейку — чтобы перенести, объединить или обменять героя/существ</div>
+            </div>
+          </div>
+          <button type="button" class="btn-sm" data-action="close-exchange" title="Закрыть обмен (Esc)">✕ Готово</button>
+        </div>
+
+        <div class="castle-army-transfer-bar" style="border-top:none;padding:16px 18px;gap:14px;">
+          <div class="castle-army-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${leftHero ? `<canvas width="40" height="44" data-exchange-hero-canvas="${esc(leftHero.id)}" style="border:1px solid rgba(223,179,80,0.45);border-radius:4px;background:#141a1d;"></canvas>` : ''}
+                <div>
+                  <strong class="gold" style="font-size:14px;">${esc(leftSq.name)}</strong>
+                  <div class="muted tabular" style="font-size:11px;">Героев: ${leftSq.heroes.length} · Ячеек: ${leftUsed}/${MAX_EXPEDITION_UNITS} · ОД ${Number(leftSq.movePoints.toFixed(1))}/${leftSq.maxMovePoints}</div>
+                </div>
+              </div>
+              <button type="button" class="btn-xs ${exp.activeSquadId === leftSq.id ? 'btn-primary' : ''}" data-exchange-select-active="${esc(leftSq.id)}" ${exp.activeSquadId === leftSq.id ? 'disabled' : ''}>
+                ${exp.activeSquadId === leftSq.id ? 'Активный' : 'Выбрать'}
+              </button>
+            </div>
+            <div class="homm3-castle-army-slots">
+              ${leftSlots.map((slot, idx) => renderExchangeArmySlotHtml('left', idx, slot, sel)).join('')}
+            </div>
+          </div>
+
+          <div class="castle-transfer-toolbar" style="justify-content:center;flex-wrap:wrap;gap:8px;padding:6px 0;">
+            <button type="button" class="btn-sm" data-action="exchange-swap-creatures" ${canSwapAll ? '' : 'disabled'} title="Поменять местами все стеки существ">
+              ⇅ Поменять существ
+            </button>
+            <button type="button" class="btn-sm" data-action="exchange-move-all" data-dir="left_to_right" ${(leftSq.supportUnits?.length || 0) > 0 ? '' : 'disabled'} title="Передать существ в нижний отряд">
+              ↓ Все вниз
+            </button>
+            <button type="button" class="btn-sm" data-action="exchange-move-all" data-dir="right_to_left" ${(rightSq.supportUnits?.length || 0) > 0 ? '' : 'disabled'} title="Передать существ в верхний отряд">
+              ↑ Все вверх
+            </button>
+            <button type="button" class="btn-sm btn-emerald" data-action="exchange-merge" ${canMerge ? '' : 'disabled'} title="Объединить оба отряда в один">
+              Объединить в 1 отряд
+            </button>
+          </div>
+
+          <div class="castle-army-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${rightHero ? `<canvas width="40" height="44" data-exchange-hero-canvas="${esc(rightHero.id)}" style="border:1px solid rgba(91,147,214,0.5);border-radius:4px;background:#141a1d;"></canvas>` : ''}
+                <div>
+                  <strong class="sapphire" style="font-size:14px;">${esc(rightSq.name)}</strong>
+                  <div class="muted tabular" style="font-size:11px;">Героев: ${rightSq.heroes.length} · Ячеек: ${rightUsed}/${MAX_EXPEDITION_UNITS} · ОД ${Number(rightSq.movePoints.toFixed(1))}/${rightSq.maxMovePoints}</div>
+                </div>
+              </div>
+              <button type="button" class="btn-xs ${exp.activeSquadId === rightSq.id ? 'btn-primary' : ''}" data-exchange-select-active="${esc(rightSq.id)}" ${exp.activeSquadId === rightSq.id ? 'disabled' : ''}>
+                ${exp.activeSquadId === rightSq.id ? 'Активный' : 'Выбрать'}
+              </button>
+            </div>
+            <div class="homm3-castle-army-slots">
+              ${rightSlots.map((slot, idx) => renderExchangeArmySlotHtml('right', idx, slot, sel)).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
   if (!castleObj || !castleObj.captured || !activeSquad) return '';
   ensureCastleState(castleObj, exp);
@@ -1160,6 +1414,7 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
   const selectedSlot = app.castleSelectedSlot || null;
   const th = getTownHallInfo(castleObj);
   const mg = getMageGuildInfo(castleObj);
+  const inf = getInfirmaryInfo(castleObj);
   const castleDwellings = castleObj.dwellings || {};
   const orderedIds = getCastleUnitIds(castleObj.faction).filter((id) => castleDwellings[id]);
   const isUndeadCastle = castleObj.faction === 'undead';
@@ -1202,7 +1457,7 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
             <div>
               <h2 style="margin:0;font-size:18px;color:${crestFill};">${esc(castleObj.label)} <span class="muted" style="font-size:11px;font-weight:400;">· ${esc(factionLabel)}</span></h2>
               <div class="muted tabular" style="font-size:11px;">
-                ${esc(th.current.name)} (+${th.current.goldIncome}з/день) · Гильдия магов ур.${mg.current.level} (+${mg.current.mpRegen} MP) · Жилищ: ${builtCount}/${orderedIds.length} · Найм: ${totalStock}
+                ${esc(th.current.name)} (+${th.current.goldIncome}з/день) · Гильдия магов ур.${mg.current.level} (+${mg.current.mpRegen} MP) · Лазарет ур.${inf.current.level} (+${inf.current.hpRegen} HP) · Жилищ: ${builtCount}/${orderedIds.length} · Найм: ${totalStock}
               </div>
             </div>
           </div>
@@ -1230,17 +1485,20 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
                         const top = ((sp.y - sp.h / 2) * 100).toFixed(2);
                         const width = (sp.w * 100).toFixed(2);
                         const height = (sp.h * 100).toFixed(2);
+                        const edgeCls = sp.x <= 0.16 ? 'edge-left' : sp.x >= 0.84 ? 'edge-right' : '';
                         return `
                           <button
                             type="button"
-                            class="castle-hotspot ${st.built ? 'built' : 'unbuilt'} ${isSel ? 'selected' : ''}"
+                            class="castle-hotspot ${st.built ? 'built' : 'unbuilt'} ${isSel ? 'selected' : ''} ${edgeCls}"
                             style="left:${left}%;top:${top}%;width:${width}%;height:${height}%;"
                             data-castle-spot="${esc(sp.key)}"
                             title="${esc(sp.label)} (${st.built ? `ур. ${st.level}` : 'не построено'})"
                           >
-                            <span class="castle-spot-label">${esc(sp.label)}</span>
-                            <span class="castle-spot-lv tabular">${st.built ? `у${st.level}` : '+'}</span>
-                            ${st.stock > 0 ? `<span class="castle-spot-stock tabular">+${st.stock}</span>` : ''}
+                            <span class="castle-spot-plate">
+                              <span class="castle-spot-label">${esc(sp.label)}</span>
+                              ${st.stock > 0 ? `<span class="castle-spot-stock tabular">+${st.stock}</span>` : ''}
+                              <span class="castle-spot-lv tabular">${st.built ? `у${st.level}` : '+'}</span>
+                            </span>
                           </button>
                         `;
                       }).join('')}
@@ -1620,7 +1878,7 @@ export function renderMapView(container, app, actions) {
 
         <div class="canvas-stage homm-canvas-well">
           <canvas id="map-canvas"></canvas>
-          <div id="map-hover-tip" class="map-hover-tip">ЛКМ — путь · ПКМ по отряду — меню · Колесо — зум · WASD/тянуть — камера</div>
+          <div id="map-hover-tip" class="map-hover-tip">ЛКМ — путь / обмен с отрядом · ПКМ по отряду — меню · Колесо — зум · WASD/тянуть — камера</div>
         </div>
 
         <div class="map-army-bar">
@@ -1667,21 +1925,6 @@ export function renderMapView(container, app, actions) {
           </div>
           <div class="homm3-mp-track" aria-hidden="true">
             <div class="homm3-mp-fill" style="width:${Math.max(0, Math.min(100, Math.round((activeSquad.movePoints / Math.max(1, activeSquad.maxMovePoints)) * 100)))}%;"></div>
-          </div>
-          <div class="homm3-res-grid tabular">
-            <div class="homm3-res-cell" title="Золото карты">${resIconSvg('gold', 13)}<strong class="gold">${exp.localGold}</strong></div>
-            <div class="homm3-res-cell" title="Дерево">${resIconSvg('wood', 13)}<span>${exp.wood || 0}</span></div>
-            <div class="homm3-res-cell" title="Металл">${resIconSvg('metal', 13)}<span>${exp.metal || 0}</span></div>
-            <div class="homm3-res-cell" title="Захваченные замки">
-              <svg class="homm3-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V7h2V4h2v2h4V4h2v3h2v7H9v-4H7v4H2z" fill="#8fb8e6" stroke="#2d4c73" stroke-width="1"/></svg>
-              <span>${capturedCastles.length}</span>
-            </div>
-          </div>
-          <div class="homm3-res-grid-rare tabular">
-            <div class="homm3-res-cell" title="Сера">${resIconSvg('sulfur', 12)}<span>${exp.sulfur || 0}</span></div>
-            <div class="homm3-res-cell" title="Кристаллы">${resIconSvg('crystals', 12)}<span>${exp.crystals || 0}</span></div>
-            <div class="homm3-res-cell" title="Ртуть">${resIconSvg('mercury', 12)}<span>${exp.mercury || 0}</span></div>
-            <div class="homm3-res-cell" title="Самоцветы">${resIconSvg('gems', 12)}<span>${exp.gems || 0}</span></div>
           </div>
           ${
             garrisonedList.length > 0
@@ -1937,6 +2180,7 @@ export function renderMapView(container, app, actions) {
         : null;
       if (app.chestModal) return renderChestModalHtml(exp, activeSquad, app);
       if (app.lootModal) return renderLootModalHtml(exp, activeSquad, app);
+      if (app.exchangeModal) return renderSquadExchangeModalHtml(exp, app.exchangeModal);
       if (modalCastle) return renderCastleMenuModalHtml(exp, activeSquad, modalCastle, app);
       if (modalSquad) return renderSquadMenuModalHtml(exp, modalSquad, app);
       return '';
@@ -1966,6 +2210,8 @@ export function renderMapView(container, app, actions) {
   container.querySelectorAll('[data-castle-unit-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-castle-unit-canvas')));
   container.querySelectorAll('[data-castle-support-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-castle-support-canvas')));
   container.querySelectorAll('[data-castle-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-castle-hero-canvas')));
+  container.querySelectorAll('[data-exchange-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-exchange-hero-canvas')));
+  container.querySelectorAll('[data-exchange-support-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-exchange-support-canvas')));
   container.querySelectorAll('[data-chest-unit-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-chest-unit-canvas')));
 
   // Большая кукла героя в левой панели HoMM3-меню отряда
@@ -2301,14 +2547,45 @@ export function renderMapView(container, app, actions) {
   container.querySelectorAll('[data-castle-tab]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setCastleTab(btn.getAttribute('data-castle-tab')));
   });
+  let hoveredCastleBuildingKey = null;
   container.querySelectorAll('[data-castle-spot]').forEach((btn) => {
     btn.addEventListener('click', () => actions.selectCastleBuilding(btn.getAttribute('data-castle-spot')));
+  });
+  container.querySelectorAll('.castle-scene-wrap [data-castle-spot]').forEach((btn) => {
+    const key = btn.getAttribute('data-castle-spot');
+    btn.addEventListener('mouseenter', () => {
+      hoveredCastleBuildingKey = key;
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (hoveredCastleBuildingKey === key) hoveredCastleBuildingKey = null;
+    });
+    btn.addEventListener('focus', () => {
+      hoveredCastleBuildingKey = key;
+    });
+    btn.addEventListener('blur', () => {
+      if (hoveredCastleBuildingKey === key) hoveredCastleBuildingKey = null;
+    });
   });
   container.querySelectorAll('[data-upgrade-town-hall]').forEach((btn) => {
     btn.addEventListener('click', () => actions.upgradeCastleTownHall(btn.getAttribute('data-upgrade-town-hall')));
   });
   container.querySelectorAll('[data-upgrade-mage-guild]').forEach((btn) => {
     btn.addEventListener('click', () => actions.upgradeCastleMageGuild(btn.getAttribute('data-upgrade-mage-guild')));
+  });
+  container.querySelectorAll('[data-upgrade-infirmary]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.upgradeCastleInfirmary(btn.getAttribute('data-upgrade-infirmary')));
+  });
+  container.querySelectorAll('[data-heal-hero-castle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [castleId, heroId] = btn.getAttribute('data-heal-hero-castle').split(':');
+      actions.healCastleHero(castleId, heroId);
+    });
+  });
+  container.querySelectorAll('[data-resurrect-hero]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [castleId, heroId] = btn.getAttribute('data-resurrect-hero').split(':');
+      actions.resurrectCastleHero(castleId, heroId);
+    });
   });
   container.querySelectorAll('[data-upgrade-dwelling]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2330,6 +2607,26 @@ export function renderMapView(container, app, actions) {
   });
   container.querySelectorAll('[data-castle-take-all]').forEach((btn) => {
     btn.addEventListener('click', () => actions.takeAllCastleCreatures(btn.getAttribute('data-castle-take-all')));
+  });
+  container.querySelectorAll('[data-action="close-exchange"]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.closeSquadExchange());
+  });
+  container.querySelector('[data-action="close-exchange-bg"]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) actions.closeSquadExchange();
+  });
+  container.querySelectorAll('[data-exchange-slot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [side, idxStr] = btn.getAttribute('data-exchange-slot').split(':');
+      actions.clickExchangeSlot(side, Number(idxStr));
+    });
+  });
+  container.querySelector('[data-action="exchange-swap-creatures"]')?.addEventListener('click', () => actions.swapExchangeCreatures());
+  container.querySelectorAll('[data-action="exchange-move-all"]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.moveAllExchangeCreatures(btn.getAttribute('data-dir')));
+  });
+  container.querySelector('[data-action="exchange-merge"]')?.addEventListener('click', () => actions.mergeExchangeSquads());
+  container.querySelectorAll('[data-exchange-select-active]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.switchActiveFromExchange(btn.getAttribute('data-exchange-select-active')));
   });
   container.querySelectorAll('[data-map-toggle-perk]').forEach((btn) => {
     btn.addEventListener('click', () => actions.toggleMapPerkPanel(btn.getAttribute('data-map-toggle-perk')));
@@ -2372,7 +2669,14 @@ export function renderMapView(container, app, actions) {
     ? capturedCastles.find((c) => c.id === app.castleModalId) || null
     : null;
   if (castleSceneCanvas && modalCastleForScene) {
-    renderCastleSceneCanvas(castleSceneCanvas, modalCastleForScene, app.castleSelectedBuilding || 'town_hall', 0);
+    preloadTownPanoramas();
+    renderCastleSceneCanvas(
+      castleSceneCanvas,
+      modalCastleForScene,
+      app.castleSelectedBuilding || 'town_hall',
+      0,
+      hoveredCastleBuildingKey
+    );
   }
 
   const jumpCameraFromMinimap = (e) => {
@@ -2466,9 +2770,11 @@ export function renderMapView(container, app, actions) {
     const key = e.key.toLowerCase();
     if (key === 'w' || key === 'a' || key === 's' || key === 'd' || key === 'arrowup' || key === 'arrowdown' || key === 'arrowleft' || key === 'arrowright') {
       keysDown.add(key);
-    } else if (e.code === 'Space' && !app.squadModalSquadId && !app.castleModalId) {
+    } else if (e.code === 'Space' && !app.squadModalSquadId && !app.castleModalId && !app.exchangeModal) {
       e.preventDefault();
       actions.centerCameraOnSquad();
+    } else if (key === 'escape' && app.exchangeModal) {
+      actions.closeSquadExchange();
     } else if (key === 'escape' && app.castleModalId) {
       actions.closeCastleMenu();
     } else if (key === 'escape' && app.squadModalSquadId) {
@@ -2652,7 +2958,13 @@ export function renderMapView(container, app, actions) {
       renderMapMinimap(minimapCtx, minimapCanvas.width, minimapCanvas.height, exp, rect.width, rect.height);
     }
     if (castleSceneCanvas && modalCastleForScene) {
-      renderCastleSceneCanvas(castleSceneCanvas, modalCastleForScene, app.castleSelectedBuilding || 'town_hall', ts / 1000);
+      renderCastleSceneCanvas(
+        castleSceneCanvas,
+        modalCastleForScene,
+        app.castleSelectedBuilding || 'town_hall',
+        ts / 1000,
+        hoveredCastleBuildingKey
+      );
     }
     lastMetrics = result.metrics;
     rafId = requestAnimationFrame(frame);

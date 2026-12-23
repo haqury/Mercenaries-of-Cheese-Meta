@@ -27,7 +27,7 @@ export function createHero(roleId, options = {}) {
     role: role.id,
     level,
     xp: 0,
-    perkPoints: options.perkPoints ?? options.statPoints ?? Math.max(2, (level - 1) * 4),
+    perkPoints: options.perkPoints ?? options.statPoints ?? (Math.max(2, (level - 1) * 4) + 1),
     bonusStats: options.bonusStats ? { ...createEmptyBonusStats(), ...options.bonusStats } : createEmptyBonusStats(),
     portraitSeed: options.portraitSeed ?? pick(PORTRAIT_VARIANTS),
     mainHand: vis.mainHand,
@@ -49,10 +49,8 @@ export function createHero(roleId, options = {}) {
 }
 
 export function createStarterRoster() {
-  const warrior = createHero('warrior', { name: 'Бран', level: 1, portraitSeed: 0 });
-
-  // Базовая стартовая способность единственного стартового героя
-  grantStartingAbility(warrior, 'melee:armor_crack');
+  // Без базовой первой способности — вместо неё даётся +1 очко способностей (всего 3 на 1-м ур.)
+  const warrior = createHero('warrior', { name: 'Бран', level: 1, portraitSeed: 0, perkPoints: 3 });
 
   return {
     heroes: [warrior],
@@ -79,10 +77,8 @@ export function createHeroOfRole(roleId, existingHeroes = [], avgLevel = 1) {
 }
 
 /**
- * Конструктор нового героя из 3 шагов:
- * 1) внешность/класс + портрет + имя,
- * 2) стартовая способность (сразу 1 ранг),
- * 3) набор статов («Ратник», «Следопыт», «Чародей», «Полководец») + стартовый комплект шмота.
+ * Конструктор нового героя: внешность/класс + портрет + имя + набор статов и стартовый комплект шмота.
+ * Вместо присваивания первой способности герой получает +1 очко способностей.
  */
 export function createCustomHero(config = {}, existingHeroes = [], avgLevel = 1) {
   const roleId = ROLES[config.roleId] ? config.roleId : 'warrior';
@@ -132,16 +128,10 @@ export function createCustomHero(config = {}, existingHeroes = [], avgLevel = 1)
   // Стартовое зелье в пояс
   hero.belt[0] = createConsumable(preset.id === 'charodey' ? 'mp_potion' : 'hp_potion');
 
-  // Открытая стартовая способность на 1-м уровне
-  if (config.startingAbilityId) {
-    grantStartingAbility(hero, config.startingAbilityId);
-  }
   // Дополнительная базовая аура у «Полководца»
   if (preset.extraPerk) {
     const id = `${preset.extraPerk.key}:${preset.extraPerk.subKey}`;
-    if (id !== config.startingAbilityId) {
-      grantStartingAbility(hero, id);
-    }
+    grantStartingAbility(hero, id);
   }
 
   normalizeHeroPerks(hero);
