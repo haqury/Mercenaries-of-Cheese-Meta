@@ -674,7 +674,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const lv = p.magicPassives?.[id] || 0;
         const note =
           id === 'magic_attack'
-            ? lv > 0 ? `дальн. ${lv} г.` : 'посох/жезл'
+            ? lv > 0 ? `дальн. ${4 + lv} г.` : 'посох/жезл, 5 г.'
             : `R${mp.blastRadius}, +${lv * 5}%`;
         return renderHeroProgRow(selHero, { branchId: `magicPassive:${mp.id}`, title: mp.name, desc: `${mp.desc} (${note})`, rank: lv, accentColor: mp.color, tierRank: mp.tierRank || 1 }, showUnavailable);
       }),

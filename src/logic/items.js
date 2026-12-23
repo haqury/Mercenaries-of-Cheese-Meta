@@ -50,7 +50,7 @@ const SLOT_PRIMARY_POOL = {
 };
 
 // Скорость на тактическом поле боя (spd) могут повышать ТОЛЬКО маунты (оружие-маунт).
-const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp', 'healBonus'];
+const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp'];
 const MOUNT_SUBTYPES = ['horse', 'wolf', 'bear'];
 
 function inferGearSubType(slotId, baseName) {
@@ -167,52 +167,99 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
         : {}
       : inferGearSubType(slotId, baseName);
 
-  // Подбираем уникальные статы без повторов
-  const primaryPool = isMountWeapon ? ['spd'] : [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
-  let firstStat = pick(primaryPool);
-  if (isMountWeapon) firstStat = 'spd';
-  else if (subMeta.weaponType === 'bow') firstStat = 'ranged';
-  else if (subMeta.weaponType === 'staff' || subMeta.weaponType === 'wand') firstStat = 'mag';
-  else if (subMeta.weaponType === 'sword' || subMeta.weaponType === 'axe' || subMeta.weaponType === 'dagger') firstStat = 'atk';
-  else if (subMeta.itemType === 'shield') firstStat = 'def';
-  else if (subMeta.itemType === 'tome') firstStat = 'mp';
-
-  const chosenStats = [firstStat];
-  const remaining = ALL_STATS.filter((s) => s !== firstStat);
-  while (chosenStats.length < rarity.statsCount && remaining.length > 0) {
-    const idx = randInt(0, remaining.length - 1);
-    chosenStats.push(remaining.splice(idx, 1)[0]);
-  }
+  // Подбираем базовый урон (для оружия) и уникальные статы без повторов
+  const isNonMountWeapon = slotId === 'weapon' && !isMountWeapon;
+  const isMagicWep = isNonMountWeapon && (subMeta.weaponType === 'staff' || subMeta.weaponType === 'wand');
+  const isRangedWep = isNonMountWeapon && subMeta.weaponType === 'bow';
+  const isMeleeWep = isNonMountWeapon && !isRangedWep;
+  const tierScale =
+    rarity.id === 'legendary' ? 2.1 : rarity.id === 'epic' ? 1.65 : rarity.id === 'rare' ? 1.3 : 1.0;
 
   const stats = {};
-  for (let i = 0; i < chosenStats.length; i++) {
-    const st = chosenStats[i];
-    const scale = (i === 0 ? 1 : 0.72) * rarity.mult;
-    if (st === 'spd') {
-      stats[st] = Math.max(1, Math.round((0.8 + safeLevel * 0.28) * scale));
-    } else if (st === 'hp') {
-      stats[st] = Math.max(8, Math.round((10 + safeLevel * 5.2) * scale));
-    } else if (st === 'mp') {
-      stats[st] = Math.max(6, Math.round((7 + safeLevel * 3.5) * scale));
-    } else if (st === 'healBonus') {
-      stats[st] = Math.max(3, Math.round((4.5 + safeLevel * 2.1) * scale));
+  if (isNonMountWeapon) {
+    const wt = subMeta.weaponType;
+    const typeMult = wt === 'staff' || wt === 'bow' ? 1.18 : wt === 'axe' ? 1.08 : wt === 'dagger' ? 0.88 : 1.0;
+    const baseDmg = Math.max(10, Math.round((12 + safeLevel * 4.5) * rarity.mult * typeMult));
+    if (isMagicWep) {
+      const elemId = pick(ELEMENT_IDS);
+      subMeta.weaponElement = elemId;
+      stats[`flat_${elemId}`] = baseDmg;
     } else {
-      stats[st] = Math.max(2, Math.round((2.6 + safeLevel * 1.45) * scale));
+      stats.physDmg = baseDmg;
     }
-  }
-  if (slotId === 'boots' || isMountWeapon) {
-    stats.moveRange = isMountWeapon ? (subMeta.weaponType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
-  }
 
-  // Стихийные бонусы на Необычных и более редких предметах (редкие+ получают усиленное значение)
-  const isElemTier = rarity.id === 'uncommon' || rarity.id === 'rare' || rarity.id === 'epic' || rarity.id === 'legendary';
-  if (isElemTier) {
-    const elemId = pick(ELEMENT_IDS);
-    const tierScale =
-      rarity.id === 'legendary' ? 2.1 : rarity.id === 'epic' ? 1.65 : rarity.id === 'rare' ? 1.3 : 1.0;
-    if (slotId === 'weapon' && !isMountWeapon) {
-      stats[`dmg_${elemId}`] = Math.round((8 + Math.min(12, safeLevel * 0.6)) * tierScale);
-    } else if (slotId === 'armor' || (slotId === 'offhand' && subMeta.itemType === 'shield')) {
+    // Обычное оружие даёт ТОЛЬКО базовый урон (физ. или стихийный для посоха/жезла).
+    // Более редкие добавляют стихийный плоский урон, вампиризм (ближний бой) или статы.
+    const extraCount =
+      rarity.id === 'common' ? 0 : rarity.id === 'uncommon' ? 1 : rarity.id === 'rare' ? 2 : rarity.id === 'epic' ? 3 : 4;
+    if (extraCount > 0) {
+      const affixPool = ['flat_elem', 'stat'];
+      if (isMeleeWep) affixPool.push('lifesteal');
+      const usedStats = new Set();
+      let hasLifesteal = false;
+
+      for (let i = 0; i < extraCount; i++) {
+        const candidates = affixPool.filter((a) => !(a === 'lifesteal' && hasLifesteal));
+        const kind = pick(candidates);
+        if (kind === 'flat_elem') {
+          const elemId = pick(ELEMENT_IDS);
+          const bonusVal = Math.max(4, Math.round((5 + safeLevel * 2.2) * tierScale * 0.65));
+          stats[`flat_${elemId}`] = (stats[`flat_${elemId}`] || 0) + bonusVal;
+        } else if (kind === 'lifesteal') {
+          hasLifesteal = true;
+          stats.lifesteal = Math.max(5, Math.min(40, Math.round((6 + safeLevel * 0.4) * tierScale)));
+        } else {
+          const avail = ALL_STATS.filter((s) => !usedStats.has(s));
+          if (avail.length > 0) {
+            const st = pick(avail);
+            usedStats.add(st);
+            const scale = 0.72 * rarity.mult;
+            if (st === 'hp') {
+              stats[st] = Math.max(8, Math.round((10 + safeLevel * 5.2) * scale));
+            } else if (st === 'mp') {
+              stats[st] = Math.max(6, Math.round((7 + safeLevel * 3.5) * scale));
+            } else {
+              stats[st] = Math.max(2, Math.round((2.6 + safeLevel * 1.45) * scale));
+            }
+          }
+        }
+      }
+    }
+  } else {
+    const primaryPool = isMountWeapon ? ['spd'] : [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
+    let firstStat = pick(primaryPool);
+    if (isMountWeapon) firstStat = 'spd';
+    else if (subMeta.itemType === 'shield') firstStat = 'def';
+    else if (subMeta.itemType === 'tome') firstStat = 'mp';
+
+    const chosenStats = [firstStat];
+    const remaining = ALL_STATS.filter((s) => s !== firstStat);
+    while (chosenStats.length < rarity.statsCount && remaining.length > 0) {
+      const idx = randInt(0, remaining.length - 1);
+      chosenStats.push(remaining.splice(idx, 1)[0]);
+    }
+
+    for (let i = 0; i < chosenStats.length; i++) {
+      const st = chosenStats[i];
+      const scale = (i === 0 ? 1 : 0.72) * rarity.mult;
+      if (st === 'spd') {
+        stats[st] = Math.max(1, Math.round((0.8 + safeLevel * 0.28) * scale));
+      } else if (st === 'hp') {
+        stats[st] = Math.max(8, Math.round((10 + safeLevel * 5.2) * scale));
+      } else if (st === 'mp') {
+        stats[st] = Math.max(6, Math.round((7 + safeLevel * 3.5) * scale));
+      } else {
+        stats[st] = Math.max(2, Math.round((2.6 + safeLevel * 1.45) * scale));
+      }
+    }
+    if (slotId === 'boots' || isMountWeapon) {
+      stats.moveRange = isMountWeapon ? (subMeta.weaponType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
+    }
+
+    // Сопротивления стихиям на Необычных и более редких броне и щитах
+    const isElemTier = rarity.id === 'uncommon' || rarity.id === 'rare' || rarity.id === 'epic' || rarity.id === 'legendary';
+    if (isElemTier && (slotId === 'armor' || (slotId === 'offhand' && subMeta.itemType === 'shield'))) {
+      const elemId = pick(ELEMENT_IDS);
       stats[`res_${elemId}`] = Math.round((15 + Math.min(20, safeLevel * 0.8)) * tierScale);
     }
   }
@@ -270,7 +317,7 @@ export function formatItemStats(item) {
   if (item.slot === 'consumable') return item.desc || 'Расходник';
   if (!item.stats) return '';
   return Object.entries(item.stats)
-    .filter(([, val]) => val)
+    .filter(([key, val]) => val && key !== 'healBonus')
     .map(([key, val]) => `${STAT_LABELS[key]?.label || key} +${val}${STAT_LABELS[key]?.suffix || ''}`)
     .join(' · ');
 }

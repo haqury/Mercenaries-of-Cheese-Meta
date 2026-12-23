@@ -165,7 +165,7 @@ export const CREATURE_TYPES = {
   air: { id: 'air', name: 'Дитя воздуха', short: 'Воздух', color: '#a3ebff', baseResistElement: 'air', baseResistPct: 200, desc: 'Базово +200% к сопротивлению воздуху.' },
   fire: { id: 'fire', name: 'Дитя огня', short: 'Огонь', color: '#ff8a42', baseResistElement: 'fire', baseResistPct: 200, desc: 'Базово +200% к сопротивлению огню.' },
   light: { id: 'light', name: 'Дитя света', short: 'Свет', color: '#fff3ad', baseResistElement: 'light', baseResistPct: 200, desc: 'Базово +200% к сопротивлению свету.' },
-  dark: { id: 'dark', name: 'Дитя тьмы', short: 'Тьма', color: '#c084fc', baseResistElement: 'dark', baseResistPct: 200, desc: 'Базово +200% к сопротивлению тьме.' },
+  dark: { id: 'dark', name: 'Нежить', short: 'Нежить', color: '#c084fc', baseResistElement: 'dark', baseResistPct: 200, desc: 'Базово +200% к сопротивлению тьме.' },
 };
 export const CREATURE_TYPE_IDS = Object.keys(CREATURE_TYPES);
 
@@ -211,8 +211,8 @@ export function getDefaultCreatureResists(tpl) {
 }
 
 // Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
-export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10, healBonus: 0 };
-export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 1.8, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2, healBonus: 0 };
+export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10 };
+export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 1.8, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2 };
 
 // Образы героев — ТОЛЬКО внешность (имя/цвет/силуэт). Никаких встроенных способностей, заклинаний или бонусов статов!
 export const ROLES = {
@@ -306,8 +306,15 @@ export const STAT_LABELS = {
   mag: { label: 'МАГ', full: 'Сила магии' },
   mp: { label: 'MP', full: 'Мана' },
   spd: { label: 'СКР', full: 'Скорость' },
-  healBonus: { label: 'ЛЕЧ', full: 'Бонус лечения' },
   moveRange: { label: 'ХОД', full: 'Дальность хода' },
+  physDmg: { label: 'Физ. урон', full: 'Физический урон оружия' },
+  lifesteal: { label: 'Вампиризм', full: 'Вампиризм (ближний бой)', suffix: '%' },
+  flat_water: { label: 'Вода урон', full: 'Стихийный урон (вода)' },
+  flat_earth: { label: 'Земля урон', full: 'Стихийный урон (земля)' },
+  flat_air: { label: 'Воздух урон', full: 'Стихийный урон (воздух)' },
+  flat_fire: { label: 'Огонь урон', full: 'Стихийный урон (огонь)' },
+  flat_light: { label: 'Свет урон', full: 'Стихийный урон (свет)' },
+  flat_dark: { label: 'Тьма урон', full: 'Стихийный урон (тьма)' },
   dmg_water: { label: 'Ур. вода', full: 'Урон водой', suffix: '%' },
   dmg_earth: { label: 'Ур. земля', full: 'Урон землёй', suffix: '%' },
   dmg_air: { label: 'Ур. воздух', full: 'Урон воздухом', suffix: '%' },
@@ -324,10 +331,10 @@ export const STAT_LABELS = {
 
 export const INVESTABLE_STATS = [
   { id: 'hp', name: 'HP', desc: '+25 к здоровью', perPoint: 25 },
-  { id: 'atk', name: 'Сила', desc: '+2 к урону в ближнем бою', perPoint: 2 },
+  { id: 'atk', name: 'Сила', desc: '+2 к Силе (+10% к физ. урону оружия)', perPoint: 2 },
   { id: 'def', name: 'Защита', desc: '+2 к снижению входящего урона', perPoint: 2 },
-  { id: 'ranged', name: 'Стрельба', desc: '+2 к урону лука', perPoint: 2 },
-  { id: 'mag', name: 'Сила магии', desc: '+2 к заклинаниям и лечению', perPoint: 2 },
+  { id: 'ranged', name: 'Стрельба', desc: '+2 к Стрельбе (+10% к урону лука)', perPoint: 2 },
+  { id: 'mag', name: 'Сила магии', desc: '+2 к Силе магии (+10% к маг. урону и заклинаниям)', perPoint: 2 },
   { id: 'mp', name: 'MP', desc: '+12 к запасу маны для магии и аур', perPoint: 12 },
   { id: 'res_water', name: 'Сопр. воде', desc: '+10% к сопр. воде (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'water' },
   { id: 'res_earth', name: 'Сопр. земле', desc: '+10% к сопр. земле (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'earth' },
@@ -874,7 +881,7 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'el_pixie',
     faction: 'elemental',
     element: 'light',
-    creatureType: 'light',
+    creatureType: 'living',
     resists: { water: 15, earth: 0, air: 25, fire: -10, light: 200, dark: -15 },
     name: 'Фея',
     short: 'ФЕЯ',
@@ -997,7 +1004,7 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'el_energy',
     faction: 'elemental',
     element: 'light',
-    creatureType: 'light',
+    creatureType: 'living',
     resists: { water: 20, earth: 10, air: 35, fire: 20, light: 200, dark: -15 },
     name: 'Элементаль энергии',
     short: 'ЭЭН',

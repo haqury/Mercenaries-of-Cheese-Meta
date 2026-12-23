@@ -1,5 +1,6 @@
 import {
   ELEMENTS,
+  ELEMENT_IDS,
   ENEMY_TEMPLATES,
   HEX_COLS,
   HEX_ROWS,
@@ -55,6 +56,7 @@ import {
 import {
   getHeroVisualStatBonus,
   getHeroWeaponAttackMode,
+  getHeroWeaponDamageProfile,
   hasDualWieldAttack,
   isMagicWeapon,
   normalizeHeroProgressionAndStorage,
@@ -123,7 +125,6 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     ranged: Math.round((stats.ranged ?? stats.atk) * (1 + castleAtkPct)),
     mag: stats.mag,
     spd: stats.spd,
-    healBonus: stats.healBonus,
     range: weaponRange,
     skillRange: weaponRange,
     rangedRange: attackMode === 'ranged' ? 24 : attackMode === 'magic' ? magicAtkRange : 12,
@@ -205,7 +206,6 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     def: Math.round(tpl.def * specMult),
     mag: tpl.mag || 8,
     spd: tpl.spd,
-    healBonus: 0,
     attackMode: tpl.attackMode || null,
     range: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 1,
     skillRange: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 7,
@@ -276,7 +276,6 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     def: Math.max(0, Math.round(tpl.def * statScale)),
     mag: Math.round((tpl.mag || 0) * statScale),
     spd: tpl.spd,
-    healBonus: 0,
     range: tpl.range || 1,
     skillRange: tpl.range || 1,
     moveRange: tpl.moveRange || 3,
@@ -360,7 +359,6 @@ export function getEffectiveStats(unit, battle = null) {
     def: Math.max(0, Math.round(unit.def * Math.max(0.2, defMult))),
     mag: unit.mag,
     spd: Math.max(2, unit.spd + spdDelta),
-    healBonus: unit.healBonus || 0,
     stackCount: stackMult,
   };
 }
@@ -687,6 +685,13 @@ export function canUnitUseRanged(unit) {
   );
 }
 
+export function canUnitShootAdjacent(unit) {
+  if (!unit) return false;
+  if (unit.canShootAdjacent) return true;
+  if ((unit.perks?.combatSkills?.close_shot || 0) > 0) return true;
+  return false;
+}
+
 export function getUnitRangedMaxRange(unit) {
   if (!unit) return 1;
   const wt = unit.mainHand?.weaponType || null;
@@ -733,20 +738,67 @@ export function getRangedPenalty(battle, attacker, target) {
   };
 }
 
+function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult, opts = {}) {
+  const variance = opts.variance ?? 0.08;
+  const armorPen = opts.armorPen || 0;
+  const profile = getHeroWeaponDamageProfile(attacker, Boolean(opts.useOffHand));
+  const physDef = Math.max(0, Math.round(dStats.def * (1 - armorPen)));
+  const magDef = Math.round(dStats.def * 0.45);
+  const physStat = opts.isRanged ? (aStats.ranged ?? aStats.atk) : aStats.atk;
+  const physScale = 1 + Math.max(0, physStat) * 0.05;
+  const magScale = 1 + Math.max(0, aStats.mag) * 0.05;
+
+  let raw = 0;
+  let absorbed = 0;
+  let physFinal = 0;
+  let elemDmgTotal = 0;
+  let elemHealTotal = 0;
+  const elemDetails = [];
+
+  if (profile.physDmg > 0) {
+    const res = calcDamage(profile.physDmg * physScale, physDef, effectiveMult, variance);
+    raw += res.raw;
+    absorbed += res.absorbed;
+    physFinal = res.final;
+  }
+
+  for (const elId of ELEMENT_IDS) {
+    const flatVal = Number(profile.elemFlat[elId] || 0);
+    if (flatVal <= 0) continue;
+    const elemPct = Number(attacker.elemDmg?.[elId] || 0);
+    const elemMult = 1 + Math.max(0, elemPct) / 100;
+    const res = calcDamage(flatVal * magScale, magDef, effectiveMult * elemMult, variance);
+    raw += res.raw;
+    absorbed += res.absorbed;
+    const resistPct = Number(target.resists?.[elId] ?? 0);
+    const out = applyElementalResist(res.final, resistPct);
+    elemDetails.push({ elId, resistPct, ...out });
+    if (out.damage > 0) elemDmgTotal += out.damage;
+    if (out.heal > 0) elemHealTotal += out.heal;
+  }
+
+  // Если у героя вообще не оказалось ни физ., ни стих. урона (защитная ветка)
+  if (profile.physDmg <= 0 && profile.totalFlatElem <= 0) {
+    const fallbackAtk = opts.useMagic ? Math.max(8, aStats.mag * 1.45) : physStat;
+    const fallbackDef = opts.useMagic ? magDef : physDef;
+    const res = calcDamage(fallbackAtk, fallbackDef, effectiveMult, variance);
+    raw = res.raw;
+    absorbed = res.absorbed;
+    physFinal = res.final;
+  }
+
+  const final = Math.max(0, physFinal + elemDmgTotal);
+  const lifestealPct = !opts.isRanged && !opts.useMagic ? profile.lifestealPct : 0;
+  const lifestealHeal = lifestealPct > 0 && final > 0 ? Math.max(1, Math.round((final * lifestealPct) / 100)) : 0;
+  return { raw, absorbed, final, physFinal, elemDmgTotal, elemHealTotal, elemDetails, lifestealPct, lifestealHeal };
+}
+
 export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
   const aStats = getEffectiveStats(attacker, battle);
   const dStats = getEffectiveStats(target, battle);
   const isRanged = Boolean(opts.isRanged);
   const useMagic = Boolean(opts.useMagic);
-  const atkPower = useMagic
-    ? Math.max(8, aStats.mag * 1.45)
-    : isRanged
-      ? aStats.ranged
-      : aStats.atk;
   const armorPen = opts.armorPen || 0;
-  const effectiveDef = useMagic
-    ? Math.round(dStats.def * 0.45)
-    : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = isRanged && !useMagic ? getRangedPenalty(battle, attacker, target) : null;
   let specMult = 1.0;
   if (target.enemyTypeId && attacker.team !== target.team) {
@@ -755,6 +807,18 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
     if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
   const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0) * specMult;
+  if (attacker.unitKind === 'hero') {
+    const heroRes = computeHeroStrikeValues(attacker, target, aStats, dStats, mult, { ...opts, isRanged, useMagic, armorPen, variance: 0 });
+    return { ...heroRes, penalty };
+  }
+  const atkPower = useMagic
+    ? Math.max(8, aStats.mag * 1.45)
+    : isRanged
+      ? aStats.ranged
+      : aStats.atk;
+  const effectiveDef = useMagic
+    ? Math.round(dStats.def * 0.45)
+    : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, mult);
   return { raw, absorbed, final, penalty };
 }
@@ -994,9 +1058,12 @@ export function getValidAttackTargets(battle, unit, stance = null) {
   const activeStance = stance || (unit.id === battle.activeUnitId ? battle.attackStance : null) || (canUnitUseRanged(unit) ? 'ranged' : 'melee');
   if (activeStance === 'ranged' && canUnitUseRanged(unit)) {
     const maxR = getUnitRangedMaxRange(unit);
-    return battle.units.filter(
-      (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= maxR
-    );
+    const allowAdj = canUnitShootAdjacent(unit);
+    return battle.units.filter((u) => {
+      if (!u.alive || u.team === unit.team) return false;
+      const dist = hexDistance(unit, u);
+      return dist <= maxR && (dist > 1 || allowAdj);
+    });
   }
   // Ближняя атака: цели рядом ИЛИ достижимые с подхода за один ход
   const reachable = getUnitReachableHexes(battle, unit);
@@ -1057,9 +1124,12 @@ function resolveSpellSelection(battle, unit, forcedSpellId = null) {
 export function getValidRangedTargets(battle, unit, forcedMode = null) {
   if (!unit || !unit.alive || !resolveRangedSelection(battle, unit, forcedMode)) return [];
   const maxR = Math.max(12, unit.rangedRange || 24);
-  return battle.units.filter(
-    (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= maxR
-  );
+  const allowAdj = canUnitShootAdjacent(unit);
+  return battle.units.filter((u) => {
+    if (!u.alive || u.team === unit.team) return false;
+    const dist = hexDistance(unit, u);
+    return dist <= maxR && (dist > 1 || allowAdj);
+  });
 }
 
 export function getMagicMpCost(perk) {
@@ -1178,7 +1248,12 @@ export function estimateElementalSpellOutcome(battle, caster, target, spell) {
     (spell.mode === 'elemental_aoe'
       ? ((spell.areaRadius || 1) >= 2 ? 1.15 + rank * 0.22 : 0.95 + rank * 0.18) * staffMult
       : (1.1 + rank * 0.22) * staffMult) * elemDmgMult;
-  const atkPower = Math.max(8, aStats.mag * 1.45);
+  let atkPower = Math.max(8, aStats.mag * 1.45);
+  if (caster.unitKind === 'hero') {
+    const wp = getHeroWeaponDamageProfile(caster, false);
+    const baseWeapon = wp.elemFlat[spell.element] || wp.totalFlatElem || 0;
+    atkPower = Math.max(12, 14 + baseWeapon * 0.5) * (1 + Math.max(0, aStats.mag) * 0.05);
+  }
   const effectiveDef = Math.round(dStats.def * 0.45);
   const baseDmg = calcDamage(atkPower, effectiveDef, mult, 0).final;
   const resistPct = Number(target.resists?.[spell.element] ?? 0);
@@ -1203,16 +1278,23 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
     const skill = resolveCombatSkill(battle, unit, forcedSkillId);
     if (!skill) return [];
     const maxR = skill.id === 'taunt_strike' ? 1 : Math.max(unit.skillRange || 9, skill.range || 9);
-    return battle.units.filter(
-      (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= maxR
-    );
+    const isRangedSkill = skill.id === 'aimed_shot';
+    const allowAdj = !isRangedSkill || canUnitShootAdjacent(unit);
+    return battle.units.filter((u) => {
+      if (!u.alive || u.team === unit.team) return false;
+      const dist = hexDistance(unit, u);
+      return dist <= maxR && (dist > 1 || allowAdj);
+    });
   }
   if (unit.unitKind === 'support') {
     if (unit.skillType === 'passive_aura') return [];
     if (unit.skillType === 'ranged_volley') {
-      return battle.units.filter(
-        (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= (unit.range || 6)
-      );
+      const allowAdj = canUnitShootAdjacent(unit);
+      return battle.units.filter((u) => {
+        if (!u.alive || u.team === unit.team) return false;
+        const dist = hexDistance(unit, u);
+        return dist <= (unit.range || 6) && (dist > 1 || allowAdj);
+      });
     }
     if (unit.skillType === 'power_strike') {
       return battle.units.filter(
@@ -1280,12 +1362,39 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
   const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0) * specMult;
-  const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, effectiveMult);
+  let raw = 0;
+  let absorbed = 0;
+  let final = 0;
+  let elemHealTotal = 0;
+  let lifestealHeal = 0;
+  let lifestealPct = 0;
+  let elemDetails = [];
+
+  if (attacker.unitKind === 'hero') {
+    const heroRes = computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult, opts);
+    raw = heroRes.raw;
+    absorbed = heroRes.absorbed;
+    final = heroRes.final;
+    elemHealTotal = heroRes.elemHealTotal;
+    lifestealHeal = heroRes.lifestealHeal;
+    lifestealPct = heroRes.lifestealPct;
+    elemDetails = heroRes.elemDetails;
+  } else {
+    const res = calcDamage(atkPower, effectiveDef, effectiveMult);
+    raw = res.raw;
+    absorbed = res.absorbed;
+    final = res.final;
+  }
 
   const isTargetStacked = (target.unitKind === 'support' || target.isStack) && target.unitHp > 0;
   const prevAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
 
-  target.hp = Math.max(0, target.hp - final);
+  if (final > 0) {
+    target.hp = Math.max(0, target.hp - final);
+  }
+  if (elemHealTotal > 0 && target.hp > 0) {
+    target.hp = Math.min(target.maxHp, target.hp + elemHealTotal);
+  }
   if (target.hp <= 0) target.alive = false;
 
   const nextAliveCount = isTargetStacked ? getAliveStackCount(target) : target.alive ? 1 : 0;
@@ -1310,6 +1419,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   const subParts = [];
   if (killedUnits > 0) subParts.push(`-${killedUnits} ед.`);
   if (absorbed > 0) subParts.push(`погл. ${absorbed}`);
+  if (elemHealTotal > 0) subParts.push(`леч. стих. +${elemHealTotal}`);
 
   battle.events.push({
     type: opts.eventType || 'attack',
@@ -1329,6 +1439,30 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     color: opts.color || (mult > 1.05 ? '#ffe378' : '#fff8ec'),
     subColor: killedUnits > 0 ? '#ffd98a' : '#b7bcc2',
   });
+
+  // Вампиризм (только в ближнем бою)
+  let actualLifesteal = 0;
+  if (lifestealHeal > 0 && attacker.alive) {
+    const missing = Math.max(0, attacker.maxHp - attacker.hp);
+    actualLifesteal = Math.min(missing, lifestealHeal);
+    if (actualLifesteal > 0) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + actualLifesteal);
+      battle.events.push({
+        type: 'heal',
+        casterId: attacker.id,
+        targetId: attacker.id,
+        from: { q: target.q, r: target.r },
+        to: { q: attacker.q, r: attacker.r },
+        text: `+${actualLifesteal}`,
+        subText: `вампиризм ${lifestealPct}%`,
+        color: '#e58899',
+      });
+      if (attacker.team === 'ally' && attacker.unitKind === 'hero' && attacker.sourceHeroId) {
+        const rec = battle.contributions[attacker.sourceHeroId];
+        if (rec) rec.healingDone += actualLifesteal;
+      }
+    }
+  }
 
   if (attacker.team === 'ally' && attacker.unitKind === 'hero' && attacker.sourceHeroId) {
     const rec = battle.contributions[attacker.sourceHeroId];
@@ -1389,13 +1523,17 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   }
 
   const penaltyNote = penalty?.label ? ` [${penalty.label}]` : '';
+  const elemNote = elemDetails.length
+    ? ` [${elemDetails.map((e) => `${ELEMENTS[e.elId]?.short || e.elId}: ${e.heal > 0 ? `+${e.heal}` : e.immune ? '0' : `-${e.damage}`}`).join(', ')}]`
+    : '';
+  const vampNote = actualLifesteal > 0 ? ` [вампиризм +${actualLifesteal} HP]` : '';
   const killText = !target.alive
     ? ' (отряд повержен)'
     : killedUnits > 0
       ? ` (пало: ${killedUnits} ед.)`
       : '';
   battle.log.unshift(
-    `${attacker.name}: ${label} по ${target.name} → ${final} урона (погл. ${absorbed})${penaltyNote}${killText}.`
+    `${attacker.name}: ${label} по ${target.name} → ${final} урона (погл. ${absorbed})${elemNote}${vampNote}${penaltyNote}${killText}.`
   );
 
   // Пассивные ближние удары (дуга / пробивание / вихрь), включая контрудары
@@ -1403,7 +1541,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     triggerMeleePassiveCleaves(battle, attacker, target, mult, opts);
   }
 
-  return { raw, absorbed, final, penalty, killedUnits };
+  return { raw, absorbed, final, penalty, killedUnits, lifestealHeal: actualLifesteal, elemHealTotal };
 }
 
 function triggerMeleePassiveCleaves(battle, attacker, target, baseMult = 1.0, opts = {}) {
@@ -1468,6 +1606,17 @@ function triggerCounterAttackIfEligible(battle, attacker, defender) {
   if (!attacker || !defender || !attacker.alive || !defender.alive) return 0;
   if (attacker.team === defender.team) return 0;
   if (hexDistance(attacker, defender) > 1) return 0;
+  const noRetLv = attacker.unitKind === 'hero'
+    ? getHeroCombatPassiveBonuses(attacker).noRetaliationLevel
+    : Math.max(0, Math.floor(Number(attacker.noRetaliationLevel || 0)));
+  if (noRetLv > 0) {
+    const defCounterLv = defender.unitKind === 'hero'
+      ? getHeroCombatPassiveBonuses(defender).retaliationBonus
+      : Math.max(0, Math.floor(Number(defender.counterAttackLevel || 0)));
+    if (noRetLv >= defCounterLv) {
+      return 0;
+    }
+  }
   const left = Math.max(0, Math.floor(Number(defender.retaliationsLeft ?? 0)));
   if (left <= 0) return 0;
   defender.retaliationsLeft = left - 1;
@@ -1521,7 +1670,7 @@ function executeAttackWithSpeed(battle, attacker, target, mult = 1.0, label = '�
       });
     }
   }
-  if (!opts.isRanged && !opts.useMagic && !opts.isRetaliation) {
+  if (!opts.isRetaliation && hexDistance(attacker, target) <= 1) {
     triggerCounterAttackIfEligible(battle, attacker, target);
   }
 }
@@ -1622,7 +1771,9 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
 
   if (wantRanged) {
     const maxR = getUnitRangedMaxRange(unit);
-    if (hexDistance(unit, target) > maxR) return false;
+    const dist = hexDistance(unit, target);
+    if (dist > maxR) return false;
+    if (dist <= 1 && !canUnitShootAdjacent(unit)) return false;
     const wt = unit.mainHand?.weaponType || null;
     const isArrow = unit.attackMode === 'ranged' || wt === 'bow' || unit.supportTypeId === 'archer_servant';
     const isMagic = !isArrow && (unit.attackMode === 'magic' || isMagicWeapon(wt));
@@ -1661,7 +1812,9 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
   const rangedPerk = resolveRangedSelection(battle, unit, forcedMode);
   if (!rangedPerk) return false;
   const maxR = Math.max(12, unit.rangedRange || 24);
-  if (hexDistance(unit, target) > maxR) return false;
+  const dist = hexDistance(unit, target);
+  if (dist > maxR) return false;
+  if (dist <= 1 && !canUnitShootAdjacent(unit)) return false;
 
   const baseMode = getRangedModeBase(rangedPerk);
   const mult = getRangedDamageMult(rangedPerk);
@@ -1690,6 +1843,9 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
       baseMode === 'line' ? 'пробивающий выстрел' : 'выстрел сплешом',
       { isRanged: true, eventType: 'ranged_hit', color: '#ffe896' }
     );
+    if (unit.alive && u.alive && hexDistance(unit, u) <= 1) {
+      triggerCounterAttackIfEligible(battle, unit, u);
+    }
   }
 
   advanceToNextTurn(battle);
@@ -1699,9 +1855,14 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
 function applyElementalSpellEffect(battle, caster, target, mult, spell, label = 'Заклинание') {
   const aStats = getEffectiveStats(caster, battle);
   const dStats = getEffectiveStats(target, battle);
-  const atkPower = Math.max(8, aStats.mag * 1.45);
-  const effectiveDef = Math.round(dStats.def * 0.45);
   const elementId = spell.element || 'fire';
+  let atkPower = Math.max(8, aStats.mag * 1.45);
+  if (caster.unitKind === 'hero') {
+    const wp = getHeroWeaponDamageProfile(caster, false);
+    const baseWeapon = wp.elemFlat[elementId] || wp.totalFlatElem || 0;
+    atkPower = Math.max(12, 14 + baseWeapon * 0.5) * (1 + Math.max(0, aStats.mag) * 0.05);
+  }
+  const effectiveDef = Math.round(dStats.def * 0.45);
   const elemDmgPct = Number(caster.elemDmg?.[elementId] || 0);
   const elemDmgMult = 1 + Math.max(0, elemDmgPct) / 100;
   const { final: baseFinal } = calcDamage(atkPower, effectiveDef, mult * elemDmgMult);
@@ -2051,7 +2212,7 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
   } else if (sub === 'heal') {
     const stats = getEffectiveStats(unit, battle);
     const missing = Math.max(0, target.maxHp - target.hp);
-    const bonus = Math.round((rank * 9 + stats.healBonus * 0.8) * staffMult);
+    const bonus = Math.round(rank * 9 * staffMult);
     const { effective } = calcHealAmount(Math.round(stats.mag * staffMult), bonus, missing);
     target.hp = Math.min(target.maxHp, target.hp + effective);
     if (unit.team === 'ally' && unit.sourceHeroId && effective > 0) {
@@ -2363,6 +2524,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
       });
       battle.log.unshift(`${unit.name} провоцирует врагов (+30% брони).`);
     } else if (skill.id === 'aimed_shot') {
+      if (hexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
       const rank = Math.max(1, skill.rank || 1);
       battle.events.push({
         type: 'projectile',
@@ -2387,6 +2549,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
     if (!tpl || !tpl.skillType || tpl.skillType === 'passive_aura') return false;
     const specBonus = typeof unit.specSkillBonus === 'number' ? unit.specSkillBonus : (unit.specRank || 0) * 0.04;
     if (tpl.skillType === 'ranged_volley') {
+      if (hexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
       battle.events.push({
         type: 'projectile',
         casterId: unit.id,

@@ -117,6 +117,18 @@ export const COMBAT_SKILL_CATALOG = {
     requiredLevel: 1,
     cost: 1,
   },
+  no_retaliation: {
+    id: 'no_retaliation',
+    group: 'melee',
+    name: 'Удар без ответа',
+    short: 'Без ответа',
+    desc: 'Пассивная: цель не может ответить контрударом, если её уровень «Контрудара» не выше уровня этой способности.',
+    passive: true,
+    color: '#d8b36a',
+    tierRank: 1,
+    requiredLevel: 1,
+    cost: 1,
+  },
   attack_speed: {
     id: 'attack_speed',
     group: 'melee',
@@ -590,26 +602,6 @@ export const RACE_CATALOG = {
     requiredLevel: 1,
     maxRank: 1,
   },
-  light: {
-    id: 'light',
-    name: 'Дитя света',
-    element: 'light',
-    color: CREATURE_TYPES.light.color,
-    desc: 'Переключает тип героя с «Живое» на «Дитя света»: заменяет базовые 200% сопр. свету от «Живое» на 200% сопр. свету от расы. Можно выбрать только 1 расу.',
-    tierRank: 1,
-    requiredLevel: 1,
-    maxRank: 1,
-  },
-  dark: {
-    id: 'dark',
-    name: 'Дитя тьмы',
-    element: 'dark',
-    color: CREATURE_TYPES.dark.color,
-    desc: 'Переключает тип героя с «Живое» на «Дитя тьмы»: забирает 200% сопр. свету и даёт 200% сопр. тьме. Можно выбрать только 1 расу.',
-    tierRank: 1,
-    requiredLevel: 1,
-    maxRank: 1,
-  },
 };
 export const RACE_IDS = Object.keys(RACE_CATALOG);
 
@@ -625,10 +617,9 @@ export const MAGIC_PASSIVE_CATALOG = {
   magic_attack: {
     id: 'magic_attack',
     name: 'Магическая атака',
-    desc: 'Пассивная (только с посохом или жезлом). Даёт дальнюю магическую атаку с дальностью 1 гекс за уровень. Стоимость удваивается каждый уровень (1, 2, 4, 8…).',
+    desc: 'Пассивная (только с посохом или жезлом). Даёт дальнюю магическую атаку: 5 гексов на 1 уровне и +1 гекс за каждый следующий уровень. Стоимость не возрастает (1 очко за уровень).',
     tierRank: 1,
     requiredLevel: 1,
-    costType: 'exp2',
     passive: true,
     color: '#7ec4ff',
   },
@@ -869,7 +860,8 @@ export function normalizeHeroPerks(hero) {
     globalSkills[id] = Math.max(0, Math.floor(Number(cur.globalSkills?.[id] || 0)));
   }
 
-  const raceId = cur.raceId && RACE_CATALOG[cur.raceId] ? cur.raceId : null;
+  const migratedRaceId = cur.raceId === 'dark' ? 'undead' : cur.raceId === 'light' ? null : cur.raceId;
+  const raceId = migratedRaceId && RACE_CATALOG[migratedRaceId] ? migratedRaceId : null;
 
   hero.perks = {
     standard: 0,
@@ -1263,8 +1255,8 @@ export function getHeroUnlockedSpells(heroOrUnit) {
 }
 
 export function getHeroMagicAttackRange(heroOrUnit) {
-  const mp = heroOrUnit?.perks?.magicPassives;
-  return Math.max(0, Math.floor(Number(mp?.magic_attack || 0)));
+  const lv = Math.max(0, Math.floor(Number(heroOrUnit?.perks?.magicPassives?.magic_attack || 0)));
+  return lv > 0 ? 4 + lv : 0;
 }
 
 export function getHeroExplosiveMagicSpec(heroOrUnit) {
@@ -1318,6 +1310,7 @@ export function getHeroCombatPassiveBonuses(heroOrUnit) {
     .filter((t) => t.level > 0);
   return {
     retaliationBonus: toLv(cs.retaliation),
+    noRetaliationLevel: toLv(cs.no_retaliation),
     extraAttackHits: toLv(cs.attack_speed),
     extraCounterHits: toLv(cs.counter_frequency),
     horizontalStrikeLevel: toLv(cs.horizontal_strike),

@@ -329,8 +329,8 @@ export function renderHeroView(container, app, actions) {
       const statusNote =
         id === 'magic_attack'
           ? lv > 0
-            ? `Сейчас: дальность ${lv} гекс. · след. ур.: ${Math.pow(2, lv)} оч.`
-            : 'Нужен посох или жезл · ур. 1: 1 оч.'
+            ? `Сейчас: дальность ${4 + lv} гекс. · след. ур.: 1 оч.`
+            : 'Нужен посох или жезл · ур. 1: 5 гекс. (1 оч.)'
           : lv > 0
             ? `Сейчас: +${lv * 5}% в радиусе ${mp.blastRadius} гекс.`
             : `Радиус: ${mp.blastRadius} гекс. · +5% за ур.`;

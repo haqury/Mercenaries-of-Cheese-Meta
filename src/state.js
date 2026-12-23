@@ -379,7 +379,9 @@ export function setHeroVisualSlot(hero, slot, rawValue) {
 
 export function getHeroVisualStatBonus(hero) {
   const bonus = {
-    hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0, moveRange: 0,
+    hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, moveRange: 0,
+    physDmg: 0, lifesteal: 0,
+    flat_water: 0, flat_earth: 0, flat_air: 0, flat_fire: 0, flat_light: 0, flat_dark: 0,
     dmg_water: 0, dmg_earth: 0, dmg_air: 0, dmg_fire: 0, dmg_light: 0, dmg_dark: 0,
     res_water: 0, res_earth: 0, res_air: 0, res_fire: 0, res_light: 0, res_dark: 0,
   };
@@ -401,6 +403,80 @@ export function getHeroVisualStatBonus(hero) {
   }
 
   return bonus;
+}
+
+const FLAT_ELEM_KEYS = ['water', 'earth', 'air', 'fire', 'light', 'dark'];
+
+export function getHeroWeaponDamageProfile(heroOrUnit, useOffHand = false) {
+  const lv = Math.max(1, Number(heroOrUnit?.level || 1));
+  const fallbackDmg = Math.max(8, Math.round(8 + lv * 2.5));
+  const item = useOffHand ? heroOrUnit?.offHand : heroOrUnit?.mainHand;
+  const wt = useOffHand
+    ? (item?.itemType || item?.weaponType || null)
+    : (item?.weaponType || null);
+
+  let physDmg = 0;
+  const elemFlat = { water: 0, earth: 0, air: 0, fire: 0, light: 0, dark: 0 };
+  let totalFlatElem = 0;
+  let hasWeaponDamageStat = false;
+
+  if (item?.stats) {
+    if (Number(item.stats.physDmg || 0) > 0) {
+      physDmg += Number(item.stats.physDmg);
+      hasWeaponDamageStat = true;
+    }
+    for (const el of FLAT_ELEM_KEYS) {
+      const val = Number(item.stats[`flat_${el}`] || 0);
+      if (val > 0) {
+        elemFlat[el] += val;
+        totalFlatElem += val;
+        hasWeaponDamageStat = true;
+      }
+    }
+  }
+
+  // Совместимость со стартовыми/старыми предметами без явного physDmg / flat_<el>
+  if (!hasWeaponDamageStat && !isMountItem(item)) {
+    if (isMagicWeapon(wt)) {
+      const el = item?.weaponElement && FLAT_ELEM_KEYS.includes(item.weaponElement) ? item.weaponElement : 'light';
+      elemFlat[el] = Math.round(fallbackDmg * (wt === 'staff' ? 1.15 : 1.0));
+      totalFlatElem = elemFlat[el];
+    } else if (wt) {
+      const mult = wt === 'bow' ? 1.15 : wt === 'axe' ? 1.08 : wt === 'dagger' ? 0.9 : 1.0;
+      physDmg = Math.round(fallbackDmg * mult);
+    } else {
+      physDmg = Math.max(6, Math.round(6 + lv * 1.5));
+    }
+  }
+
+  // Доп. стихийный плоский урон со второй руки (щит/фолиант) если не бьём именно второй рукой
+  if (!useOffHand && heroOrUnit?.offHand?.stats && !hasDualWieldAttack(heroOrUnit)) {
+    for (const el of FLAT_ELEM_KEYS) {
+      const val = Number(heroOrUnit.offHand.stats[`flat_${el}`] || 0);
+      if (val > 0) {
+        elemFlat[el] += val;
+        totalFlatElem += val;
+      }
+    }
+  }
+
+  let lifestealPct = 0;
+  for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'gloves']) {
+    const slotObj = heroOrUnit?.[slotKey];
+    if (slotObj?.stats?.lifesteal) {
+      lifestealPct += Number(slotObj.stats.lifesteal || 0);
+    }
+  }
+  lifestealPct = Math.max(0, Math.min(80, Math.round(lifestealPct)));
+
+  return {
+    physDmg,
+    elemFlat,
+    totalFlatElem,
+    lifestealPct,
+    weaponElement: item?.weaponElement || FLAT_ELEM_KEYS.find((el) => elemFlat[el] > 0) || null,
+    isMagicWeaponEquipped: isMagicWeapon(wt),
+  };
 }
 
 export function hasDualWieldAttack(heroOrUnit) {

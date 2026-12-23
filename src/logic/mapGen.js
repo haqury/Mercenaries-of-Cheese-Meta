@@ -576,6 +576,7 @@ export function createExpedition(
 
   // Замки (первичный замок всегда в зоне досягаемости героя в первый день!)
   const castlePositions = [];
+  const castleMetaList = [];
   let primaryCastleId = null;
   for (let i = 0; i < totalCastlesToPlace; i++) {
     let pos;
@@ -675,6 +676,7 @@ export function createExpedition(
       enemy: buildEnemyGroup(guardBudget, true, i),
       lootLevel: lootLevel + Math.min(3, i),
     });
+    castleMetaList.push({ x: pos.x, y: pos.y, faction: castleFaction });
   }
 
   // Узлы для минимального остовного дерева (MST) — единая сеть дорог без колец и петель
@@ -731,14 +733,37 @@ export function createExpedition(
       : playerCastleFaction === 'elemental'
         ? ['el_air', 'el_water', 'el_earth', 'el_pixie', 'archer_servant', 'hex_acolyte', 'banner_guard']
         : ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
+  const FACTION_DWELLING_POOLS = {
+    human: ['militia', 'archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire'],
+    undead: ['ud_skeleton', 'ud_zombie', 'ud_wraith', 'ud_vampire', 'hex_acolyte'],
+    elemental: ['el_pixie', 'el_air', 'el_water', 'el_earth'],
+  };
+  const nearCastleRadius = Math.max(14, Math.round(Math.max(cols, rows) * 0.25));
+  const pickNearestCastleFaction = (x, y) => {
+    let best = null;
+    let bestDist = Infinity;
+    for (const c of castleMetaList) {
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best && bestDist <= nearCastleRadius ? best.faction : null;
+  };
   for (let i = 0; i < sizeSpec.dwellings; i++) {
-    const utId = dwellingTypes[i % dwellingTypes.length];
-    const def = DWELLING_DEFS[utId] || { label: 'Застава', weeklyGrowth: 2, startStock: 2 };
-    const tpl = SUPPORT_UNIT_TYPES[utId];
     const pos =
       i === 0
         ? findFreeNearTile(start.x + randInt(3, 6), start.y + randInt(2, 5))
         : pickPoint(4);
+    const nearbyFaction = pickNearestCastleFaction(pos.x, pos.y);
+    const factionPool = nearbyFaction ? FACTION_DWELLING_POOLS[nearbyFaction] : null;
+    const utId =
+      factionPool && factionPool.length > 0 && Math.random() < 0.8
+        ? pick(factionPool)
+        : dwellingTypes[i % dwellingTypes.length];
+    const def = DWELLING_DEFS[utId] || { label: 'Застава', weeklyGrowth: 2, startStock: 2 };
+    const tpl = SUPPORT_UNIT_TYPES[utId];
     placeObject(pos.x, pos.y, {
       id: makeId('dwell'),
       type: OBJECT_TYPES.DWELLING,

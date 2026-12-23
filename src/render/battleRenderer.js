@@ -1,5 +1,6 @@
 import { ELEMENTS, HEX_COLS, HEX_ROWS } from '../logic/constants.js';
 import {
+  canUnitShootAdjacent,
   canUnitUseRanged,
   getActiveUnit,
   getAliveStackCount,
@@ -1135,9 +1136,11 @@ export function renderBattleCanvas(
     }
   } else if (previewStance === 'ranged' && active && canUnitUseRanged(active)) {
     const maxR = getUnitRangedMaxRange(active);
+    const allowAdj = canUnitShootAdjacent(active);
     for (let r = 0; r < HEX_ROWS; r++) {
       for (let q = 0; q < HEX_COLS; q++) {
-        if (hexDistance(active, { q, r }) <= maxR) {
+        const dist = hexDistance(active, { q, r });
+        if (dist <= maxR && (dist > 1 || allowAdj)) {
           previewRangedRange.add(hexKey(q, r));
         }
       }

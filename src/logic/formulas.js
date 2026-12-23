@@ -17,7 +17,6 @@ export function getHeroBaseStats(hero) {
     mag: Math.round(BASE_HERO_STATS.mag + BASE_HERO_GROWTH.mag * lvBonus),
     mp: Math.round(BASE_HERO_STATS.mp + BASE_HERO_GROWTH.mp * lvBonus),
     spd: Math.round(BASE_HERO_STATS.spd + BASE_HERO_GROWTH.spd * lvBonus),
-    healBonus: Math.round(BASE_HERO_STATS.healBonus + BASE_HERO_GROWTH.healBonus * lvBonus),
   };
 }
 
@@ -60,7 +59,7 @@ export function getHeroResists(hero) {
 }
 
 export function getHeroGearStats(hero) {
-  const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0 };
+  const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0 };
   const eq = hero.equipment || {};
   for (const key of ['weapon', 'armor']) {
     const item = eq[key];
@@ -109,7 +108,6 @@ export function getHeroTotalStats(hero) {
     mag: base.mag + invested.mag + gear.mag + (visBonus.mag || 0),
     mp: base.mp + invested.mp + gear.mp + (visBonus.mp || 0),
     spd: Math.max(1, base.spd + gear.spd + (visBonus.spd || 0)),
-    healBonus: base.healBonus + gear.healBonus + (visBonus.healBonus || 0),
     moveRange: visBonus.moveRange || 0,
     res_water: resists.water,
     res_earth: resists.earth,
@@ -150,7 +148,6 @@ export function calcHeroPower(hero) {
       s.mag * 1.75 +
       s.mp * 0.25 +
       s.spd * 1.9 +
-      s.healBonus * 0.7 +
       hero.level * 5 +
       spentPerks * 7 +
       auraSum * 9 +
