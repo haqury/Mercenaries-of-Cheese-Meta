@@ -447,10 +447,13 @@ export function createExpedition(
     ? Number(extraConfig.difficulty)
     : DEFAULT_EXPEDITION_DIFFICULTY;
   const diffSpec = EXPEDITION_DIFFICULTIES[diffId];
-  const basePowerBudget = Math.max(68, Math.round(powerInfo.total * 0.62 * diffSpec.enemyPowerMult));
+  // Компенсирующий коэффициент, т.к. рейтинг отряда теперь учитывает ВСЕ предметы (экипировка + пояс + рюкзак)
+  const ENEMY_RATING_SCALE = 0.72;
+  const scaledSquadPower = Math.max(80, Math.round(powerInfo.total * ENEMY_RATING_SCALE));
+  const basePowerBudget = Math.max(68, Math.round(scaledSquadPower * 0.62 * diffSpec.enemyPowerMult));
   const lootLevel = Math.max(
     1,
-    avgLevel + Math.floor(Math.max(0, powerInfo.total - 200) / 180) + (diffSpec.lootLevelBonus || 0)
+    avgLevel + Math.floor(Math.max(0, powerInfo.total - 250) / 260) + (diffSpec.lootLevelBonus || 0)
   );
 
   // Базовое полотно лугов (очень быстрое выделение даже для 144×144)
@@ -652,7 +655,7 @@ export function createExpedition(
         : i === 1
           ? 0.78 * diffSpec.enemyPowerMult
           : Math.min(1.65, 0.96 + (i - 2) * 0.16) * diffSpec.enemyPowerMult;
-    const guardBudget = Math.max(40, Math.round(powerInfo.total * castleMult));
+    const guardBudget = Math.max(40, Math.round(scaledSquadPower * castleMult));
     placeObject(pos.x, pos.y, {
       id: castleId,
       type: OBJECT_TYPES.CASTLE,
@@ -904,7 +907,7 @@ export function createExpedition(
     if (tiles[pos.y][pos.x].object) continue;
     const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.hypot(cols, rows);
     const distFactor = (i === 0 ? 0.38 : 0.44 + distNorm * 0.76) * diffSpec.enemyPowerMult;
-    const group = buildEnemyGroup(Math.max(32, Math.round(powerInfo.total * distFactor)), false);
+    const group = buildEnemyGroup(Math.max(32, Math.round(scaledSquadPower * distFactor)), false);
     placeObject(pos.x, pos.y, {
       id: makeId('enemy'),
       type: OBJECT_TYPES.ENEMY,
@@ -1060,7 +1063,7 @@ export function createExpedition(
       const rivalBasePower = Math.max(120, Math.round(rivalClone.power || calcSquadPower(rHeroes).total || basePowerBudget));
       rivalClone.basePower = rivalBasePower;
       if (homeEntry?.obj) {
-        const fairGuard = Math.max(45, Math.round(rivalBasePower * diffSpec.castleMult));
+        const fairGuard = Math.max(45, Math.round(rivalBasePower * ENEMY_RATING_SCALE * diffSpec.castleMult));
         homeEntry.obj.enemy = buildEnemyGroup(fairGuard, true, 0);
       }
       const totalCount = Math.max(1, rHeroes.length + rivalClone.supportUnits.length);
@@ -1085,7 +1088,7 @@ export function createExpedition(
           statScale: 1,
           scale: 1,
         },
-        lootLevel: Math.max(lootLevel, Math.round((rival.power || 140) / 140)),
+        lootLevel: Math.max(lootLevel, Math.round((rival.power || 200) / 200)),
         goldReward: Math.max(80, rival.rewardMetaGold || 100),
         cleared: false,
       });

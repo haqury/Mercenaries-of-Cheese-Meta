@@ -1,10 +1,18 @@
 import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, CREATURE_TYPES, ELEMENT_IDS, INVESTABLE_STATS, createZeroResists, getCreatureTemplate } from './constants.js';
 import { countSpentPerks } from '../perks.js';
-import { getHeroVisualStatBonus, isMountItem } from '../state.js';
+import { getHeroVisualStatBonus, getHeroWeaponDamageProfile, hasDualWieldAttack, isMountItem } from '../state.js';
 
 export function xpToNextLevel(level) {
-  const lv = Math.max(1, level);
-  return Math.round(90 + (lv - 1) * 42 + Math.pow(lv - 1, 1.32) * 16);
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  let xp = 90;
+  for (let i = 2; i <= lv; i++) {
+    const mult = i <= 20 ? 1.5 : Math.floor((i - 1) / 10);
+    xp = Math.round(xp * mult);
+    if (!Number.isFinite(xp) || xp >= Number.MAX_SAFE_INTEGER) {
+      return Number.MAX_SAFE_INTEGER;
+    }
+  }
+  return xp;
 }
 
 export function getHeroBaseStats(hero) {
@@ -128,7 +136,42 @@ export function getHeroTotalStats(hero) {
 }
 
 /**
- * Рейтинг силы одного героя с учётом уровня, шмота, вложенных очков перков и активных аур.
+ * Вклад одного предмета (экипировки или расходника) в рейтинг героя/отряда.
+ */
+export function calcItemPower(item) {
+  if (!item || typeof item !== 'object') return 0;
+  if (item.slot === 'consumable' || item.category === 'consumable') {
+    const count = Math.max(1, Number(item.count || 1));
+    const price = Math.max(10, Number(item.buyPrice || item.mapValue || 20));
+    return Math.round(count * Math.max(3, price * 0.2));
+  }
+  const s = item.stats || {};
+  let flatElem = 0;
+  let resSum = 0;
+  for (const el of ELEMENT_IDS) {
+    flatElem += Math.max(0, Number(s[`flat_${el}`] || 0));
+    resSum += Math.max(0, Number(s[`res_${el}`] || 0));
+  }
+  const allowSpd = isMountItem(item);
+  return Math.round(
+    Number(s.hp || 0) * 0.24 +
+      Number(s.atk || 0) * 1.9 +
+      Number(s.def || 0) * 1.85 +
+      Number(s.ranged || 0) * 1.2 +
+      Number(s.mag || 0) * 1.75 +
+      Number(s.mp || 0) * 0.25 +
+      (allowSpd ? Number(s.spd || 0) * 1.9 : 0) +
+      Number(s.physDmg || 0) * 1.25 +
+      flatElem * 1.45 +
+      Number(s.lifesteal || 0) * 0.9 +
+      resSum * 0.35 +
+      Number(s.moveRange || 0) * 6
+  );
+}
+
+/**
+ * Рейтинг силы одного героя с учётом уровня, ВСЕХ предметов отряда
+ * (экипировка на кукле, пояс расходников, рюкзак), вложенных очков перков и активных аур.
  */
 export function calcHeroPower(hero) {
   const s = getHeroTotalStats(hero);
@@ -140,6 +183,38 @@ export function calcHeroPower(hero) {
   const magicRank = hero?.perks?.magic?.rank || 0;
   const meleeRank = hero?.perks?.meleeDebuff?.rank || 0;
 
+  const mainWep = getHeroWeaponDamageProfile(hero, false);
+  const offWep = hasDualWieldAttack(hero) ? getHeroWeaponDamageProfile(hero, true) : null;
+  let totalPhysDmg = mainWep.physDmg + (offWep ? offWep.physDmg : 0);
+  let totalFlatElem = mainWep.totalFlatElem + (offWep ? offWep.totalFlatElem : 0);
+  let lifestealPct = mainWep.lifestealPct || 0;
+  const gearBonus = getHeroVisualStatBonus(hero);
+  let gearResSum = ELEMENT_IDS.reduce((acc, el) => acc + Math.max(0, Number(gearBonus[`res_${el}`] || 0)), 0);
+  let gearMoveRange = Math.max(0, Number(gearBonus.moveRange || 0));
+
+  // Учитываем доп. свойства на legacy hero.equipment (например, у PvP-соперников)
+  const legacyEq = hero?.equipment || {};
+  for (const key of ['weapon', 'armor']) {
+    const it = legacyEq[key];
+    if (!it || !it.stats) continue;
+    totalPhysDmg += Math.max(0, Number(it.stats.physDmg || 0));
+    lifestealPct += Math.max(0, Number(it.stats.lifesteal || 0));
+    gearMoveRange += Math.max(0, Number(it.stats.moveRange || 0));
+    for (const el of ELEMENT_IDS) {
+      totalFlatElem += Math.max(0, Number(it.stats[`flat_${el}`] || 0));
+      gearResSum += Math.max(0, Number(it.stats[`res_${el}`] || 0));
+    }
+  }
+
+  // Все переносимые предметы отряда: пояс расходников и рюкзак героя
+  let carriedItemsPower = 0;
+  for (const item of hero?.belt || []) {
+    if (item) carriedItemsPower += calcItemPower(item);
+  }
+  for (const item of hero?.backpack || []) {
+    if (item) carriedItemsPower += calcItemPower(item);
+  }
+
   return Math.round(
     s.hp * 0.24 +
       s.atk * 1.9 +
@@ -148,6 +223,12 @@ export function calcHeroPower(hero) {
       s.mag * 1.75 +
       s.mp * 0.25 +
       s.spd * 1.9 +
+      totalPhysDmg * 1.25 +
+      totalFlatElem * 1.45 +
+      lifestealPct * 0.9 +
+      gearResSum * 0.35 +
+      gearMoveRange * 6 +
+      carriedItemsPower +
       hero.level * 5 +
       spentPerks * 7 +
       auraSum * 9 +

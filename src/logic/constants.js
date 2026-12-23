@@ -1453,20 +1453,20 @@ export const HERO_STAT_PRESETS = [
     extraPerk: null,
   },
   {
-    id: 'polkovodets',
-    name: 'Полководец',
-    summary: 'Сбалансированные HP, Защита, Магия и MP',
-    gearLabel: 'Меч, фолиант и базовая аура доблести',
-    bonusStats: { hp: 2, atk: 1, def: 2, ranged: 0, mag: 2, mp: 2 },
+    id: 'vsadnik',
+    name: 'Всадник',
+    summary: 'Начинает верхом: HP, Сила и Защита',
+    gearLabel: 'Боевой конь, лёгкая броня и шлем',
+    bonusStats: { hp: 3, atk: 4, def: 2, ranged: 0, mag: 0, mp: 0 },
     loadout: {
-      mainHand: 'sword',
-      offHand: 'tome',
+      mainHand: 'horse',
+      offHand: null,
       armor: 'light',
       helmet: 'iron_helm',
       boots: 'leather_boots',
     },
     backpackItems: [],
-    extraPerk: { key: 'aura', subKey: 'valor' },
+    extraPerk: null,
   },
 ];
 

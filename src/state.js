@@ -132,7 +132,7 @@ export function isMagicWeapon(weaponType) {
 }
 
 export function isTwoHandedWeapon(weaponType) {
-  return weaponType === 'bow' || weaponType === 'staff';
+  return weaponType === 'bow' || weaponType === 'staff' || MOUNT_TYPES.includes(weaponType);
 }
 
 export function isOneHandedWeapon(itemType) {
@@ -436,13 +436,17 @@ export function getHeroWeaponDamageProfile(heroOrUnit, useOffHand = false) {
   }
 
   // Совместимость со стартовыми/старыми предметами без явного physDmg / flat_<el>
-  if (!hasWeaponDamageStat && !isMountItem(item)) {
+  if (!hasWeaponDamageStat) {
     if (isMagicWeapon(wt)) {
       const el = item?.weaponElement && FLAT_ELEM_KEYS.includes(item.weaponElement) ? item.weaponElement : 'light';
-      elemFlat[el] = Math.round(fallbackDmg * (wt === 'staff' ? 1.15 : 1.0));
+      elemFlat[el] = Math.round(fallbackDmg * (wt === 'staff' ? 1.55 : 1.0));
       totalFlatElem = elemFlat[el];
+    } else if (isMountItem(item)) {
+      const mt = MOUNT_TYPES.includes(wt) ? wt : item?.mountType || 'horse';
+      const mult = mt === 'bear' ? 1.55 : mt === 'wolf' ? 1.45 : 1.4;
+      physDmg = Math.round(fallbackDmg * mult);
     } else if (wt) {
-      const mult = wt === 'bow' ? 1.15 : wt === 'axe' ? 1.08 : wt === 'dagger' ? 0.9 : 1.0;
+      const mult = wt === 'bow' ? 1.5 : wt === 'axe' ? 1.08 : wt === 'dagger' ? 0.88 : 1.0;
       physDmg = Math.round(fallbackDmg * mult);
     } else {
       physDmg = Math.max(6, Math.round(6 + lv * 1.5));

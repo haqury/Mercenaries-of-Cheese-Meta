@@ -99,7 +99,7 @@ export function hexKey(q, r) {
   return `${q},${r}`;
 }
 
-export function getReachableHexes(start, maxSteps, blockedSet) {
+export function getReachableHexes(start, maxSteps, blockedSet, canEnter = null) {
   const visited = new Map();
   const queue = [{ q: start.q, r: start.r, dist: 0 }];
   visited.set(hexKey(start.q, start.r), 0);
@@ -109,7 +109,7 @@ export function getReachableHexes(start, maxSteps, blockedSet) {
     if (cur.dist >= maxSteps) continue;
     for (const n of getHexNeighbors(cur.q, cur.r)) {
       const k = hexKey(n.q, n.r);
-      if (blockedSet.has(k)) continue;
+      if (canEnter ? !canEnter(n.q, n.r) : blockedSet.has(k)) continue;
       if (visited.has(k)) continue;
       visited.set(k, cur.dist + 1);
       queue.push({ q: n.q, r: n.r, dist: cur.dist + 1 });
@@ -120,7 +120,7 @@ export function getReachableHexes(start, maxSteps, blockedSet) {
   return visited;
 }
 
-export function findHexPath(start, target, blockedSet, maxSteps = 20) {
+export function findHexPath(start, target, blockedSet, maxSteps = 20, canEnter = null) {
   if (!start || !target) return [];
   const startKey = hexKey(start.q, start.r);
   const targetKey = hexKey(target.q, target.r);
@@ -138,7 +138,7 @@ export function findHexPath(start, target, blockedSet, maxSteps = 20) {
     if (cur.d >= maxSteps) continue;
     for (const n of getHexNeighbors(cur.q, cur.r)) {
       const k = hexKey(n.q, n.r);
-      if (blockedSet.has(k) && k !== targetKey) continue;
+      if (k !== targetKey && (canEnter ? !canEnter(n.q, n.r) : blockedSet.has(k))) continue;
       if (dist.has(k)) continue;
       dist.set(k, cur.d + 1);
       parent.set(k, cur);
@@ -162,14 +162,15 @@ export function findHexPath(start, target, blockedSet, maxSteps = 20) {
   return path;
 }
 
-export function findHexStepToward(start, target, blockedSet, maxSteps) {
-  const reachable = getReachableHexes(start, maxSteps, blockedSet);
+export function findHexStepToward(start, target, blockedSet, maxSteps, canEnter = null, distFn = null) {
+  const reachable = getReachableHexes(start, maxSteps, blockedSet, canEnter);
+  const measure = distFn || ((q, r) => hexDistance({ q, r }, target));
   let best = null;
-  let bestDist = hexDistance(start, target);
+  let bestDist = measure(start.q, start.r);
 
   for (const [key] of reachable.entries()) {
     const [q, r] = key.split(',').map(Number);
-    const d = hexDistance({ q, r }, target);
+    const d = measure(q, r);
     if (d < bestDist) {
       bestDist = d;
       best = { q, r };

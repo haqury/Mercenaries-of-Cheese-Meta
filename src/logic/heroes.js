@@ -127,7 +127,7 @@ export function createCustomHero(config = {}, existingHeroes = [], avgLevel = 1)
   // Стартовое зелье в пояс
   hero.belt[0] = createConsumable(preset.id === 'charodey' ? 'mp_potion' : 'hp_potion');
 
-  // Дополнительная базовая аура у «Полководца»
+  // Дополнительная базовая способность пресета (если задана)
   if (preset.extraPerk) {
     const id = `${preset.extraPerk.key}:${preset.extraPerk.subKey}`;
     grantStartingAbility(hero, id);

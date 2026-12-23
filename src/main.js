@@ -1314,7 +1314,7 @@ const actions = {
       playerHeroes: activeHeroes,
       supportUnits: servantStacks,
       rival,
-      lootLevel: Math.max(1, Math.round(rival.power / 140)),
+      lootLevel: Math.max(1, Math.round(rival.power / 200)),
       goldReward: rival.rewardMetaGold,
     });
     app.screen = 'BATTLE';
@@ -1695,7 +1695,7 @@ const actions = {
       playerHeroes: activeHeroes,
       supportUnits: servantStacks,
       rival,
-      lootLevel: Math.max(1, Math.round(rival.power / 140)),
+      lootLevel: Math.max(1, Math.round(rival.power / 200)),
       goldReward: rival.rewardMetaGold,
     });
     app.screen = 'BATTLE';

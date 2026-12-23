@@ -59,10 +59,64 @@ import {
   getHeroWeaponDamageProfile,
   hasDualWieldAttack,
   isMagicWeapon,
+  isMountItem,
   normalizeHeroProgressionAndStorage,
   normalizeHeroVisualEquipment,
 } from '../state.js';
 import { clone, makeId } from './rng.js';
+
+export const WIDE_CREATURE_IDS = new Set([
+  'royal_griffin',
+  'paladin',
+  'archangel',
+  'seraph',
+  'ud_dread_knight',
+  'ud_bone_dragon',
+  'el_phoenix',
+  'dark_knight',
+  'elder_dragon',
+  'lich_archon',
+  'void_behemoth',
+]);
+
+export function getUnitTailDx(unit) {
+  if (!unit || (unit.width || 1) < 2) return 0;
+  return unit.team === 'enemy' ? 1 : -1;
+}
+
+export function getUnitHexesAt(unit, q = unit?.q, r = unit?.r) {
+  if (!unit) return [];
+  if ((unit.width || 1) < 2) return [{ q, r }];
+  return [
+    { q, r },
+    { q: q + getUnitTailDx(unit), r },
+  ];
+}
+
+export function getUnitOccupiedHexes(unit) {
+  return getUnitHexesAt(unit, unit?.q, unit?.r);
+}
+
+export function canUnitStandAt(unit, q, r, blockedSet) {
+  for (const h of getUnitHexesAt(unit, q, r)) {
+    if (!inHexBounds(h.q, h.r)) return false;
+    if (blockedSet && blockedSet.has(hexKey(h.q, h.r))) return false;
+  }
+  return true;
+}
+
+export function getUnitHexDistance(a, b) {
+  const aHexes = a && (a.width || 1) >= 2 && a.team !== undefined ? getUnitOccupiedHexes(a) : [a];
+  const bHexes = b && (b.width || 1) >= 2 && b.team !== undefined ? getUnitOccupiedHexes(b) : [b];
+  let best = Infinity;
+  for (const ah of aHexes) {
+    for (const bh of bHexes) {
+      const d = hexDistance(ah, bh);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
 
 function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
   normalizeHeroPerks(hero);
@@ -114,6 +168,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     belt: clone(hero.belt || Array(6).fill(null)),
     quickSpells: clone(hero.quickSpells || Array(6).fill(null)),
     attackMode,
+    width: isMountItem(hero.mainHand) ? 2 : 1,
     q,
     r,
     hp: startHp,
@@ -198,6 +253,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     color: tpl.color,
     level: Math.max(1, tpl.tier || 1) + specRank,
     perks: null,
+    width: WIDE_CREATURE_IDS.has(tpl.id) ? 2 : 1,
     q,
     r,
     hp: maxHp,
@@ -268,6 +324,7 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     color: tpl.color,
     level: Math.max(1, Math.round(tpl.tier || 1)),
     perks: null,
+    width: WIDE_CREATURE_IDS.has(tpl.id) ? 2 : 1,
     q,
     r,
     hp: maxHp,
@@ -324,7 +381,7 @@ export function getEffectiveStats(unit, battle = null) {
       if (!source.alive || source.auraSuspended) continue;
       if (source.unitKind === 'support' && source.skillType === 'passive_aura') {
         const rad = source.auraRadius || 1;
-        if (source.team === unit.team && hexDistance(source, unit) <= rad) {
+        if (source.team === unit.team && getUnitHexDistance(source, unit) <= rad) {
           const specMult = 1 + (source.specSkillBonus || 0);
           atkMult += (source.auraAtkPct || 0.15) * specMult;
           defMult += (source.auraDefPct || 0.12) * specMult;
@@ -335,7 +392,7 @@ export function getEffectiveStats(unit, battle = null) {
       if (!auras.length) continue;
       for (const aura of auras) {
         const rad = getAuraRadius(aura);
-        if (hexDistance(source, unit) > rad) continue;
+        if (getUnitHexDistance(source, unit) > rad) continue;
         if (aura.mode === 'buff' && source.team === unit.team) {
           atkMult += 0.08 + aura.rank * 0.05;
           defMult += 0.08 + aura.rank * 0.04;
@@ -392,7 +449,20 @@ export function createBattleState(config) {
   const units = [];
   const occupied = new Set();
 
-  const pickSpawnHex = (prefCols, prefRows, fallbackCols) => {
+  const canReserveSpawn = (q, r, width = 1, tailDx = 0) => {
+    for (let i = 0; i < width; i++) {
+      const hq = q + i * tailDx;
+      if (!inHexBounds(hq, r) || occupied.has(hexKey(hq, r))) return false;
+    }
+    return true;
+  };
+  const reserveSpawn = (q, r, width = 1, tailDx = 0) => {
+    for (let i = 0; i < width; i++) {
+      occupied.add(hexKey(q + i * tailDx, r));
+    }
+    return { q, r };
+  };
+  const pickSpawnHex = (prefCols, prefRows, fallbackCols, width = 1, tailDx = 0) => {
     const allRows = [];
     for (const r of prefRows) {
       if (r >= 0 && r < HEX_ROWS && !allRows.includes(r)) allRows.push(r);
@@ -403,23 +473,21 @@ export function createBattleState(config) {
     for (const r of prefRows) {
       if (r < 0 || r >= HEX_ROWS) continue;
       for (const q of prefCols) {
-        const k = hexKey(q, r);
-        if (!occupied.has(k)) {
-          occupied.add(k);
-          return { q, r };
-        }
+        if (canReserveSpawn(q, r, width, tailDx)) return reserveSpawn(q, r, width, tailDx);
       }
     }
     for (const q of fallbackCols) {
       for (const r of allRows) {
-        const k = hexKey(q, r);
-        if (!occupied.has(k)) {
-          occupied.add(k);
-          return { q, r };
-        }
+        if (canReserveSpawn(q, r, width, tailDx)) return reserveSpawn(q, r, width, tailDx);
       }
     }
-    return { q: fallbackCols[0] ?? 0, r: 0 };
+    // Последний резерв по всему полю, чтобы широкий юнит точно не перекрыл чужую клетку
+    for (let q = 0; q < HEX_COLS; q++) {
+      for (const r of allRows) {
+        if (canReserveSpawn(q, r, width, tailDx)) return reserveSpawn(q, r, width, tailDx);
+      }
+    }
+    return reserveSpawn(fallbackCols[0] ?? (tailDx < 0 ? 1 : 0), 0, 1, 0);
   };
 
   // Раскладка 7 ячеек отряда сверху вниз по левому краю поля боя (как в Heroes of Might and Magic III)
@@ -439,12 +507,17 @@ export function createBattleState(config) {
 
   const spawnAllyHero = (h, slotIdx) => {
     const wt = h?.mainHand?.weaponType || null;
+    const isWide = isMountItem(h?.mainHand);
+    const width = isWide ? 2 : 1;
+    const tailDx = isWide ? -1 : 0;
     const mode = isMagicWeapon(wt)
       ? getHeroMagicAttackRange(h) > 0 ? 'magic' : 'melee'
       : getHeroWeaponAttackMode(h);
-    const preferredCols = mode === 'melee' ? [1, 0, 2] : [0, 1, 2];
+    const preferredCols = isWide
+      ? (mode === 'melee' ? [2, 1, 3] : [1, 2, 3])
+      : (mode === 'melee' ? [1, 0, 2] : [0, 1, 2]);
     const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
-    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2]);
+    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), isWide ? [1, 2, 3] : [0, 1, 2], width, tailDx);
     const u = createHeroUnit(h, 'ally', pos.q, pos.r, config.castleAtkPct || 0, config.castleDefPct || 0);
     u.slotIdx = slotIdx;
     heroUnits.push(u);
@@ -454,10 +527,15 @@ export function createBattleState(config) {
   const spawnAllySupport = (s, slotIdx) => {
     const tpl = getCreatureTemplate(s.typeId);
     if (!tpl) return;
+    const isWide = WIDE_CREATURE_IDS.has(tpl.id);
+    const width = isWide ? 2 : 1;
+    const tailDx = isWide ? -1 : 0;
     const isRanged = tpl.skillType === 'ranged_volley' || (tpl.range || 1) > 1;
-    const preferredCols = isRanged ? [0, 1, 2] : [1, 0, 2];
+    const preferredCols = isWide
+      ? (isRanged ? [1, 2, 3] : [2, 1, 3])
+      : (isRanged ? [0, 1, 2] : [1, 0, 2]);
     const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
-    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2, 3]);
+    const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), isWide ? [1, 2, 3, 4] : [0, 1, 2, 3], width, tailDx);
     const u = createSupportUnit(s, pos.q, pos.r, heroList);
     if (!u) return;
     u.slotIdx = slotIdx;
@@ -532,27 +610,32 @@ export function createBattleState(config) {
     const rivalHeroes = (config.rival.heroes || []).slice(0, MAX_EXPEDITION_UNITS);
     rivalHeroes.forEach((h, i) => {
       const wt = h?.mainHand?.weaponType || null;
+      const isWide = isMountItem(h?.mainHand);
+      const width = isWide ? 2 : 1;
+      const tailDx = isWide ? 1 : 0;
       const mode = isMagicWeapon(wt)
         ? getHeroMagicAttackRange(h) > 0 ? 'magic' : 'melee'
         : getHeroWeaponAttackMode(h);
-      const preferredCols =
-        mode === 'melee'
-          ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 1]
-          : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
+      const preferredCols = isWide
+        ? (mode === 'melee' ? [HEX_COLS - 3, HEX_COLS - 2, HEX_COLS - 4] : [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4])
+        : (mode === 'melee' ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 1] : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
       const rowOrder = [enemyRows[i % enemyRows.length], ...enemyRows];
-      const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
+      const pos = pickSpawnHex(preferredCols, rowOrder, isWide ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3], width, tailDx);
       units.push(createHeroUnit(h, 'enemy', pos.q, pos.r, 0, 0));
     });
     const rivalSupports = Array.isArray(config.rival.supportUnits) ? config.rival.supportUnits : [];
     rivalSupports.slice(0, Math.max(0, MAX_EXPEDITION_UNITS - rivalHeroes.length)).forEach((s, i) => {
       const tpl = s ? getCreatureTemplate(s.typeId) : null;
       if (!tpl) return;
+      const isWide = WIDE_CREATURE_IDS.has(tpl.id);
+      const width = isWide ? 2 : 1;
+      const tailDx = isWide ? 1 : 0;
       const isRanged = tpl.skillType === 'ranged_volley' || (tpl.range || 1) > 1;
-      const preferredCols = isRanged
-        ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
-        : [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3];
+      const preferredCols = isWide
+        ? (isRanged ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 3, HEX_COLS - 2, HEX_COLS - 4])
+        : (isRanged ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3] : [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3]);
       const rowOrder = [enemyRows[(rivalHeroes.length + i) % enemyRows.length], ...enemyRows];
-      const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
+      const pos = pickSpawnHex(preferredCols, rowOrder, isWide ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3], width, tailDx);
       const u = createSupportUnit(s, pos.q, pos.r, rivalHeroes, 'enemy');
       if (u) units.push(u);
     });
@@ -562,14 +645,19 @@ export function createBattleState(config) {
     const statScale = config.enemyGroup.statScale ?? null;
     groupUnits.forEach((entry, i) => {
       const tplId = entry && typeof entry === 'object' ? entry.typeId : entry;
-      const isRanged = tplId === 'cultist';
-      const preferredCols = isRanged
-        ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
-        : i % 2 === 0
-          ? [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3]
-          : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
+      const isWide = WIDE_CREATURE_IDS.has(tplId);
+      const width = isWide ? 2 : 1;
+      const tailDx = isWide ? 1 : 0;
+      const isRanged = tplId === 'cultist' || tplId === 'lich_archon';
+      const preferredCols = isWide
+        ? (isRanged ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 3, HEX_COLS - 2, HEX_COLS - 4])
+        : isRanged
+          ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
+          : i % 2 === 0
+            ? [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3]
+            : [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3];
       const rowOrder = [rows[i % rows.length], ...rows];
-      const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3]);
+      const pos = pickSpawnHex(preferredCols, rowOrder, isWide ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3], width, tailDx);
       units.push(createEnemyUnit(entry, config.enemyGroup.scale || 1, pos.q, pos.r, i, statScale));
     });
   }
@@ -651,7 +739,9 @@ export function getUnitById(battle, id) {
 }
 
 export function getUnitAt(battle, q, r) {
-  return battle.units.find((u) => u.alive && u.q === q && u.r === r) || null;
+  return battle.units.find(
+    (u) => u.alive && getUnitOccupiedHexes(u).some((h) => h.q === q && h.r === r)
+  ) || null;
 }
 
 export function getActiveUnit(battle) {
@@ -665,7 +755,9 @@ export function getBlockedHexSet(battle, excludeUnitId = null) {
   }
   for (const u of battle.units) {
     if (!u.alive || u.id === excludeUnitId) continue;
-    set.add(hexKey(u.q, u.r));
+    for (const h of getUnitOccupiedHexes(u)) {
+      set.add(hexKey(h.q, h.r));
+    }
   }
   return set;
 }
@@ -704,7 +796,8 @@ export function getUnitRangedMaxRange(unit) {
 export function getUnitReachableHexes(battle, unit) {
   if (!battle || !unit || !unit.alive) return new Map();
   const blocked = getBlockedHexSet(battle, unit.id);
-  return getReachableHexes(unit, unit.moveRange || 4, blocked);
+  const canEnter = (unit.width || 1) >= 2 ? (q, r) => canUnitStandAt(unit, q, r, blocked) : null;
+  return getReachableHexes(unit, unit.moveRange || 4, blocked, canEnter);
 }
 
 /**
@@ -712,7 +805,7 @@ export function getUnitReachableHexes(battle, unit) {
  * Стрелять можно через всю карту, но урон падает от расстояния (>4 гексов) и укрытий на линии огня.
  */
 export function getRangedPenalty(battle, attacker, target) {
-  const dist = hexDistance(attacker, target);
+  const dist = getUnitHexDistance(attacker, target);
   const fullRangeDist = 4;
   const distFactor = dist <= fullRangeDist ? 1 : Math.max(0.35, 1 - (dist - fullRangeDist) * 0.07);
 
@@ -880,7 +973,7 @@ function applyAuraTicksOnTurnStart(battle, unit) {
 
     for (const aura of auras) {
       const rad = getAuraRadius(aura);
-      if (hexDistance(source, unit) > rad) continue;
+      if (getUnitHexDistance(source, unit) > rad) continue;
 
       if (aura.mode === 'debuff' && source.team === 'ally' && source.sourceHeroId) {
         const rec = battle.contributions[source.sourceHeroId];
@@ -1043,11 +1136,24 @@ export function advanceToNextTurn(battle, initial = false, skipMarkActed = false
 export function getValidMeleeApproachHexes(battle, attacker, target) {
   if (!battle || !attacker || !target || !attacker.alive || !target.alive) return [];
   const reachable = getUnitReachableHexes(battle, attacker);
+  const tailDx = getUnitTailDx(attacker);
+  const seen = new Set();
   const out = [];
-  for (const n of getHexNeighbors(target.q, target.r)) {
-    const isSelf = n.q === attacker.q && n.r === attacker.r;
-    if (isSelf || reachable.has(hexKey(n.q, n.r))) {
-      out.push({ q: n.q, r: n.r, isSelf });
+  const tryCandidate = (q, r) => {
+    const k = hexKey(q, r);
+    if (seen.has(k) || !inHexBounds(q, r)) return;
+    seen.add(k);
+    const isSelf = q === attacker.q && r === attacker.r;
+    if (isSelf && getUnitHexDistance(attacker, target) <= 1) {
+      out.push({ q, r, isSelf: true });
+    } else if (reachable.has(k) && getUnitHexDistance({ ...attacker, q, r }, target) <= 1) {
+      out.push({ q, r, isSelf: false });
+    }
+  };
+  for (const th of getUnitOccupiedHexes(target)) {
+    for (const n of getHexNeighbors(th.q, th.r)) {
+      tryCandidate(n.q, n.r);
+      if (tailDx !== 0) tryCandidate(n.q - tailDx, n.r);
     }
   }
   return out;
@@ -1061,16 +1167,15 @@ export function getValidAttackTargets(battle, unit, stance = null) {
     const allowAdj = canUnitShootAdjacent(unit);
     return battle.units.filter((u) => {
       if (!u.alive || u.team === unit.team) return false;
-      const dist = hexDistance(unit, u);
+      const dist = getUnitHexDistance(unit, u);
       return dist <= maxR && (dist > 1 || allowAdj);
     });
   }
   // Ближняя атака: цели рядом ИЛИ достижимые с подхода за один ход
-  const reachable = getUnitReachableHexes(battle, unit);
   return battle.units.filter((u) => {
     if (!u.alive || u.team === unit.team) return false;
-    if (hexDistance(unit, u) <= 1) return true;
-    return getHexNeighbors(u.q, u.r).some((n) => reachable.has(hexKey(n.q, n.r)));
+    if (getUnitHexDistance(unit, u) <= 1) return true;
+    return getValidMeleeApproachHexes(battle, unit, u).length > 0;
   });
 }
 
@@ -1127,7 +1232,7 @@ export function getValidRangedTargets(battle, unit, forcedMode = null) {
   const allowAdj = canUnitShootAdjacent(unit);
   return battle.units.filter((u) => {
     if (!u.alive || u.team === unit.team) return false;
-    const dist = hexDistance(unit, u);
+    const dist = getUnitHexDistance(unit, u);
     return dist <= maxR && (dist > 1 || allowAdj);
   });
 }
@@ -1215,7 +1320,7 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
   if (sub === 'class_buff') {
     const maxR = Math.max(unit.skillRange || 6, 6);
     return battle.units.filter(
-      (u) => u.alive && u.team === unit.team && hexDistance(unit, u) <= maxR
+      (u) => u.alive && u.team === unit.team && getUnitHexDistance(unit, u) <= maxR
     );
   }
   if (sub === 'heal' || sub === 'buff') {
@@ -1282,7 +1387,7 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
     const allowAdj = !isRangedSkill || canUnitShootAdjacent(unit);
     return battle.units.filter((u) => {
       if (!u.alive || u.team === unit.team) return false;
-      const dist = hexDistance(unit, u);
+      const dist = getUnitHexDistance(unit, u);
       return dist <= maxR && (dist > 1 || allowAdj);
     });
   }
@@ -1292,13 +1397,13 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
       const allowAdj = canUnitShootAdjacent(unit);
       return battle.units.filter((u) => {
         if (!u.alive || u.team === unit.team) return false;
-        const dist = hexDistance(unit, u);
+        const dist = getUnitHexDistance(unit, u);
         return dist <= (unit.range || 6) && (dist > 1 || allowAdj);
       });
     }
     if (unit.skillType === 'power_strike') {
       return battle.units.filter(
-        (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= 1
+        (u) => u.alive && u.team !== unit.team && getUnitHexDistance(unit, u) <= 1
       );
     }
     if (unit.skillType === 'debuff_enemy') {
@@ -1537,7 +1642,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   );
 
   // Пассивные ближние удары (дуга / пробивание / вихрь), включая контрудары
-  if (!opts.isRanged && !opts.useMagic && !opts.isPassiveSplash && hexDistance(attacker, target) === 1 && attacker.perks?.combatSkills) {
+  if (!opts.isRanged && !opts.useMagic && !opts.isPassiveSplash && getUnitHexDistance(attacker, target) === 1 && attacker.perks?.combatSkills) {
     triggerMeleePassiveCleaves(battle, attacker, target, mult, opts);
   }
 
@@ -1605,7 +1710,7 @@ function triggerMeleePassiveCleaves(battle, attacker, target, baseMult = 1.0, op
 function triggerCounterAttackIfEligible(battle, attacker, defender) {
   if (!attacker || !defender || !attacker.alive || !defender.alive) return 0;
   if (attacker.team === defender.team) return 0;
-  if (hexDistance(attacker, defender) > 1) return 0;
+  if (getUnitHexDistance(attacker, defender) > 1) return 0;
   const noRetLv = attacker.unitKind === 'hero'
     ? getHeroCombatPassiveBonuses(attacker).noRetaliationLevel
     : Math.max(0, Math.floor(Number(attacker.noRetaliationLevel || 0)));
@@ -1670,7 +1775,7 @@ function executeAttackWithSpeed(battle, attacker, target, mult = 1.0, label = '�
       });
     }
   }
-  if (!opts.isRetaliation && hexDistance(attacker, target) <= 1) {
+  if (!opts.isRetaliation && getUnitHexDistance(attacker, target) <= 1) {
     triggerCounterAttackIfEligible(battle, attacker, target);
   }
 }
@@ -1683,7 +1788,8 @@ export function performMove(battle, q, r) {
 
   const from = { q: unit.q, r: unit.r };
   const blocked = getBlockedHexSet(battle, unit.id);
-  const path = findHexPath(from, { q, r }, blocked, unit.moveRange + 4);
+  const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, blocked) : null;
+  const path = findHexPath(from, { q, r }, blocked, unit.moveRange + 4, canEnter);
   unit.q = q;
   unit.r = r;
   battle.events.push({ type: 'move', from, to: { q, r }, path, unitId: unit.id });
@@ -1712,7 +1818,8 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
   if (!chosen.isSelf) {
     const from = { q: unit.q, r: unit.r };
     const blocked = getBlockedHexSet(battle, unit.id);
-    const path = findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4);
+    const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, blocked) : null;
+    const path = findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4, canEnter);
     unit.q = chosen.q;
     unit.r = chosen.r;
     battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id });
@@ -1742,7 +1849,7 @@ function triggerExplosiveMagicBlast(battle, attacker, target, opts = {}) {
   const baseMult = opts.baseMult ?? 1.15;
   for (const u of battle.units) {
     if (!u.alive || u.team === attacker.team || u.id === target.id) continue;
-    const dist = hexDistance(target, u);
+    const dist = getUnitHexDistance(target, u);
     if (dist <= 0 || dist > expSpec.maxRadius) continue;
     const pct = expSpec.pctAtDist(dist);
     if (pct <= 0) continue;
@@ -1767,11 +1874,11 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
       : null;
   const wantRanged = stance
     ? stance === 'ranged' && canUnitUseRanged(unit)
-    : canUnitUseRanged(unit) && hexDistance(unit, target) > 1;
+    : canUnitUseRanged(unit) && getUnitHexDistance(unit, target) > 1;
 
   if (wantRanged) {
     const maxR = getUnitRangedMaxRange(unit);
-    const dist = hexDistance(unit, target);
+    const dist = getUnitHexDistance(unit, target);
     if (dist > maxR) return false;
     if (dist <= 1 && !canUnitShootAdjacent(unit)) return false;
     const wt = unit.mainHand?.weaponType || null;
@@ -1812,7 +1919,7 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
   const rangedPerk = resolveRangedSelection(battle, unit, forcedMode);
   if (!rangedPerk) return false;
   const maxR = Math.max(12, unit.rangedRange || 24);
-  const dist = hexDistance(unit, target);
+  const dist = getUnitHexDistance(unit, target);
   if (dist > maxR) return false;
   if (dist <= 1 && !canUnitShootAdjacent(unit)) return false;
 
@@ -1843,7 +1950,7 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
       baseMode === 'line' ? 'пробивающий выстрел' : 'выстрел сплешом',
       { isRanged: true, eventType: 'ranged_hit', color: '#ffe896' }
     );
-    if (unit.alive && u.alive && hexDistance(unit, u) <= 1) {
+    if (unit.alive && u.alive && getUnitHexDistance(unit, u) <= 1) {
       triggerCounterAttackIfEligible(battle, unit, u);
     }
   }
@@ -2524,7 +2631,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
       });
       battle.log.unshift(`${unit.name} провоцирует врагов (+30% брони).`);
     } else if (skill.id === 'aimed_shot') {
-      if (hexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
+      if (getUnitHexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
       const rank = Math.max(1, skill.rank || 1);
       battle.events.push({
         type: 'projectile',
@@ -2549,7 +2656,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
     if (!tpl || !tpl.skillType || tpl.skillType === 'passive_aura') return false;
     const specBonus = typeof unit.specSkillBonus === 'number' ? unit.specSkillBonus : (unit.specRank || 0) * 0.04;
     if (tpl.skillType === 'ranged_volley') {
-      if (hexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
+      if (getUnitHexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
       battle.events.push({
         type: 'projectile',
         casterId: unit.id,
@@ -2689,12 +2796,17 @@ export function runEnemyAiTurn(battle) {
   const taunters = allies.filter((a) => a.buffs.some((b) => b.taunt));
   const pool = taunters.length > 0 ? taunters : allies;
 
-  const attackable = pool.filter((a) => hexDistance(unit, a) <= unit.range);
+  const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, getBlockedHexSet(battle, unit.id)) : null;
+  const attackable = pool.filter((a) =>
+    unit.range > 1
+      ? getUnitHexDistance(unit, a) <= unit.range
+      : getUnitHexDistance(unit, a) <= 1 || getValidMeleeApproachHexes(battle, unit, a).length > 0
+  );
   if (attackable.length > 0) {
     const target = attackable.sort((a, b) => a.hp - b.hp)[0];
     if (unit.unitKind === 'hero' && unit.cooldown === 0) {
       const skills = getHeroUnlockedCombatSkills(unit);
-      if (skills.some((s) => s.id === 'taunt_strike') && hexDistance(unit, target) <= 1) {
+      if (skills.some((s) => s.id === 'taunt_strike') && getUnitHexDistance(unit, target) <= 1) {
         if (performSkill(battle, target.id, 'taunt_strike')) return true;
       }
       if (skills.some((s) => s.id === 'aimed_shot')) {
@@ -2704,18 +2816,30 @@ export function runEnemyAiTurn(battle) {
     if (performBasicAttack(battle, target.id)) return true;
   }
 
-  const closest = pool.sort((a, b) => hexDistance(unit, a) - hexDistance(unit, b))[0];
+  const closest = pool.sort((a, b) => getUnitHexDistance(unit, a) - getUnitHexDistance(unit, b))[0];
   const blocked = getBlockedHexSet(battle, unit.id);
-  const step = findHexStepToward(unit, closest, blocked, unit.moveRange);
+  let step = null;
+  let stepTarget = closest;
+  for (const cand of [closest, ...pool.filter((p) => p.id !== closest.id)]) {
+    const distFn = (unit.width || 1) >= 2
+      ? (q, r) => getUnitHexDistance({ ...unit, q, r }, cand)
+      : (q, r) => getUnitHexDistance({ q, r }, cand);
+    const s = findHexStepToward(unit, cand, blocked, unit.moveRange, canEnter, distFn);
+    if (s) {
+      step = s;
+      stepTarget = cand;
+      break;
+    }
+  }
 
   if (step) {
     const from = { q: unit.q, r: unit.r };
-    const path = findHexPath(from, { q: step.q, r: step.r }, blocked, unit.moveRange + 4);
+    const path = findHexPath(from, { q: step.q, r: step.r }, blocked, unit.moveRange + 4, canEnter);
     unit.q = step.q;
     unit.r = step.r;
     battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id });
 
-    if (hexDistance(unit, closest) <= unit.range) {
+    if (getUnitHexDistance(unit, stepTarget) <= unit.range) {
       if (unit.range > 1 && canUnitUseRanged(unit)) {
         const wt = unit.mainHand?.weaponType || null;
         const isArrow = unit.attackMode === 'ranged' || wt === 'bow';
@@ -2728,20 +2852,20 @@ export function runEnemyAiTurn(battle) {
           isCast: !isArrow,
           weaponType: wt,
           from: { q: unit.q, r: unit.r },
-          to: { q: closest.q, r: closest.r },
+          to: { q: stepTarget.q, r: stepTarget.r },
           color: isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7',
         });
-        executeAttackWithSpeed(battle, unit, closest, baseMult, isArrow ? 'выстрел' : 'сгусток магии', {
+        executeAttackWithSpeed(battle, unit, stepTarget, baseMult, isArrow ? 'выстрел' : 'сгусток магии', {
           isRanged: true,
           useMagic: isMagic,
           eventType: 'ranged_hit',
           color: isArrow ? '#fff3cf' : isMagic ? '#a8d8ff' : '#e2b8ff',
         });
         if (isMagic) {
-          triggerExplosiveMagicBlast(battle, unit, closest, { isRanged: true, useMagic: true, baseMult });
+          triggerExplosiveMagicBlast(battle, unit, stepTarget, { isRanged: true, useMagic: true, baseMult });
         }
       } else {
-        executeAttackWithSpeed(battle, unit, closest, 1.0, 'атака');
+        executeAttackWithSpeed(battle, unit, stepTarget, 1.0, 'атака');
       }
     } else {
       battle.log.unshift(`${unit.name} сближается.`);
@@ -2879,8 +3003,8 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
   }
 
   const droppedItems = [];
-  // Предметы выпадают ТОЛЬКО за PvP и дуэли с соперниками (не за бродячих монстров и не за захват замка)
-  const canDropItems = battle.mode === 'pvp' || battle.mode === 'raid_duel';
+  // Предметы выпадают ТОЛЬКО в дуэлях с соперниками на карте вылазки (не в турнире PvP, не за бродячих монстров и не за захват замка)
+  const canDropItems = battle.mode === 'raid_duel';
   if (victory && !fled && canDropItems) {
     const count = 1 + (Math.random() < 0.45 ? 1 : 0);
     for (let i = 0; i < count; i++) {
