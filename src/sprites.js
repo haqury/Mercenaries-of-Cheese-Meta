@@ -41,12 +41,19 @@ export const UNIT_SPRITE_ID_MAP = {
   healer: 'healer',
   archer: 'archer',
   buffer: 'buffer',
-  // Юниты поддержки (SUPPORT_UNIT_TYPES)
+  // Юниты поддержки и 8 рангов Замка людей (SUPPORT_UNIT_TYPES)
   banner_guard: 'servant_banner_guard',
   war_bard: 'servant_war_bard',
   iron_squire: 'servant_iron_squire',
   hex_acolyte: 'servant_hex_acolyte',
   archer_servant: 'servant_archer',
+  militia: 'servant_iron_squire',
+  royal_griffin: 'servant_war_bard',
+  swordsman: 'warrior',
+  chaplain: 'healer',
+  paladin: 'servant_banner_guard',
+  archangel: 'buffer',
+  seraph: 'support_buff',
   // Враги (ENEMY_TEMPLATES)
   wolf: 'enemy_wolf',
   bandit: 'enemy_bandit',

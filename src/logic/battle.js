@@ -120,6 +120,8 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     defending: false,
     alive: true,
     actedThisRound: false,
+    hasWaited: false,
+    _waitResumed: false,
   };
 }
 
@@ -145,6 +147,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   return {
     id: makeId('u'),
     sourceHeroId: null,
+    sourceSupportId: sup.id || null,
     supportTypeId: tpl.id,
     enemyTypeId: tpl.enemyTypeId || null,
     specRank,
@@ -191,6 +194,8 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     defending: false,
     alive: true,
     actedThisRound: false,
+    hasWaited: false,
+    _waitResumed: false,
   };
 }
 
@@ -246,6 +251,8 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     defending: false,
     alive: true,
     actedThisRound: false,
+    hasWaited: false,
+    _waitResumed: false,
   };
 }
 
@@ -532,6 +539,7 @@ export function createBattleState(config) {
     units,
     obstacles,
     queue: [],
+    waitQueue: [],
     activeUnitId: null,
     modeAction: 'move_attack', // 'move_attack' | 'skill' | 'ranged' | 'magic' | 'consumable'
     attackStance: 'melee', // 'melee' | 'ranged'
@@ -695,7 +703,8 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
 }
 
 export function rebuildTurnQueue(battle) {
-  const alive = battle.units.filter((u) => u.alive && !u.actedThisRound);
+  const waitSet = new Set(battle.waitQueue || []);
+  const alive = battle.units.filter((u) => u.alive && !u.actedThisRound && !waitSet.has(u.id));
   alive.sort((a, b) => {
     const sa = getEffectiveStats(a, battle).spd;
     const sb = getEffectiveStats(b, battle).spd;
@@ -822,30 +831,57 @@ export function checkBattleEnd(battle) {
   return false;
 }
 
-export function advanceToNextTurn(battle, initial = false) {
+export function advanceToNextTurn(battle, initial = false, skipMarkActed = false) {
   if (checkBattleEnd(battle)) return;
 
-  if (!initial && battle.activeUnitId) {
+  if (!initial && !skipMarkActed && battle.activeUnitId) {
     const prev = getUnitById(battle, battle.activeUnitId);
-    if (prev) prev.actedThisRound = true;
+    if (prev) {
+      prev.actedThisRound = true;
+      prev._waitResumed = false;
+    }
   }
 
   let safety = 0;
-  while (safety < 12) {
+  while (safety < 24) {
     safety += 1;
-    battle.queue = battle.queue.filter((id) => {
+    battle.queue = (battle.queue || []).filter((id) => {
+      const u = getUnitById(battle, id);
+      return u && u.alive && !u.actedThisRound;
+    });
+    battle.waitQueue = (battle.waitQueue || []).filter((id) => {
       const u = getUnitById(battle, id);
       return u && u.alive && !u.actedThisRound;
     });
 
     if (battle.queue.length === 0) {
-      battle.round += 1;
-      for (const u of battle.units) {
-        if (!u.alive) continue;
-        u.actedThisRound = false;
+      if (battle.waitQueue.length > 0) {
+        // Отложенные ходы («Подождать»): в конце раунда, от самых медленных к самым быстрым (HoMM3)
+        const waited = battle.waitQueue
+          .map((id) => getUnitById(battle, id))
+          .filter((u) => u && u.alive && !u.actedThisRound);
+        waited.sort((a, b) => {
+          const sa = getEffectiveStats(a, battle).spd;
+          const sb = getEffectiveStats(b, battle).spd;
+          if (sa !== sb) return sa - sb;
+          if (a.team !== b.team) return a.team === 'ally' ? -1 : 1;
+          return a.id.localeCompare(b.id);
+        });
+        for (const u of waited) u._waitResumed = true;
+        battle.queue = waited.map((u) => u.id);
+        battle.waitQueue = [];
+      } else {
+        battle.round += 1;
+        battle.waitQueue = [];
+        for (const u of battle.units) {
+          if (!u.alive) continue;
+          u.actedThisRound = false;
+          u.hasWaited = false;
+          u._waitResumed = false;
+        }
+        rebuildTurnQueue(battle);
+        battle.log.unshift(`Раунд ${battle.round}.`);
       }
-      rebuildTurnQueue(battle);
-      battle.log.unshift(`Раунд ${battle.round}.`);
     }
 
     const nextId = battle.queue.shift();
@@ -855,13 +891,16 @@ export function advanceToNextTurn(battle, initial = false) {
       return;
     }
 
-    tickUnitStatuses(next);
-    if (!initial) {
-      applyAuraTicksOnTurnStart(battle, next);
-      if (checkBattleEnd(battle)) return;
-      if (!next.alive) {
-        next.actedThisRound = true;
-        continue;
+    // Не тикаем статусы/ауры повторно, когда юнит просто возвращается после «Подождать»
+    if (!next._waitResumed) {
+      tickUnitStatuses(next);
+      if (!initial) {
+        applyAuraTicksOnTurnStart(battle, next);
+        if (checkBattleEnd(battle)) return;
+        if (!next.alive) {
+          next.actedThisRound = true;
+          continue;
+        }
       }
     }
 
@@ -1023,8 +1062,16 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
         (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= (unit.range || 6)
       );
     }
+    if (unit.skillType === 'power_strike') {
+      return battle.units.filter(
+        (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= 1
+      );
+    }
     if (unit.skillType === 'debuff_enemy') {
       return battle.units.filter((u) => u.alive && u.team !== unit.team);
+    }
+    if (unit.skillType === 'heal_ally') {
+      return battle.units.filter((u) => u.alive && u.team === unit.team);
     }
     return battle.units.filter((u) => u.alive && u.team === unit.team && u.unitKind === 'hero');
   }
@@ -1559,6 +1606,27 @@ export function performDefend(battle) {
   return true;
 }
 
+export function performWait(battle) {
+  const unit = getActiveUnit(battle);
+  if (!unit || !unit.alive || unit.hasWaited || unit.actedThisRound) return false;
+  unit.hasWaited = true;
+  if (!Array.isArray(battle.waitQueue)) battle.waitQueue = [];
+  if (!battle.waitQueue.includes(unit.id)) {
+    battle.waitQueue.push(unit.id);
+  }
+  battle.events.push({
+    type: 'buff',
+    casterId: unit.id,
+    from: { q: unit.q, r: unit.r },
+    to: { q: unit.q, r: unit.r },
+    text: 'Ожидает',
+    color: '#9ec4f0',
+  });
+  battle.log.unshift(`${unit.name} откладывает ход до конца раунда.`);
+  advanceToNextTurn(battle, false, true);
+  return true;
+}
+
 export function performUseConsumable(battle, beltIndex, targetId = null) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive || unit.team !== 'ally' || !Array.isArray(unit.belt)) {
@@ -1743,6 +1811,41 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
         eventType: 'ranged_hit',
         color: '#ffe378',
       });
+    } else if (tpl.skillType === 'power_strike') {
+      performStrike(battle, unit, target, (tpl.skillMult || 1.3) + specBonus, tpl.skillName || 'Мощный удар', {
+        isRanged: false,
+        eventType: 'attack',
+        color: '#f2ca6b',
+      });
+    } else if (tpl.skillType === 'heal_ally') {
+      const stackScale = Math.max(1, getAliveStackCount(unit));
+      const baseHeal = Math.round(((tpl.mag || tpl.atk || 10) * (tpl.healMult || 2.0) * Math.sqrt(stackScale)) * (1 + specBonus));
+      const missing = Math.max(0, target.maxHp - target.hp);
+      const healed = Math.min(missing, baseHeal);
+      target.hp = Math.min(target.maxHp, target.hp + healed);
+      if ((tpl.buffAtkPct || 0) > 0 || (tpl.buffDefPct || 0) > 0) {
+        target.buffs = target.buffs.filter((b) => b.type !== `sup_${tpl.id}`);
+        target.buffs.push({
+          id: makeId('b'),
+          type: `sup_${tpl.id}`,
+          label: tpl.skillName,
+          atkPct: (tpl.buffAtkPct || 0) + specBonus,
+          defPct: (tpl.buffDefPct || 0) + specBonus,
+          spdFlat: 0,
+          turns: tpl.buffTurns || 2,
+          sourceHeroId: null,
+        });
+      }
+      battle.events.push({
+        type: 'heal',
+        casterId: unit.id,
+        targetId: target.id,
+        from: { q: unit.q, r: unit.r },
+        to: { q: target.q, r: target.r },
+        text: healed > 0 ? `+${healed} HP` : tpl.skillName,
+        color: '#77e29a',
+      });
+      battle.log.unshift(`${unit.name} применяет «${tpl.skillName}» на ${target.name}${healed > 0 ? ` (+${healed} HP)` : ''}.`);
     } else if (tpl.skillType === 'debuff_enemy') {
       target.debuffs = target.debuffs.filter((d) => d.type !== 'hex_weaken');
       target.debuffs.push({
@@ -1893,9 +1996,42 @@ export function runEnemyAiTurn(battle) {
   return performDefend(battle);
 }
 
-export function buildBattleSummary(battle, targetHeroes) {
+export function buildBattleSummary(battle, targetHeroes, targetSupports = null) {
   const victory = battle.winner === 'ally';
   const rows = [];
+  const supportLosses = [];
+
+  if (Array.isArray(targetSupports)) {
+    const allySupportUnits = battle.units.filter((u) => u.team === 'ally' && u.unitKind === 'support');
+    const matchedIds = new Set();
+    for (let i = targetSupports.length - 1; i >= 0; i--) {
+      const sup = targetSupports[i];
+      if (!sup) continue;
+      const bUnit =
+        allySupportUnits.find((u) => u.sourceSupportId && u.sourceSupportId === sup.id && !matchedIds.has(u.id)) ||
+        allySupportUnits.find((u) => !u.sourceSupportId && u.supportTypeId === sup.typeId && !matchedIds.has(u.id));
+      if (!bUnit) continue;
+      matchedIds.add(bUnit.id);
+      const before = Math.max(1, Math.floor(Number(sup.count || bUnit.initialStackCount || 1)));
+      const after = Math.min(before, getAliveStackCount(bUnit));
+      const lost = Math.max(0, before - after);
+      if (lost > 0) {
+        supportLosses.push({
+          typeId: sup.typeId,
+          name: bUnit.name || sup.name || sup.typeId,
+          before,
+          after,
+          lost,
+        });
+      }
+      if (after <= 0) {
+        targetSupports.splice(i, 1);
+      } else {
+        sup.count = after;
+      }
+    }
+    supportLosses.reverse();
+  }
 
   for (const h of targetHeroes) {
     const rec = battle.contributions[h.id];
@@ -1958,6 +2094,7 @@ export function buildBattleSummary(battle, targetHeroes) {
     rounds: battle.round,
     goldReward: isHotseat ? 0 : victory ? battle.goldReward : 0,
     rows: isHotseat ? [] : rows,
+    supportLosses: isHotseat ? [] : supportLosses,
     droppedItems: isHotseat ? [] : droppedItems,
     mapTilePos: battle.mapTilePos,
     rival: battle.rival,

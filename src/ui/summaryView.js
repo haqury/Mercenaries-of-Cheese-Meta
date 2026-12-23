@@ -116,6 +116,24 @@ export function renderSummaryView(container, app, actions) {
         }
 
         ${
+          sum.supportLosses && sum.supportLosses.length > 0
+            ? `
+              <div class="action-card" style="background:rgba(207,86,79,0.08);border-color:rgba(207,86,79,0.4);">
+                <div class="crimson" style="font-weight:700;">Потери существ (не восстанавливаются после боя)</div>
+                <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12.5px;">
+                  ${sum.supportLosses
+                    .map(
+                      (l) =>
+                        `<span class="soft">${esc(l.name)}: <strong class="crimson">-${l.lost}</strong> <span class="muted">(${l.before} → ${l.after}${l.after === 0 ? ', стек погиб' : ''})</span></span>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
           isExtraction
             ? `
               ${

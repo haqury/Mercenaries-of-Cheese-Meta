@@ -713,11 +713,15 @@ export function endExpeditionTurn(expedition) {
   const castles = getCapturedCastles(expedition);
   const mines = getCapturedMines(expedition);
   let income = 0;
+  let castleWoodIncome = 0;
+  let castleMetalIncome = 0;
   let bonusMove = expedition.bonusMovePerm || 0;
   let healPct = 0;
 
   for (const c of castles) {
     income += c.income;
+    castleWoodIncome += 1 + (c.level >= 3 ? 1 : 0);
+    castleMetalIncome += 1 + (c.level >= 3 ? 1 : 0);
     if (c.garrisonHero) {
       income += 22 + c.garrisonHero.level * 8;
     }
@@ -734,13 +738,21 @@ export function endExpeditionTurn(expedition) {
     for (const d of getDwellings(expedition)) {
       d.stock = (d.stock || 0) + (d.weeklyGrowth || 2);
     }
+    for (const c of castles) {
+      if (!c.dwellings || typeof c.dwellings !== 'object') continue;
+      for (const cd of Object.values(c.dwellings)) {
+        if (cd && cd.built) {
+          cd.stock = (cd.stock || 0) + (cd.weeklyGrowth || 1);
+        }
+      }
+    }
   }
 
   const allExpHeroes = getAllExpeditionHeroes(expedition);
   const globalSum = getSquadGlobalBonuses(allExpHeroes);
   income += globalSum.gold;
-  const woodIncome = globalSum.wood;
-  const metalIncome = globalSum.metal;
+  const woodIncome = castleWoodIncome + globalSum.wood;
+  const metalIncome = castleMetalIncome + globalSum.metal;
 
   expedition.localGold = (expedition.localGold || 0) + income;
   expedition.wood = (expedition.wood || 0) + woodIncome;
@@ -881,6 +893,83 @@ export function hireFromDwelling(expedition, dwellingObj) {
   if (!res.ok) return res;
   dwellingObj.stock = Math.max(0, (dwellingObj.stock || 0) - 1);
   return res;
+}
+
+export function buildCastleDwelling(expedition, castleObj, unitTypeId) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  const d = castleObj.dwellings?.[unitTypeId];
+  if (!d) {
+    return { ok: false, reason: 'Постройка недоступна.' };
+  }
+  if (d.built) {
+    return { ok: false, reason: 'Постройка уже возведена.' };
+  }
+  const goldCost = d.buildCost?.gold || 0;
+  const woodCost = d.buildCost?.wood || 0;
+  const metalCost = d.buildCost?.metal || 0;
+  if ((expedition.localGold || 0) < goldCost) {
+    return { ok: false, reason: `Недостаточно золота (${goldCost} зол.).` };
+  }
+  if ((expedition.wood || 0) < woodCost) {
+    return { ok: false, reason: `Недостаточно дерева (${woodCost} дер.).` };
+  }
+  if ((expedition.metal || 0) < metalCost) {
+    return { ok: false, reason: `Недостаточно металла (${metalCost} мет.).` };
+  }
+  expedition.localGold -= goldCost;
+  expedition.wood = (expedition.wood || 0) - woodCost;
+  expedition.metal = (expedition.metal || 0) - metalCost;
+  d.built = true;
+  d.stock = Math.max(d.stock || 0, d.weeklyGrowth || 1);
+  expedition.log.unshift(`В замке «${castleObj.label}» построено: ${d.name} (+${d.stock} ${d.unitName} к найму).`);
+  return { ok: true, dwelling: d };
+}
+
+export function hireCastleCreature(expedition, castleObj, unitTypeId, qty = 1) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  const d = castleObj.dwellings?.[unitTypeId];
+  if (!d || !d.built) {
+    return { ok: false, reason: 'Сначала постройте жилище этого существа.' };
+  }
+  const stock = Math.max(0, Math.floor(Number(d.stock || 0)));
+  if (stock <= 0) {
+    return { ok: false, reason: 'Запас существ исчерпан — ждите новой недели.' };
+  }
+  const tpl = getCreatureTemplate(unitTypeId);
+  if (!tpl) return { ok: false, reason: 'Неизвестное существо.' };
+  const unitCost = Math.max(15, Number(d.unitCost || tpl.cost || 35));
+  const maxByGold = Math.floor((expedition.localGold || 0) / unitCost);
+  const desired = qty === 'max' ? stock : Math.max(1, Math.floor(Number(qty || 1)));
+  const count = Math.min(stock, desired, maxByGold);
+  if (count <= 0) {
+    return { ok: false, reason: `Недостаточно золота (${unitCost} зол. за ед.).` };
+  }
+
+  const sq = getActiveSquad(expedition);
+  if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
+
+  let hired = 0;
+  let lastUnit = null;
+  let merged = false;
+  for (let i = 0; i < count; i++) {
+    const res = hireSupportUnit(expedition, unitTypeId, 0, 0);
+    if (!res.ok) {
+      if (hired === 0) return res;
+      break;
+    }
+    hired += 1;
+    lastUnit = res.unit;
+    merged = merged || Boolean(res.merged);
+  }
+  d.stock = Math.max(0, stock - hired);
+  if (hired > 1) {
+    expedition.log.unshift(`В замке «${castleObj.label}» нанято: ${tpl.name} ×${hired}.`);
+  }
+  return { ok: true, count: hired, unit: lastUnit, merged, dwelling: d };
 }
 
 export function dismissSupportUnit(expedition, unitId) {

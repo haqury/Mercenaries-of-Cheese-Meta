@@ -145,10 +145,14 @@ export function renderBattleView(container, app, actions) {
   const stance = battle.attackStance || 'melee';
   const activeCanRanged = Boolean(active && canUnitUseRanged(active));
 
-  // Очередь ходов (текущий + следующие в раунде)
+  // Очередь ходов (текущий + следующие в раунде + отложенные «Подождать»)
   const queueUnits = [];
   if (active && active.alive) queueUnits.push(active);
   for (const id of battle.queue) {
+    const u = getUnitById(battle, id);
+    if (u && u.alive) queueUnits.push(u);
+  }
+  for (const id of battle.waitQueue || []) {
     const u = getUnitById(battle, id);
     if (u && u.alive) queueUnits.push(u);
   }
@@ -258,8 +262,8 @@ export function renderBattleView(container, app, actions) {
           ${queueUnits
             .map(
               (u, i) => `
-                <div class="init-chip ${u.team === 'ally' ? 'ally' : 'enemy'} ${i === 0 ? 'active' : ''}">
-                  <span class="init-chip-role">${esc(u.name)}</span>
+                <div class="init-chip ${u.team === 'ally' ? 'ally' : 'enemy'} ${i === 0 ? 'active' : ''}" ${(battle.waitQueue || []).includes(u.id) ? 'style="border-style:dashed;opacity:0.86;" title="Ход отложен до конца раунда"' : ''}>
+                  <span class="init-chip-role">${(battle.waitQueue || []).includes(u.id) ? '⏳ ' : ''}${esc(u.name)}</span>
                   <span class="muted tabular">СКР ${getEffectiveStats(u, battle).spd} · ${u.hp}</span>
                 </div>
               `
@@ -391,6 +395,14 @@ export function renderBattleView(container, app, actions) {
                  </button>`
               : ''
           }
+          <button
+            type="button"
+            data-action="wait"
+            ${isPlayerTurn && !animLocked && !active?.hasWaited ? '' : 'disabled'}
+            title="Подождать (W): отложить ход до конца раунда (после остальных бойцов, в обратном порядке скорости)"
+          >
+            Подождать
+          </button>
           <button type="button" data-action="defend" ${isPlayerTurn && !animLocked ? '' : 'disabled'}>
             Оборона
           </button>
@@ -489,6 +501,7 @@ export function renderBattleView(container, app, actions) {
     if (e.target === e.currentTarget) actions.toggleSpellbook(false);
   });
   container.querySelector('[data-action="close-inspect"]')?.addEventListener('click', () => actions.inspectBattleUnit(null));
+  container.querySelector('[data-action="wait"]')?.addEventListener('click', () => actions.battleWait());
   container.querySelector('[data-action="defend"]')?.addEventListener('click', () => actions.battleDefend());
   container.querySelectorAll('[data-use-belt]').forEach((btn) => {
     btn.addEventListener('click', () => actions.battleUseConsumable(Number(btn.getAttribute('data-use-belt'))));
@@ -548,9 +561,14 @@ export function renderBattleView(container, app, actions) {
   });
 
   const onKeyDown = (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     if (e.key === 'Escape') {
       if (app.spellbookOpen) actions.toggleSpellbook(false);
       else if (app.inspectedBattleUnitId) actions.inspectBattleUnit(null);
+    } else if (e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') {
+      if (isPlayerTurn && !animLocked && !active?.hasWaited) {
+        actions.battleWait();
+      }
     }
   };
   window.addEventListener('keydown', onKeyDown);

@@ -5,6 +5,8 @@ import {
   DWELLING_DEFS,
   ENEMY_GROUPS,
   ENEMY_TEMPLATES,
+  HUMAN_CASTLE_DWELLINGS,
+  HUMAN_CASTLE_UNIT_IDS,
   MAP_SIZES,
   MAX_EXPEDITION_UNITS,
   OBJECT_TYPES,
@@ -169,34 +171,78 @@ export function getEnemyThreatInfo(group, squadPower) {
   return { label: 'Опасно', color: '#f0655d', ratio };
 }
 
-function buildEnemyGroup(powerBudget, isCastleGuard = false) {
+export function createDefaultHumanCastleDwellings() {
+  const dwellings = {};
+  for (const unitTypeId of HUMAN_CASTLE_UNIT_IDS) {
+    const def = HUMAN_CASTLE_DWELLINGS[unitTypeId];
+    const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
+    if (!def || !tpl) continue;
+    dwellings[unitTypeId] = {
+      unitTypeId,
+      tier: def.tier,
+      name: def.name,
+      unitName: tpl.name,
+      unitCost: tpl.cost,
+      built: false,
+      stock: 0,
+      weeklyGrowth: def.weeklyGrowth,
+      buildCost: {
+        gold: def.buildCost.gold,
+        wood: def.buildCost.wood,
+        metal: def.buildCost.metal,
+      },
+    };
+  }
+  return dwellings;
+}
+
+function buildEnemyGroup(powerBudget, isCastleGuard = false, castleIndex = 0) {
+  const targetBudget = Math.max(32, Math.round(powerBudget));
   let pool = ENEMY_GROUPS;
   if (!isCastleGuard) {
-    if (powerBudget < 105) {
+    if (targetBudget < 95) {
       pool = ENEMY_GROUPS.filter((g) => g.id === 'goblins' || g.id === 'wolves' || g.id === 'skeletons');
-    } else if (powerBudget < 190) {
+    } else if (targetBudget < 165) {
+      pool = ENEMY_GROUPS.filter((g) => g.id !== 'dark_patrol' && g.id !== 'orcs');
+    } else if (targetBudget < 260) {
       pool = ENEMY_GROUPS.filter((g) => g.id !== 'dark_patrol');
     }
   }
-  const tpl = isCastleGuard
-    ? { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'skeleton', 'cultist'] }
-    : pick(pool.length ? pool : ENEMY_GROUPS);
+
+  let tpl;
+  if (isCastleGuard) {
+    if (castleIndex === 0 && targetBudget < 95) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['skeleton', 'goblin'] };
+    } else if (targetBudget < 135) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton'] };
+    } else if (targetBudget < 195) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton', 'cultist'] };
+    } else if (targetBudget < 290) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['orc', 'skeleton', 'cultist'] };
+    } else if (targetBudget < 460) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'skeleton', 'cultist'] };
+    } else {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'dark_knight', 'cultist'] };
+    }
+  } else {
+    tpl = pick(pool.length ? pool : ENEMY_GROUPS);
+  }
 
   const stackIds = isCastleGuard
     ? tpl.stacks
-    : powerBudget > 220 && tpl.stacks.length < 3
+    : targetBudget > 260 && tpl.stacks.length < 3
       ? [...tpl.stacks, tpl.stacks[0]]
       : tpl.stacks;
 
   const statScale = Number(
-    Math.max(0.85, Math.min(1.55, 0.9 + Math.max(0, powerBudget - 120) / 1400)).toFixed(2)
+    Math.max(0.78, Math.min(1.45, 0.8 + Math.max(0, targetBudget - 90) / 1450)).toFixed(2)
   );
-  const perStackBudget = Math.max(18, powerBudget / Math.max(1, stackIds.length));
+  const perStackBudget = Math.max(16, targetBudget / Math.max(1, stackIds.length));
 
   const units = stackIds.map((typeId, idx) => {
     const unitTpl = ENEMY_TEMPLATES[typeId] || ENEMY_TEMPLATES.goblin;
-    const unitWeight = Math.max(12, (unitTpl.powerWeight || 18) * statScale);
-    const weightShare = idx === 0 && isCastleGuard ? 1.0 : 0.85 + Math.random() * 0.35;
+    const unitWeight = Math.max(10, (unitTpl.powerWeight || 18) * statScale);
+    const weightShare = idx === 0 && isCastleGuard ? 1.0 : 0.88 + Math.random() * 0.24;
     let count = Math.max(1, Math.round((perStackBudget * weightShare) / unitWeight));
     if (isCastleGuard && typeId === 'captain') {
       count = Math.max(1, Math.min(4, count));
@@ -204,17 +250,45 @@ function buildEnemyGroup(powerBudget, isCastleGuard = false) {
     return { typeId, count };
   });
 
-  const totalCount = units.reduce((acc, u) => acc + u.count, 0);
-  const group = {
-    name: tpl.name,
-    units,
-    totalCount,
-    sizeLabel: getStackSizeLabel(totalCount),
-    statScale,
-    scale: Number((powerBudget / 120).toFixed(2)),
-    isCastleGuard,
+  const makeGroup = () => {
+    const totalCount = units.reduce((acc, u) => acc + u.count, 0);
+    const g = {
+      name: tpl.name,
+      units,
+      totalCount,
+      sizeLabel: getStackSizeLabel(totalCount),
+      statScale,
+      scale: Number((targetBudget / 120).toFixed(2)),
+      isCastleGuard,
+    };
+    g.power = calcEnemyGroupPower(g);
+    return g;
   };
-  group.power = calcEnemyGroupPower(group);
+
+  let group = makeGroup();
+  // Подрезаем лишних бойцов, если округление Math.max(1, ...) сильно превысило бюджет отряда
+  let guard = 0;
+  while (group.power > targetBudget * 1.15 && guard < 18) {
+    guard += 1;
+    const trimIdx = units
+      .map((u, idx) => ({ idx, count: u.count, w: ENEMY_TEMPLATES[u.typeId]?.powerWeight || 18 }))
+      .filter((x) => x.count > 1)
+      .sort((a, b) => b.w - a.w)[0];
+    if (!trimIdx) break;
+    units[trimIdx.idx].count -= 1;
+    group = makeGroup();
+  }
+  // Если бюджет высокий, а после округления отряд получился слишком слабым — добираем младшие стеки
+  guard = 0;
+  while (group.power < targetBudget * 0.8 && guard < 18) {
+    guard += 1;
+    const addIdx = units
+      .map((u, idx) => ({ idx, w: ENEMY_TEMPLATES[u.typeId]?.powerWeight || 18 }))
+      .sort((a, b) => a.w - b.w)[0];
+    if (!addIdx) break;
+    units[addIdx.idx].count += 1;
+    group = makeGroup();
+  }
   return group;
 }
 
@@ -385,17 +459,22 @@ export function createExpedition(
         }
       }
     }
-    const guardBudget = Math.round(basePowerBudget * (1.28 + Math.min(1.2, i * 0.18)));
+    const castleMult =
+      i === 0 ? 0.56 : i === 1 ? 0.78 : Math.min(1.65, 0.96 + (i - 2) * 0.16);
+    const guardBudget = Math.max(46, Math.round(powerInfo.total * castleMult));
     placeObject(pos.x, pos.y, {
       id: makeId('castle'),
       type: OBJECT_TYPES.CASTLE,
+      faction: 'human',
+      factionName: 'Замок людей',
       label: `${CASTLE_NAMES[i % CASTLE_NAMES.length]}${i >= CASTLE_NAMES.length ? ` ${i + 1}` : ''}`,
       captured: false,
       level: 1,
       income: 45 + (i % 3) * 15,
       upgradeCost: 90 + (i % 3) * 25,
       garrisonHero: null,
-      enemy: buildEnemyGroup(guardBudget, true),
+      dwellings: createDefaultHumanCastleDwellings(),
+      enemy: buildEnemyGroup(guardBudget, true, i),
       lootLevel: lootLevel + Math.min(3, i),
     });
   }
@@ -508,8 +587,8 @@ export function createExpedition(
         : pickPoint(3);
     if (tiles[pos.y][pos.x].object) continue;
     const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.hypot(cols, rows);
-    const distFactor = i === 0 ? 0.68 : 0.78 + distNorm * 0.85;
-    const group = buildEnemyGroup(Math.round(basePowerBudget * distFactor), false);
+    const distFactor = i === 0 ? 0.38 : 0.44 + distNorm * 0.76;
+    const group = buildEnemyGroup(Math.max(36, Math.round(powerInfo.total * distFactor)), false);
     placeObject(pos.x, pos.y, {
       id: makeId('enemy'),
       type: OBJECT_TYPES.ENEMY,

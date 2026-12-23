@@ -26,6 +26,7 @@ import {
   performRangedAttack,
   performSkill,
   performUseConsumable,
+  performWait,
   runEnemyAiTurn,
 } from './logic/battle.js';
 import { calcSquadPower } from './logic/formulas.js';
@@ -34,6 +35,7 @@ import { generateShopStock } from './logic/items.js';
 import { createExpedition, revealTilesAround } from './logic/mapGen.js';
 import {
   assignHeroToCastle,
+  buildCastleDwelling,
   dismissSupportUnit,
   endExpeditionTurn,
   findMapPath,
@@ -42,6 +44,7 @@ import {
   getGarrisonedHeroes,
   getSquadAt,
   getStepCost,
+  hireCastleCreature,
   hireFromDwelling,
   hireSupportUnit,
   mergeSquads,
@@ -54,6 +57,7 @@ import {
   sellFieldItem,
   splitHeroToNewSquad,
   syncActiveSquadMirror,
+  syncSquadSlotOrder,
   transferUnitBetweenSquads,
   upgradeCastle,
 } from './logic/mapLogic.js';
@@ -218,7 +222,13 @@ function finalizeBattleNow() {
       ? app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id))
       : app.expedition?.heroes || [];
 
-  const summary = buildBattleSummary(app.battle, targetHeroes);
+  const activeSqForLosses = !isHotseat && !isPvp && app.expedition ? getActiveSquad(app.expedition) : null;
+  const targetSupports = activeSqForLosses ? activeSqForLosses.supportUnits : null;
+  const summary = buildBattleSummary(app.battle, targetHeroes, targetSupports);
+  if (activeSqForLosses && app.expedition) {
+    syncSquadSlotOrder(activeSqForLosses);
+    syncActiveSquadMirror(app.expedition);
+  }
   if (isHotseat) {
     sfx.victory();
     if (app.expedition?.hotseat) {
@@ -285,8 +295,10 @@ function finalizeBattleNow() {
         } else if (obj && obj.type === OBJECT_TYPES.CASTLE) {
           obj.captured = true;
           app.expedition.castlesCaptured += 1;
+          app.expedition.wood = (app.expedition.wood || 0) + 4;
+          app.expedition.metal = (app.expedition.metal || 0) + 2;
           recalcCastleBonuses(app.expedition);
-          app.expedition.log.unshift(`Захвачен замок «${obj.label}» (+${summary.goldReward} зол.).`);
+          app.expedition.log.unshift(`Захвачен замок «${obj.label}» (+${summary.goldReward} зол., +4 дер., +2 мет.).`);
         }
       }
     }
@@ -2023,6 +2035,34 @@ const actions = {
     render();
   },
 
+  buildCastleBuilding(castleId, unitTypeId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = buildCastleDwelling(app.expedition, castleObj, unitTypeId);
+    if (res.ok) {
+      sfx.buff();
+      showToast(`Построено: ${res.dwelling.name} (доступно ${res.dwelling.stock} ${res.dwelling.unitName}).`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  hireCastleUnit(castleId, unitTypeId, qty = 1) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = hireCastleCreature(app.expedition, castleObj, unitTypeId, qty);
+    if (res.ok) {
+      sfx.coin();
+      showToast(`Нанято: ${res.unit?.name || unitTypeId} ×${res.count}.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
   assignGarrison(castleId, heroId) {
     if (!app.expedition) return;
     const castleObj = findCastleById(app.expedition, castleId);
@@ -2684,6 +2724,18 @@ const actions = {
 
   battleUseSkill(targetId, skillId = null) {
     if (!app.battle || isCombatAnimating(app.combatAnimator) || !performSkill(app.battle, targetId, skillId)) return;
+    flushBattleEvents();
+    if (!checkAndHandleBattleEnd()) {
+      render();
+      scheduleUnlockRefresh();
+    } else {
+      render();
+    }
+  },
+
+  battleWait() {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performWait(app.battle)) return;
+    sfx.click();
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();

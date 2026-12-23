@@ -2,6 +2,7 @@ import {
   ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
   BELT_SIZE,
+  HUMAN_CASTLE_UNIT_IDS,
   INVESTABLE_STATS,
   ITEM_SLOTS,
   MAX_EXPEDITION_UNITS,
@@ -921,15 +922,80 @@ export function renderMapView(container, app, actions) {
       `;
     }
 
+    const castleDwellings = currentObj.dwellings || {};
+    const orderedIds = HUMAN_CASTLE_UNIT_IDS.filter((id) => castleDwellings[id]);
+    const dwellingsHtml = orderedIds.length > 0
+      ? `
+        <div class="divider" style="margin:4px 0;"></div>
+        <div class="gold" style="font-size:11.5px;font-weight:700;">
+          ${esc(currentObj.factionName || 'Замок людей')} — постройки и найм (ранги 1–8)
+        </div>
+        <div class="castle-build-list">
+          ${orderedIds
+            .map((uid) => {
+              const d = castleDwellings[uid];
+              const tpl = getCreatureTemplate(uid);
+              const costParts = [];
+              if ((d.buildCost?.gold || 0) > 0) costParts.push(`${d.buildCost.gold}з`);
+              if ((d.buildCost?.wood || 0) > 0) costParts.push(`${d.buildCost.wood}д`);
+              if ((d.buildCost?.metal || 0) > 0) costParts.push(`${d.buildCost.metal}м`);
+              if (!d.built) {
+                const canBuild =
+                  (exp.localGold || 0) >= (d.buildCost?.gold || 0) &&
+                  (exp.wood || 0) >= (d.buildCost?.wood || 0) &&
+                  (exp.metal || 0) >= (d.buildCost?.metal || 0);
+                return `
+                  <div class="castle-build-row unbuilt">
+                    <div class="castle-build-info">
+                      <span class="mono muted">Р${d.tier}</span>
+                      <strong>${esc(d.name)}</strong>
+                      <span class="muted">(${esc(d.unitName)}, +${d.weeklyGrowth}/нед.)</span>
+                    </div>
+                    <button type="button" class="btn-xs btn-primary" data-build-dwelling="${esc(currentObj.id)}:${esc(uid)}" ${canBuild ? '' : 'disabled'} title="Построить жилище ранга ${d.tier}">
+                      Строить (${costParts.join(' ')})
+                    </button>
+                  </div>
+                `;
+              }
+              const unitCost = Math.max(15, d.unitCost || tpl?.cost || 35);
+              const stock = Math.max(0, d.stock || 0);
+              const hasExisting = activeSquad.supportUnits.some((u) => u.typeId === uid);
+              const hasRoom = hasExisting || activeSquad.supportUnits.length < maxSupport;
+              const canHireOne = stock > 0 && (exp.localGold || 0) >= unitCost && hasRoom;
+              return `
+                <div class="castle-build-row built">
+                  <div class="castle-build-info">
+                    <span class="mono gold">Р${d.tier}</span>
+                    <strong>${esc(d.unitName)}</strong>
+                    <span class="muted tabular">[${stock} · +${d.weeklyGrowth}/нед. · ${unitCost}з]</span>
+                  </div>
+                  <div class="castle-hire-btns">
+                    <button type="button" class="btn-xs btn-emerald" data-hire-castle-unit="${esc(currentObj.id)}:${esc(uid)}:1" ${canHireOne ? '' : 'disabled'} title="Нанять 1 ед. за ${unitCost} зол.">
+                      +1
+                    </button>
+                    <button type="button" class="btn-xs" data-hire-castle-unit="${esc(currentObj.id)}:${esc(uid)}:max" ${canHireOne ? '' : 'disabled'} title="Нанять максимум доступных">
+                      Всё
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
+
+    const castleResBonus = 1 + (currentObj.level >= 3 ? 1 : 0);
     contextualHtml = `
       <div class="action-card">
         <div class="emerald" style="font-weight:700;">${esc(currentObj.label)} (ур. ${currentObj.level})</div>
         <div class="soft" style="font-size:12px;">
-          Доход: +${currentObj.income} зол./ход · Бонус отряда: +${currentObj.level * 5}% АТК, +${currentObj.level * 8}% ЗАЩ.
+          Доход: +${currentObj.income} зол., +${castleResBonus} дер., +${castleResBonus} мет./ход · +${currentObj.level * 5}% АТК, +${currentObj.level * 8}% ЗАЩ.
         </div>
         <button type="button" class="btn-sm btn-primary" data-upgrade-castle="${esc(currentObj.id)}" ${canUp ? '' : 'disabled'}>
           Улучшить замок (${currentObj.upgradeCost} зол.)
         </button>
+        ${dwellingsHtml}
         ${garrisonHtml}
       </div>
     `;
@@ -1528,6 +1594,18 @@ export function renderMapView(container, app, actions) {
   });
   container.querySelectorAll('[data-upgrade-castle]').forEach((btn) => {
     btn.addEventListener('click', () => actions.upgradeMapCastle(btn.getAttribute('data-upgrade-castle')));
+  });
+  container.querySelectorAll('[data-build-dwelling]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [castleId, unitTypeId] = btn.getAttribute('data-build-dwelling').split(':');
+      actions.buildCastleBuilding(castleId, unitTypeId);
+    });
+  });
+  container.querySelectorAll('[data-hire-castle-unit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [castleId, unitTypeId, qtyStr] = btn.getAttribute('data-hire-castle-unit').split(':');
+      actions.hireCastleUnit(castleId, unitTypeId, qtyStr === 'max' ? 'max' : Number(qtyStr));
+    });
   });
   container.querySelector('#garrison-hero-select')?.addEventListener('change', (e) => {
     app.garrisonPickHeroId = e.target.value;

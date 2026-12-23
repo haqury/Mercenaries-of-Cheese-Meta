@@ -1607,6 +1607,46 @@ input[type='range'] {
   font-size: 12px;
 }
 
+.castle-build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.castle-build-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(20, 24, 20, 0.55);
+  font-size: 11px;
+}
+
+.castle-build-row.built {
+  border-color: rgba(78, 168, 109, 0.35);
+  background: rgba(78, 168, 109, 0.08);
+}
+
+.castle-build-info {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.castle-hire-btns {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 /* ---------------- LIVE TAVERN CANVAS SCENE ---------------- */
 .tavern-scene-shell {
   flex: 1;
