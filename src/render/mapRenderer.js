@@ -787,9 +787,15 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
         const obj = tile.object;
         if (obj) {
           if (obj.type === OBJECT_TYPES.CASTLE) {
-            r = obj.captured ? 86 : 230;
-            g = obj.captured ? 168 : 226;
-            b = obj.captured ? 255 : 210;
+            if (obj.faction === 'undead') {
+              r = obj.captured ? 72 : 106;
+              g = obj.captured ? 236 : 217;
+              b = obj.captured ? 222 : 207;
+            } else {
+              r = obj.captured ? 86 : 230;
+              g = obj.captured ? 168 : 226;
+              b = obj.captured ? 255 : 210;
+            }
           } else if (obj.type === OBJECT_TYPES.MINE) {
             r = obj.captured ? 86 : 226;
             g = obj.captured ? 168 : 182;
@@ -1110,7 +1116,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
 
       const obj = tile.object;
       if (!obj) continue;
-      if (tile.explored === false && obj.type !== OBJECT_TYPES.PORTAL && !obj.isRivalHeroSquad && !obj.isMonsterTarget) continue;
+      if (tile.explored === false && obj.type !== OBJECT_TYPES.PORTAL && !obj.isPrimaryCastle && !obj.isRivalHeroSquad && !obj.isMonsterTarget) continue;
 
       if (obj.type === OBJECT_TYPES.CASTLE) {
         drawList.push({
@@ -1120,13 +1126,45 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
               obj.owner && obj.owner !== 'p1'
                 ? (expedition.rivalFactions || []).find((f) => f.id === obj.owner) || null
                 : null;
+            const isUndead = obj.faction === 'undead';
+            const isPrimary = Boolean(obj.isPrimaryCastle || obj.id === expedition.primaryCastleId);
             const key = obj.captured || rivalOwner ? 'castle_captured' : 'castle_neutral';
             const spr = getMapSprite(key);
+            if (isUndead) {
+              drawSoftHalo(
+                ctx,
+                cx,
+                cy - m.size * 0.25,
+                m.size * 1.45,
+                m.size * 0.9,
+                'rgba(66, 198, 188, 0.24)',
+                'rgba(18, 44, 48, 0)'
+              );
+            } else if (isPrimary) {
+              drawSoftHalo(
+                ctx,
+                cx,
+                cy - m.size * 0.2,
+                m.size * 1.35,
+                m.size * 0.8,
+                'rgba(242, 202, 107, 0.22)',
+                'rgba(120, 92, 32, 0)'
+              );
+            }
             // Визуальный размер замка ~3×2 тайла, ворота ровно на (cx, cy) — хитбокс не смещается!
+            ctx.save();
+            if (isUndead) {
+              ctx.filter = 'hue-rotate(155deg) saturate(0.75) brightness(0.78)';
+            }
             const placed = drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.16, m.size * 3.05);
+            ctx.restore();
             if (placed && spr?.flags) {
-              const fc = obj.captured ? '#2f76d4' : rivalOwner ? rivalOwner.color : '#8b8375';
-              const ft = '#f6d272';
+              const fc = obj.captured
+                ? isUndead ? '#2aa89d' : '#2f76d4'
+                : rivalOwner
+                  ? rivalOwner.color
+                  : isUndead ? '#2f5e62' : '#8b8375';
+              const ft = isUndead ? '#8ef5eb' : '#f6d272';
               for (const fl of spr.flags) {
                 drawFlagWave(
                   ctx,
@@ -1141,17 +1179,27 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
               }
             }
             if (obj.label) {
+              const labelText = isPrimary ? `★ ${obj.label}` : obj.label;
               ctx.font = 'bold 10.5px "Palatino Linotype", Georgia, serif';
-              const tw = Math.max(46, ctx.measureText(obj.label).width + 12);
+              const tw = Math.max(46, ctx.measureText(labelText).width + 12);
               const bx = Math.round(cx - tw / 2);
               const by = Math.round(cy + m.size * 0.34);
-              ctx.fillStyle = 'rgba(18, 16, 12, 0.86)';
+              ctx.fillStyle = isUndead ? 'rgba(10, 22, 24, 0.9)' : 'rgba(18, 16, 12, 0.86)';
               ctx.beginPath();
               ctx.roundRect(bx, by, tw, 15, 3);
               ctx.fill();
-              ctx.fillStyle = obj.captured ? '#9ed0ff' : rivalOwner ? '#ffb0a8' : '#f2d9a0';
+              if (isPrimary || isUndead) {
+                ctx.strokeStyle = isUndead ? 'rgba(106, 217, 207, 0.65)' : 'rgba(242, 202, 107, 0.65)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+              }
+              ctx.fillStyle = obj.captured
+                ? isUndead ? '#7ef0e6' : '#9ed0ff'
+                : rivalOwner
+                  ? '#ffb0a8'
+                  : isUndead ? '#9ce6df' : '#f2d9a0';
               ctx.textAlign = 'center';
-              ctx.fillText(obj.label, cx, by + 11);
+              ctx.fillText(labelText, cx, by + 11);
             }
           },
         });

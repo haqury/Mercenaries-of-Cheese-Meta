@@ -1,4 +1,6 @@
 import {
+  CASTLE_FACTIONS,
+  DEFAULT_CASTLE_FACTION,
   DEFAULT_EXPEDITION_DIFFICULTY,
   DEFAULT_MAP_SIZE_ID,
   EXPEDITION_DIFFICULTIES,
@@ -147,6 +149,7 @@ const app = {
   garrisonPickHeroId: null,
   selectedMapSizeId: DEFAULT_MAP_SIZE_ID,
   selectedDifficulty: DEFAULT_EXPEDITION_DIFFICULTY,
+  selectedCastleFaction: DEFAULT_CASTLE_FACTION,
   expeditionGoal: {
     type: 'extract', // 'extract' | 'rival' | 'monsters'
     rivalCount: 1,
@@ -1652,6 +1655,13 @@ const actions = {
     render();
   },
 
+  setCastleFaction(factionId) {
+    if (!CASTLE_FACTIONS[factionId]) return;
+    sfx.click();
+    app.selectedCastleFaction = factionId;
+    render();
+  },
+
   openSquadMenu(squadId, selectUnit = null) {
     if (!app.expedition) return;
     sfx.click();
@@ -1839,7 +1849,8 @@ const actions = {
     const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     const goalCfg = app.expeditionGoal || { type: 'extract', rivalCount: 1, monsterCounts: { elder_dragon: 1 } };
     const diffId = EXPEDITION_DIFFICULTIES[app.selectedDifficulty] ? Number(app.selectedDifficulty) : DEFAULT_EXPEDITION_DIFFICULTY;
-    const extraConfig = { goal: goalCfg.type || 'extract', difficulty: diffId };
+    const castleFaction = CASTLE_FACTIONS[app.selectedCastleFaction] ? app.selectedCastleFaction : DEFAULT_CASTLE_FACTION;
+    const extraConfig = { goal: goalCfg.type || 'extract', difficulty: diffId, castleFaction };
 
     if (extraConfig.goal === 'rival') {
       const power = calcSquadPower(activeHeroes).total;

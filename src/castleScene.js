@@ -23,7 +23,25 @@ export const CASTLE_BUILDING_SPOTS = [
   { key: 'militia', label: 'Казармы', x: 0.77, y: 0.66, w: 0.14, h: 0.21 },
 ];
 
+export const UNDEAD_CASTLE_BUILDING_SPOTS = [
+  { key: 'town_hall', label: 'Ратуша', x: 0.14, y: 0.36, w: 0.14, h: 0.24 },
+  { key: 'mage_guild', label: 'Гильдия магов', x: 0.85, y: 0.27, w: 0.11, h: 0.29 },
+  { key: 'ud_reaper', label: 'Цикл вечной ночи', x: 0.5, y: 0.16, w: 0.16, h: 0.27 },
+  { key: 'ud_bone_dragon', label: 'Кладбище драконов', x: 0.33, y: 0.24, w: 0.13, h: 0.23 },
+  { key: 'ud_dread_knight', label: 'Зал погибели', x: 0.67, y: 0.38, w: 0.14, h: 0.2 },
+  { key: 'ud_lich', label: 'Мавзолей личей', x: 0.66, y: 0.21, w: 0.12, h: 0.22 },
+  { key: 'ud_vampire', label: 'Багровый особняк', x: 0.36, y: 0.52, w: 0.14, h: 0.22 },
+  { key: 'ud_wraith', label: 'Гробница теней', x: 0.22, y: 0.57, w: 0.12, h: 0.24 },
+  { key: 'ud_zombie', label: 'Чумное кладбище', x: 0.54, y: 0.64, w: 0.13, h: 0.2 },
+  { key: 'ud_skeleton', label: 'Склеп костей', x: 0.77, y: 0.66, w: 0.14, h: 0.21 },
+];
+
+export function getCastleBuildingSpots(faction = 'human') {
+  return faction === 'undead' ? UNDEAD_CASTLE_BUILDING_SPOTS : CASTLE_BUILDING_SPOTS;
+}
+
 let cachedBackdrop = null;
+let cachedUndeadBackdrop = null;
 
 function clamp(v, a, b) {
   return v < a ? a : v > b ? b : v;
@@ -487,7 +505,200 @@ function bakeCastleBackdrop() {
   return c;
 }
 
-function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
+function drawDeadTree(ctx, x, y, scale = 1) {
+  drawContactShadow(ctx, x + 2, y + 2, 13 * scale, 5 * scale);
+  ctx.strokeStyle = '#24292b';
+  ctx.lineWidth = Math.max(2, 4.5 * scale);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y + 1);
+  ctx.lineTo(x - 1 * scale, y - 22 * scale);
+  ctx.lineTo(x - 9 * scale, y - 34 * scale);
+  ctx.moveTo(x - 1 * scale, y - 20 * scale);
+  ctx.lineTo(x + 9 * scale, y - 31 * scale);
+  ctx.moveTo(x - 1 * scale, y - 14 * scale);
+  ctx.lineTo(x - 11 * scale, y - 20 * scale);
+  ctx.moveTo(x, y - 12 * scale);
+  ctx.lineTo(x + 11 * scale, y - 18 * scale);
+  ctx.stroke();
+}
+
+function bakeUndeadCastleBackdrop() {
+  const W = CASTLE_SCENE_W;
+  const H = CASTLE_SCENE_H;
+  const c = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (!c) return null;
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  // 1) Холодное лунно-бирюзовое небо Некрополиса
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.52);
+  sky.addColorStop(0, '#0f1820');
+  sky.addColorStop(0.45, '#1d2d34');
+  sky.addColorStop(0.82, '#2d4447');
+  sky.addColorStop(1, '#416362');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Бледная полная луна сверху-справа
+  const moonX = W - 158;
+  const moonY = 74;
+  const moonGlow = ctx.createRadialGradient(moonX, moonY, 8, moonX, moonY, 210);
+  moonGlow.addColorStop(0, 'rgba(204, 248, 242, 0.72)');
+  moonGlow.addColorStop(0.28, 'rgba(106, 217, 207, 0.24)');
+  moonGlow.addColorStop(1, 'rgba(42, 108, 104, 0)');
+  ctx.fillStyle = moonGlow;
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, 210, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d8f6f2';
+  ctx.beginPath();
+  ctx.arc(moonX, moonY, 24, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2) Острые тёмные хребты
+  for (let layer = 0; layer < 2; layer++) {
+    const baseY = layer === 0 ? H * 0.34 : H * 0.42;
+    const amp = layer === 0 ? 102 : 66;
+    const seed = layer === 0 ? 53 : 97;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 6) {
+      const r = ridgeNoise2D(x * (layer === 0 ? 0.0055 : 0.008), layer * 2.7, seed, 3);
+      ctx.lineTo(x, baseY - r * amp);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    const mg = ctx.createLinearGradient(0, baseY - amp, 0, baseY + 60);
+    if (layer === 0) {
+      mg.addColorStop(0, '#2a3840');
+      mg.addColorStop(1, '#192226');
+    } else {
+      mg.addColorStop(0, '#202b2c');
+      mg.addColorStop(1, '#131b1a');
+    }
+    ctx.fillStyle = mg;
+    ctx.fill();
+  }
+
+  // 3) Пепельно-болотистая земля с холодным мхом
+  const hillStartY = Math.floor(H * 0.31);
+  const img = ctx.createImageData(W, H - hillStartY);
+  const data = img.data;
+  for (let py = hillStartY; py < H; py++) {
+    const v = (py - hillStartY) / (H - hillStartY);
+    for (let px = 0; px < W; px++) {
+      const hillLine =
+        H * 0.44 -
+        Math.sin((px / W) * Math.PI) * H * 0.1 -
+        (fbm2D(px * 0.008, 1.5, 67, 2) - 0.5) * 18;
+      if (py < hillLine) continue;
+
+      const n1 = fbm2D(px * 0.018, py * 0.032, 131, 3);
+      const n2 = fbm2D(px * 0.06, py * 0.09, 251, 2);
+      const grain = (hash2(px, py, 331) - 0.5) * 12;
+      const shade = 0.64 + (1 - v) * 0.3 - (px / W) * 0.1;
+      let r = lerp(26, 54, n1 * 0.72 + n2 * 0.28) * shade + grain;
+      let g = lerp(34, 68, n1 * 0.7 + n2 * 0.3) * shade + grain;
+      let b = lerp(36, 70, n1 * 0.68 + n2 * 0.32) * shade + grain;
+
+      if (n1 > 0.6) {
+        const k = (n1 - 0.6) * 1.3;
+        r = lerp(r, 42 * shade, clamp(k, 0, 0.4));
+        g = lerp(g, 82 * shade, clamp(k, 0, 0.4));
+        b = lerp(b, 76 * shade, clamp(k, 0, 0.4));
+      }
+
+      const idx = ((py - hillStartY) * W + px) * 4;
+      data[idx] = clamp(Math.round(r), 0, 255);
+      data[idx + 1] = clamp(Math.round(g), 0, 255);
+      data[idx + 2] = clamp(Math.round(b), 0, 255);
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, hillStartY);
+
+  // 4) Тёмная терраса цитадели нежити
+  drawStoneRect(ctx, W * 0.24, H * 0.35, W * 0.52, H * 0.095, 71, 'arcane');
+  drawCrenellations(ctx, W * 0.24, H * 0.35, W * 0.52, 24, 5);
+
+  // Каменная пепельная дорога
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const drawRoadStroke = (width, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.5, H * 0.34);
+    ctx.bezierCurveTo(W * 0.48, H * 0.54, W * 0.34, H * 0.66, W * 0.43, H * 0.8);
+    ctx.bezierCurveTo(W * 0.5, H * 0.9, W * 0.68, H * 0.86, W * 0.92, H * 0.92);
+    ctx.stroke();
+  };
+  drawRoadStroke(58, 'rgba(18, 28, 30, 0.48)');
+  drawRoadStroke(42, '#3d474a');
+  drawRoadStroke(24, '#546164');
+  ctx.restore();
+
+  // Вторичная тропа
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(72, 86, 88, 0.68)';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.14, H * 0.52);
+  ctx.quadraticCurveTo(W * 0.25, H * 0.68, W * 0.42, H * 0.72);
+  ctx.stroke();
+  ctx.restore();
+
+  // Призрачный бирюзовый пруд
+  const pondX = 148;
+  const pondY = H * 0.87;
+  const pg = ctx.createRadialGradient(pondX - 18, pondY - 6, 6, pondX, pondY, 108);
+  pg.addColorStop(0, '#4bb3a9');
+  pg.addColorStop(0.6, '#1f5352');
+  pg.addColorStop(1, '#102426');
+  ctx.fillStyle = pg;
+  ctx.beginPath();
+  ctx.ellipse(pondX, pondY, 108, 30, -0.06, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(106, 217, 207, 0.35)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // 5) Мёртвые деревья и тёмные ели
+  const trees = [
+    [42, 0.62, 1.2, 'dead'],
+    [82, 0.58, 1.05, 'pine'],
+    [118, 0.66, 0.9, 'dead'],
+    [270, 0.76, 1.05, 'dead'],
+    [664, 0.79, 0.95, 'dead'],
+    [888, 0.58, 1.22, 'pine'],
+    [926, 0.68, 1.08, 'dead'],
+    [852, 0.77, 1.0, 'dead'],
+    [432, 0.85, 0.85, 'dead'],
+  ];
+  trees.sort((a, b) => a[1] - b[1]);
+  for (let i = 0; i < trees.length; i++) {
+    const [tx, tyf, sc, kind] = trees[i];
+    if (kind === 'dead') drawDeadTree(ctx, tx, H * tyf, sc);
+    else drawPainterlyTree(ctx, tx, H * tyf, sc, 'pine', 80 + i * 19);
+  }
+
+  // Тёмная виньетка
+  const vig = ctx.createRadialGradient(W * 0.5, H * 0.45, W * 0.25, W * 0.5, H * 0.5, W * 0.68);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(4, 10, 12, 0.54)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+
+  cachedUndeadBackdrop = c;
+  return c;
+}
+
+function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected, isUndead = false) {
   const by = cy + h * 0.34;
   if (level <= 0) {
     drawScaffolding(ctx, cx, cy, w, h, selected);
@@ -498,20 +709,24 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
 
   if (selected) {
     const glow = ctx.createRadialGradient(cx, cy + h * 0.06, 6, cx, cy + h * 0.06, w * 0.64);
-    glow.addColorStop(0, 'rgba(246, 210, 112, 0.36)');
-    glow.addColorStop(1, 'rgba(246, 210, 112, 0)');
+    glow.addColorStop(0, isUndead ? 'rgba(106, 217, 207, 0.38)' : 'rgba(246, 210, 112, 0.36)');
+    glow.addColorStop(1, isUndead ? 'rgba(106, 217, 207, 0)' : 'rgba(246, 210, 112, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(cx, cy + h * 0.06, w * 0.64, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  const winCol = isUndead ? '#6ad9cf' : '#f4c266';
+  const flagCol = isUndead ? '#1f6f6a' : '#2f65a8';
+  const flagTrim = isUndead ? '#8ef5eb' : '#f2ca6b';
+
   if (key === 'town_hall') {
     const isCap = level >= 4;
     const isMag = level >= 3;
     const bw = w * (0.64 + level * 0.05);
     const bh = h * (0.4 + level * 0.06);
-    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 11, isCap ? 'warm' : 'limestone');
+    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 11, isUndead ? 'arcane' : isCap ? 'warm' : 'limestone');
     drawShingleRoof(
       ctx,
       [
@@ -519,25 +734,23 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
         [cx, by - bh - h * (0.2 + level * 0.03)],
         [cx + bw * 0.56, by - bh],
       ],
-      isCap ? 'gold' : isMag ? 'royal' : 'terracotta',
+      isUndead ? 'slate' : isCap ? 'gold' : isMag ? 'royal' : 'terracotta',
       12
     );
     if (isMag || isCap) {
-      // Купол магистрата / Капитолия
-      ctx.fillStyle = isCap ? '#d8aa44' : '#3a5d8c';
+      ctx.fillStyle = isUndead ? (isCap ? '#46b8ad' : '#2c5b63') : isCap ? '#d8aa44' : '#3a5d8c';
       ctx.beginPath();
       ctx.arc(cx, by - bh - h * 0.18, w * (isCap ? 0.16 : 0.12), Math.PI, 0);
       ctx.closePath();
       ctx.fill();
     }
-    // Арочный вход и окна
-    ctx.fillStyle = '#241a10';
+    ctx.fillStyle = isUndead ? '#0f1618' : '#241a10';
     ctx.beginPath();
     ctx.roundRect(cx - 8, by - 19, 16, 19, [8, 8, 0, 0]);
     ctx.fill();
-    drawWarmWindow(ctx, cx - bw * 0.28, by - bh * 0.56, 7, 10);
-    drawWarmWindow(ctx, cx + bw * 0.28, by - bh * 0.56, 7, 10);
-    if (level >= 2) drawWavePennant(ctx, cx, by - bh - h * (isCap ? 0.34 : 0.26), 17, '#2f65a8', '#f2ca6b', t);
+    drawWarmWindow(ctx, cx - bw * 0.28, by - bh * 0.56, 7, 10, winCol);
+    drawWarmWindow(ctx, cx + bw * 0.28, by - bh * 0.56, 7, 10, winCol);
+    if (level >= 2) drawWavePennant(ctx, cx, by - bh - h * (isCap ? 0.34 : 0.26), 17, flagCol, flagTrim, t);
     return;
   }
 
@@ -556,14 +769,13 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
       'slate',
       24
     );
-    drawWarmWindow(ctx, cx, by - bh * 0.66, 7, 11, '#8be6ff');
-    drawWarmWindow(ctx, cx, by - bh * 0.34, 6, 9, '#73d4ff');
-    // Светящаяся сфера гильдии
+    drawWarmWindow(ctx, cx, by - bh * 0.66, 7, 11, isUndead ? '#7ef0e6' : '#8be6ff');
+    drawWarmWindow(ctx, cx, by - bh * 0.34, 6, 9, isUndead ? '#b28cff' : '#73d4ff');
     const oy = by - bh - h * (0.31 + level * 0.025) + Math.sin(t * 2.6) * 2.5;
     const og = ctx.createRadialGradient(cx, oy, 1, cx, oy, 12 + level * 1.5);
-    og.addColorStop(0, 'rgba(218, 250, 255, 0.96)');
-    og.addColorStop(0.4, 'rgba(92, 198, 240, 0.65)');
-    og.addColorStop(1, 'rgba(92, 198, 240, 0)');
+    og.addColorStop(0, isUndead ? 'rgba(218, 255, 248, 0.96)' : 'rgba(218, 250, 255, 0.96)');
+    og.addColorStop(0.4, isUndead ? 'rgba(86, 224, 206, 0.7)' : 'rgba(92, 198, 240, 0.65)');
+    og.addColorStop(1, isUndead ? 'rgba(86, 224, 206, 0)' : 'rgba(92, 198, 240, 0)');
     ctx.fillStyle = og;
     ctx.beginPath();
     ctx.arc(cx, oy, 12 + level * 1.5, 0, Math.PI * 2);
@@ -571,102 +783,107 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
     return;
   }
 
-  if (key === 'seraph') {
+  if (key === 'seraph' || key === 'ud_reaper') {
     const bw = w * 0.62;
     const bh = h * 0.64;
-    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 31, 'warm');
-    drawStoneRect(ctx, cx - bw * 0.68, by - bh * 0.72, bw * 0.24, bh * 0.72, 32, 'limestone');
-    drawStoneRect(ctx, cx + bw * 0.44, by - bh * 0.72, bw * 0.24, bh * 0.72, 33, 'limestone');
+    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 31, isUndead ? 'arcane' : 'warm');
+    drawStoneRect(ctx, cx - bw * 0.68, by - bh * 0.72, bw * 0.24, bh * 0.72, 32, isUndead ? 'dark' : 'limestone');
+    drawStoneRect(ctx, cx + bw * 0.44, by - bh * 0.72, bw * 0.24, bh * 0.72, 33, isUndead ? 'dark' : 'limestone');
     drawShingleRoof(
       ctx,
       [
         [cx - bw * 0.56, by - bh],
-        [cx, by - bh - h * 0.24],
+        [cx, by - bh - h * (isUndead ? 0.34 : 0.24)],
         [cx + bw * 0.56, by - bh],
       ],
-      'gold',
+      isUndead ? 'slate' : 'gold',
       34
     );
     drawShingleRoof(
       ctx,
       [
         [cx - bw * 0.72, by - bh * 0.72],
-        [cx - bw * 0.56, by - bh * 0.98],
+        [cx - bw * 0.56, by - bh * (isUndead ? 1.08 : 0.98)],
         [cx - bw * 0.4, by - bh * 0.72],
       ],
-      'royal',
+      isUndead ? 'slate' : 'royal',
       35
     );
     drawShingleRoof(
       ctx,
       [
         [cx + bw * 0.4, by - bh * 0.72],
-        [cx + bw * 0.56, by - bh * 0.98],
+        [cx + bw * 0.56, by - bh * (isUndead ? 1.08 : 0.98)],
         [cx + bw * 0.72, by - bh * 0.72],
       ],
-      'royal',
+      isUndead ? 'slate' : 'royal',
       36
     );
-    drawWarmWindow(ctx, cx, by - bh * 0.56, 10, 14, '#ffe89c');
-    ctx.fillStyle = '#261b12';
+    drawWarmWindow(ctx, cx, by - bh * 0.56, 10, 14, isUndead ? '#78f5e8' : '#ffe89c');
+    ctx.fillStyle = isUndead ? '#0d1517' : '#261b12';
     ctx.beginPath();
     ctx.roundRect(cx - 10, by - 22, 20, 22, [10, 10, 0, 0]);
     ctx.fill();
-    drawWavePennant(ctx, cx, by - bh - h * 0.24, 18, '#2f65a8', '#f5d276', t);
+    drawWavePennant(ctx, cx, by - bh - h * (isUndead ? 0.34 : 0.24), 18, flagCol, flagTrim, t);
     return;
   }
 
-  if (key === 'archangel') {
+  if (key === 'archangel' || key === 'ud_bone_dragon') {
     const bw = w * 0.56;
     const bh = h * 0.62;
-    drawStoneRect(ctx, cx - bw / 2, by - bh, bw * 0.26, bh, 41, 'warm');
-    drawStoneRect(ctx, cx + bw * 0.24, by - bh, bw * 0.26, bh, 42, 'warm');
-    drawStoneRect(ctx, cx - bw * 0.56, by - bh - 10, bw * 1.12, 12, 43, 'limestone');
-    // Светящийся портал внутри арки
+    drawStoneRect(ctx, cx - bw / 2, by - bh, bw * 0.26, bh, 41, isUndead ? 'dark' : 'warm');
+    drawStoneRect(ctx, cx + bw * 0.24, by - bh, bw * 0.26, bh, 42, isUndead ? 'dark' : 'warm');
+    drawStoneRect(ctx, cx - bw * 0.56, by - bh - 10, bw * 1.12, 12, 43, isUndead ? 'arcane' : 'limestone');
     const pPulse = 0.55 + Math.sin(t * 3.1) * 0.18;
     const pg = ctx.createRadialGradient(cx, by - bh * 0.46, 2, cx, by - bh * 0.46, bw * 0.34);
-    pg.addColorStop(0, `rgba(255, 245, 204, ${pPulse})`);
-    pg.addColorStop(0.55, `rgba(116, 198, 232, ${pPulse * 0.65})`);
-    pg.addColorStop(1, 'rgba(60, 108, 152, 0)');
+    if (isUndead) {
+      pg.addColorStop(0, `rgba(182, 255, 240, ${pPulse})`);
+      pg.addColorStop(0.55, `rgba(62, 188, 178, ${pPulse * 0.65})`);
+      pg.addColorStop(1, 'rgba(24, 68, 70, 0)');
+    } else {
+      pg.addColorStop(0, `rgba(255, 245, 204, ${pPulse})`);
+      pg.addColorStop(0.55, `rgba(116, 198, 232, ${pPulse * 0.65})`);
+      pg.addColorStop(1, 'rgba(60, 108, 152, 0)');
+    }
     ctx.fillStyle = pg;
     ctx.beginPath();
     ctx.ellipse(cx, by - bh * 0.44, bw * 0.24, bh * 0.4, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawWavePennant(ctx, cx - bw * 0.44, by - bh - 10, 13, '#2f65a8', '#f5d276', t);
+    drawWavePennant(ctx, cx - bw * 0.44, by - bh - 10, 13, flagCol, flagTrim, t);
     return;
   }
 
-  if (key === 'chaplain') {
+  if (key === 'chaplain' || key === 'ud_lich') {
     const bw = w * 0.58;
     const bh = h * 0.5;
-    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 51, 'limestone');
-    drawStoneRect(ctx, cx + bw * 0.1, by - bh * 1.38, bw * 0.3, bh * 0.45, 52, 'warm');
+    drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 51, isUndead ? 'arcane' : 'limestone');
+    drawStoneRect(ctx, cx + bw * 0.1, by - bh * 1.38, bw * 0.3, bh * 0.45, 52, isUndead ? 'dark' : 'warm');
     drawShingleRoof(
       ctx,
       [
         [cx - bw * 0.56, by - bh],
-        [cx - bw * 0.1, by - bh - h * 0.2],
+        [cx - bw * 0.1, by - bh - h * 0.22],
         [cx + bw * 0.56, by - bh],
       ],
-      'terracotta',
+      isUndead ? 'slate' : 'terracotta',
       53
     );
     drawShingleRoof(
       ctx,
       [
         [cx + bw * 0.06, by - bh * 1.38],
-        [cx + bw * 0.25, by - bh * 1.72],
+        [cx + bw * 0.25, by - bh * 1.78],
         [cx + bw * 0.44, by - bh * 1.38],
       ],
       'slate',
       54
     );
-    drawWarmWindow(ctx, cx - bw * 0.22, by - bh * 0.52, 8, 13);
-    drawWarmWindow(ctx, cx + bw * 0.25, by - bh * 1.15, 5, 8);
+    drawWarmWindow(ctx, cx - bw * 0.22, by - bh * 0.52, 8, 13, winCol);
+    drawWarmWindow(ctx, cx + bw * 0.25, by - bh * 1.15, 5, 8, isUndead ? '#9cf5ec' : '#f4c266');
     return;
   }
 
-  if (key === 'royal_griffin') {
+  if (key === 'royal_griffin' || key === 'ud_wraith') {
     const bw = w * 0.48;
     const bh = h * 0.68;
     drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, 61, 'dark');
@@ -675,27 +892,33 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
       ctx,
       [
         [cx - bw * 0.64, by - bh - 4],
-        [cx, by - bh - h * 0.24],
+        [cx, by - bh - h * 0.26],
         [cx + bw * 0.64, by - bh - 4],
       ],
-      'royal',
+      isUndead ? 'slate' : 'royal',
       62
     );
-    drawWarmWindow(ctx, cx, by - bh * 0.62, 7, 10);
-    drawWarmWindow(ctx, cx, by - bh * 0.28, 7, 10);
-    drawWavePennant(ctx, cx, by - bh - h * 0.24, 14, '#2f65a8', '#f5d276', t);
+    drawWarmWindow(ctx, cx, by - bh * 0.62, 7, 10, winCol);
+    drawWarmWindow(ctx, cx, by - bh * 0.28, 7, 10, winCol);
+    drawWavePennant(ctx, cx, by - bh - h * 0.26, 14, flagCol, flagTrim, t);
     return;
   }
 
-  // paladin / swordsman / archer_servant / militia — выразительные фахверково-каменные здания с черепичной крышей
-  const bw = w * (key === 'militia' || key === 'archer_servant' ? 0.66 : 0.68);
-  const bh = h * (key === 'swordsman' ? 0.5 : 0.44);
-  const stoneTone = key === 'swordsman' || key === 'paladin' ? 'limestone' : 'warm';
-  const roofStyle = key === 'paladin' ? 'royal' : key === 'swordsman' ? 'slate' : 'terracotta';
+  // paladin / swordsman / archer_servant / militia + ud_dread_knight / ud_vampire / ud_zombie / ud_skeleton
+  const isSmall = key === 'militia' || key === 'archer_servant' || key === 'ud_skeleton' || key === 'ud_zombie';
+  const isHall = key === 'swordsman' || key === 'ud_vampire';
+  const isKeep = key === 'paladin' || key === 'ud_dread_knight';
+  const bw = w * (isSmall ? 0.66 : 0.68);
+  const bh = h * (isHall ? 0.5 : 0.44);
+  const stoneTone = isUndead
+    ? isHall || isKeep ? 'arcane' : 'dark'
+    : isHall || isKeep ? 'limestone' : 'warm';
+  const roofStyle = isUndead
+    ? key === 'ud_vampire' ? 'terracotta' : 'slate'
+    : isKeep ? 'royal' : isHall ? 'slate' : 'terracotta';
 
   drawStoneRect(ctx, cx - bw / 2, by - bh, bw, bh, key.length * 13 + level, stoneTone);
-  // Фахверковые балки для живой средневековой фактуры
-  if (key === 'militia' || key === 'archer_servant') {
+  if (isSmall && !isUndead) {
     drawTimberBeam(ctx, cx - bw * 0.48, by - bh * 0.52, cx + bw * 0.48, by - bh * 0.52, 2.4);
     drawTimberBeam(ctx, cx - bw * 0.3, by - bh, cx - bw * 0.3, by, 2.2);
     drawTimberBeam(ctx, cx + bw * 0.3, by - bh, cx + bw * 0.3, by, 2.2);
@@ -710,17 +933,25 @@ function drawBuildingBody(ctx, key, cx, cy, w, h, level, t, selected) {
     roofStyle,
     key.length * 17
   );
-  if (key === 'swordsman') {
+  if (isHall) {
     drawCrenellations(ctx, cx - bw * 0.5, by - bh, bw, 6, 4);
   }
-  ctx.fillStyle = '#241a10';
+  ctx.fillStyle = isUndead ? '#0d1517' : '#241a10';
   ctx.beginPath();
   ctx.roundRect(cx - 7, by - 16, 14, 16, [6, 6, 0, 0]);
   ctx.fill();
-  drawWarmWindow(ctx, cx - bw * 0.28, by - bh * 0.56, 6, 8);
-  drawWarmWindow(ctx, cx + bw * 0.28, by - bh * 0.56, 6, 8);
-  if (level >= 2 || key === 'paladin') {
-    drawWavePennant(ctx, cx + bw * 0.36, by - bh - 4, 14, key === 'paladin' ? '#c9433d' : '#2f65a8', '#f5d276', t);
+  drawWarmWindow(ctx, cx - bw * 0.28, by - bh * 0.56, 6, 8, key === 'ud_vampire' ? '#e85d75' : winCol);
+  drawWarmWindow(ctx, cx + bw * 0.28, by - bh * 0.56, 6, 8, key === 'ud_vampire' ? '#e85d75' : winCol);
+  if (level >= 2 || isKeep) {
+    drawWavePennant(
+      ctx,
+      cx + bw * 0.36,
+      by - bh - 4,
+      14,
+      isUndead ? (isKeep ? '#7c3448' : flagCol) : isKeep ? '#c9433d' : flagCol,
+      flagTrim,
+      t
+    );
   }
 }
 
@@ -735,18 +966,21 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
     canvas.height = H;
   }
 
-  // 1) Подложка: запечённый живописный фон (рисуется 1 раз, дальше мгновенный blit)
-  const bg = cachedBackdrop || bakeCastleBackdrop();
+  const isUndead = castleObj.faction === 'undead';
+
+  // 1) Подложка: запечённый живописный фон
+  const bg = isUndead
+    ? cachedUndeadBackdrop || bakeUndeadCastleBackdrop()
+    : cachedBackdrop || bakeCastleBackdrop();
   if (bg) {
     ctx.drawImage(bg, 0, 0, W, H);
   } else {
-    // Fallback на случай headless-окружения (Node.js тесты без document.createElement)
-    ctx.fillStyle = '#3d4a35';
+    ctx.fillStyle = isUndead ? '#1b282b' : '#3d4a35';
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2) Медленная тёплая дымка и облака
-  ctx.fillStyle = 'rgba(232, 214, 178, 0.14)';
+  // 2) Медленная дымка и облака
+  ctx.fillStyle = isUndead ? 'rgba(116, 206, 200, 0.11)' : 'rgba(232, 214, 178, 0.14)';
   for (let i = 0; i < 5; i++) {
     const ox = ((i * 220 + timeSec * (5 + (i % 3) * 2)) % (W + 240)) - 120;
     const oy = 46 + (i % 3) * 28;
@@ -757,7 +991,7 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
   }
 
   // 3) Лёгкие блики на пруду
-  ctx.strokeStyle = 'rgba(218, 224, 198, 0.28)';
+  ctx.strokeStyle = isUndead ? 'rgba(126, 240, 230, 0.34)' : 'rgba(218, 224, 198, 0.28)';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   const rx = 112 + Math.sin(timeSec * 1.9) * 10;
@@ -765,8 +999,8 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
   ctx.lineTo(rx + 66, H * 0.865);
   ctx.stroke();
 
-  // 4) Все 10 построек с учётом фактического уровня (Y-сортировка)
-  const sortedSpots = [...CASTLE_BUILDING_SPOTS].sort((a, b) => a.y - b.y);
+  // 4) Все 10 построек с учётом фракции и фактического уровня (Y-сортировка)
+  const sortedSpots = [...getCastleBuildingSpots(castleObj.faction)].sort((a, b) => a.y - b.y);
   for (const sp of sortedSpots) {
     let lv = 0;
     if (sp.key === 'town_hall') lv = castleObj.townHall?.level || 1;
@@ -782,7 +1016,8 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
       sp.h * H,
       lv,
       timeSec,
-      selectedKey === sp.key
+      selectedKey === sp.key,
+      isUndead
     );
   }
 }

@@ -54,6 +54,15 @@ export const UNIT_SPRITE_ID_MAP = {
   paladin: 'servant_banner_guard',
   archangel: 'buffer',
   seraph: 'support_buff',
+  // 8 рангов Некрополиса (Нежить)
+  ud_skeleton: 'enemy_bandit',
+  ud_zombie: 'enemy_guard',
+  ud_wraith: 'enemy_cultist',
+  ud_vampire: 'servant_hex_acolyte',
+  ud_lich: 'enemy_cultist',
+  ud_dread_knight: 'enemy_guard',
+  ud_bone_dragon: 'enemy_guard',
+  ud_reaper: 'support_debuff',
   // Враги (ENEMY_TEMPLATES)
   wolf: 'enemy_wolf',
   bandit: 'enemy_bandit',

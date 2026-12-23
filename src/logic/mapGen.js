@@ -573,6 +573,7 @@ export function createExpedition(
 
   // Замки (вход всегда в (pos.x, pos.y), расчищаем площадку 3×2 над воротами для 2.5D-башен)
   const castlePositions = [];
+  let primaryCastleId = null;
   for (let i = 0; i < totalCastlesToPlace; i++) {
     const minX = Math.max(6, Math.floor(cols * (0.18 + (i / Math.max(1, sizeSpec.castles)) * 0.58)));
     const maxX = Math.min(cols - 5, Math.max(minX + 4, Math.floor(cols * (0.3 + (i / Math.max(1, sizeSpec.castles)) * 0.58))));
@@ -590,6 +591,18 @@ export function createExpedition(
         }
       }
     }
+    const castleFaction =
+      i === 0
+        ? playerCastleFaction
+        : i % 2 === 1
+          ? playerCastleFaction === 'undead'
+            ? 'human'
+            : 'undead'
+          : playerCastleFaction;
+    const castleFactionMeta = getCastleFactionMeta(castleFaction);
+    const castleNamePool = castleFaction === 'undead' ? UNDEAD_CASTLE_NAMES : CASTLE_NAMES;
+    const castleId = makeId('castle');
+    if (i === 0) primaryCastleId = castleId;
     const isStarterCastleSlot = i === 0 || (prelimRivalCount > 0 && i <= prelimRivalCount);
     const castleMult =
       isStarterCastleSlot
@@ -599,11 +612,12 @@ export function createExpedition(
           : Math.min(1.65, 0.96 + (i - 2) * 0.16) * diffSpec.enemyPowerMult;
     const guardBudget = Math.max(40, Math.round(powerInfo.total * castleMult));
     placeObject(pos.x, pos.y, {
-      id: makeId('castle'),
+      id: castleId,
       type: OBJECT_TYPES.CASTLE,
-      faction: 'human',
-      factionName: 'Замок людей',
-      label: `${CASTLE_NAMES[i % CASTLE_NAMES.length]}${i >= CASTLE_NAMES.length ? ` ${i + 1}` : ''}`,
+      faction: castleFaction,
+      factionName: castleFactionMeta.name,
+      isPrimaryCastle: i === 0,
+      label: `${castleNamePool[i % castleNamePool.length]}${i >= castleNamePool.length ? ` ${i + 1}` : ''}`,
       owner: null,
       captured: false,
       x: pos.x,
@@ -615,7 +629,7 @@ export function createExpedition(
       mageGuild: { level: 0, maxLevel: 5 },
       garrisonHero: null,
       garrisonSupports: [],
-      dwellings: createDefaultHumanCastleDwellings(),
+      dwellings: createDefaultCastleDwellings(castleFaction),
       enemy: buildEnemyGroup(guardBudget, true, i),
       lootLevel: lootLevel + Math.min(3, i),
     });
@@ -651,7 +665,10 @@ export function createExpedition(
   }
 
   // Жилища существ (HoMM3 dwellings)
-  const dwellingTypes = ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
+  const dwellingTypes =
+    playerCastleFaction === 'undead'
+      ? ['ud_zombie', 'ud_wraith', 'ud_vampire', 'ud_skeleton', 'hex_acolyte', 'banner_guard', 'archer_servant']
+      : ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
   for (let i = 0; i < sizeSpec.dwellings; i++) {
     const utId = dwellingTypes[i % dwellingTypes.length];
     const def = DWELLING_DEFS[utId] || { label: 'Застава', weeklyGrowth: 2, startStock: 2 };
@@ -692,13 +709,22 @@ export function createExpedition(
 
   // Сундуки (как в HoMM3: в 80% случаев предлагают 2 награды на выбор: золото, ресурсы, существа или фиксированный опыт 1→2 ур.)
   const fixedChestXp = xpToNextLevel(1);
-  const chestCreaturePool = [
-    { typeId: 'militia', min: 3, max: 5 },
-    { typeId: 'archer_servant', min: 2, max: 3 },
-    { typeId: 'banner_guard', min: 1, max: 2 },
-    { typeId: 'iron_squire', min: 1, max: 2 },
-    { typeId: 'royal_griffin', min: 1, max: 2 },
-  ];
+  const chestCreaturePool =
+    playerCastleFaction === 'undead'
+      ? [
+          { typeId: 'ud_skeleton', min: 4, max: 6 },
+          { typeId: 'ud_zombie', min: 2, max: 4 },
+          { typeId: 'ud_wraith', min: 1, max: 2 },
+          { typeId: 'ud_vampire', min: 1, max: 1 },
+          { typeId: 'hex_acolyte', min: 1, max: 2 },
+        ]
+      : [
+          { typeId: 'militia', min: 3, max: 5 },
+          { typeId: 'archer_servant', min: 2, max: 3 },
+          { typeId: 'banner_guard', min: 1, max: 2 },
+          { typeId: 'iron_squire', min: 1, max: 2 },
+          { typeId: 'royal_griffin', min: 1, max: 2 },
+        ];
   const rareKeys = ['sulfur', 'crystals', 'mercury', 'gems'];
   const buildChestOption = (kind) => {
     if (kind === 'gold') {

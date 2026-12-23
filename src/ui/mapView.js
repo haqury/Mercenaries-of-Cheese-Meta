@@ -3,7 +3,6 @@ import {
   BACKPACK_SIZE,
   BELT_SIZE,
   EXPEDITION_RESOURCE_KEYS,
-  HUMAN_CASTLE_UNIT_IDS,
   INVESTABLE_STATS,
   ITEM_SLOTS,
   MAX_EXPEDITION_UNITS,
@@ -11,6 +10,7 @@ import {
   RESOURCE_META,
   ROLES,
   SUPPORT_UNIT_TYPES,
+  getCastleUnitIds,
   getCreatureSpecMeta,
   getCreatureTemplate,
   getStackSizeLabel,
@@ -34,9 +34,9 @@ import {
   getTownHallInfo,
 } from '../logic/mapLogic.js';
 import {
-  CASTLE_BUILDING_SPOTS,
   CASTLE_SCENE_H,
   CASTLE_SCENE_W,
+  getCastleBuildingSpots,
   renderCastleSceneCanvas,
 } from '../castleScene.js';
 import {
@@ -1031,7 +1031,7 @@ function renderCastleListGridHtml(exp, activeSquad, castleObj) {
   const mg = getMageGuildInfo(castleObj);
   const canMg = Boolean(mg.next && checkResourceCost(exp, mg.next.upgradeCost).ok);
   const castleDwellings = castleObj.dwellings || {};
-  const orderedIds = HUMAN_CASTLE_UNIT_IDS.filter((id) => castleDwellings[id]);
+  const orderedIds = getCastleUnitIds(castleObj.faction).filter((id) => castleDwellings[id]);
 
   return `
     <div class="castle-list-grid">
@@ -1161,7 +1161,11 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
   const th = getTownHallInfo(castleObj);
   const mg = getMageGuildInfo(castleObj);
   const castleDwellings = castleObj.dwellings || {};
-  const orderedIds = HUMAN_CASTLE_UNIT_IDS.filter((id) => castleDwellings[id]);
+  const orderedIds = getCastleUnitIds(castleObj.faction).filter((id) => castleDwellings[id]);
+  const isUndeadCastle = castleObj.faction === 'undead';
+  const crestFill = isUndeadCastle ? '#6ad9cf' : '#dfb350';
+  const crestStroke = isUndeadCastle ? '#1b4f4d' : '#614213';
+  const factionLabel = castleObj.factionName || (isUndeadCastle ? 'Некрополис' : 'Замок людей');
 
   let totalStock = 0;
   let builtCount = 0;
@@ -1192,11 +1196,11 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
         <div class="homm3-castle-header">
           <div class="homm3-castle-title-wrap">
             <svg class="homm3-castle-crest" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 21V9h3V5h3v3h6V5h3v4h3v12h-7v-5h-4v5H3z" fill="#dfb350" stroke="#614213" stroke-width="1.3"/>
-              <path d="M10 10h4v3h-4z" fill="#2c2416"/>
+              <path d="M3 21V9h3V5h3v3h6V5h3v4h3v12h-7v-5h-4v5H3z" fill="${crestFill}" stroke="${crestStroke}" stroke-width="1.3"/>
+              <path d="M10 10h4v3h-4z" fill="#182022"/>
             </svg>
             <div>
-              <h2 class="gold" style="margin:0;font-size:18px;">${esc(castleObj.label)}</h2>
+              <h2 style="margin:0;font-size:18px;color:${crestFill};">${esc(castleObj.label)} <span class="muted" style="font-size:11px;font-weight:400;">· ${esc(factionLabel)}</span></h2>
               <div class="muted tabular" style="font-size:11px;">
                 ${esc(th.current.name)} (+${th.current.goldIncome}з/день) · Гильдия магов ур.${mg.current.level} (+${mg.current.mpRegen} MP) · Жилищ: ${builtCount}/${orderedIds.length} · Найм: ${totalStock}
               </div>
@@ -1219,7 +1223,7 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
                   <div class="castle-town-split">
                     <div class="castle-scene-wrap">
                       <canvas id="castle-scene-canvas" width="${CASTLE_SCENE_W}" height="${CASTLE_SCENE_H}"></canvas>
-                      ${CASTLE_BUILDING_SPOTS.map((sp) => {
+                      ${getCastleBuildingSpots(castleObj.faction).map((sp) => {
                         const st = getCastleBuildingStatus(castleObj, sp.key);
                         const isSel = selectedKey === sp.key;
                         const left = ((sp.x - sp.w / 2) * 100).toFixed(2);
@@ -1458,7 +1462,7 @@ export function renderMapView(container, app, actions) {
     }
 
     const castleDwellings = currentObj.dwellings || {};
-    const orderedIds = HUMAN_CASTLE_UNIT_IDS.filter((id) => castleDwellings[id]);
+    const orderedIds = getCastleUnitIds(currentObj.faction).filter((id) => castleDwellings[id]);
     const dwellingsHtml = orderedIds.length > 0
       ? `
         <div class="divider" style="margin:4px 0;"></div>

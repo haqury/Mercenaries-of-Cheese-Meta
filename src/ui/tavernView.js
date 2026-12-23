@@ -2,7 +2,10 @@ import {
   ALL_CREATURE_SPEC_IDS,
   BASE_HIRE_PRICE,
   BASE_SLOT_PRICE,
+  CASTLE_FACTIONS,
+  CASTLE_FACTION_IDS,
   CREATURE_SPEC_CATALOG,
+  DEFAULT_CASTLE_FACTION,
   DEFAULT_EXPEDITION_DIFFICULTY,
   DEFAULT_MAP_SIZE_ID,
   ENEMY_TEMPLATES,
@@ -67,6 +70,10 @@ function renderZoneModalContent(zoneId, app) {
       ? Number(app.selectedDifficulty)
       : DEFAULT_EXPEDITION_DIFFICULTY;
     const selectedDiff = EXPEDITION_DIFFICULTIES[selectedDiffId];
+    const selectedCastleFaction = CASTLE_FACTIONS[app.selectedCastleFaction]
+      ? app.selectedCastleFaction
+      : DEFAULT_CASTLE_FACTION;
+    const selectedCastleMeta = CASTLE_FACTIONS[selectedCastleFaction];
     const goalCfg = app.expeditionGoal || {
       type: 'extract',
       rivalCount: 1,
@@ -138,9 +145,32 @@ function renderZoneModalContent(zoneId, app) {
             }).join('')}
           </div>
           <div class="muted" style="font-size:11px;">
-            Враги: <strong style="color:${selectedDiff.color};">${Math.round(selectedDiff.enemyPowerMult * 100)}%</strong> ·
+            Враги (кол-во): <strong style="color:${selectedDiff.color};">${Math.round(selectedDiff.enemyPowerMult * 100)}%</strong> ·
             Золото: <strong>${Math.round(selectedDiff.goldRewardMult * 100)}%</strong> ·
             Старт: ${selectedDiff.startGold}з${selectedDiff.startWood > 0 ? ` ${selectedDiff.startWood}д` : ''}${selectedDiff.startMetal > 0 ? ` ${selectedDiff.startMetal}м` : ''}${selectedDiff.lootLevelBonus > 0 ? ` · Добыча +${selectedDiff.lootLevelBonus} ур.` : ''}
+          </div>
+        </div>
+        <div class="map-size-picker">
+          <div class="map-size-label">
+            Первичный замок на карте: <strong style="color:${selectedCastleMeta.color};">${esc(selectedCastleMeta.name)}</strong>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            ${CASTLE_FACTION_IDS.map((fid) => {
+              const fm = CASTLE_FACTIONS[fid];
+              const act = fid === selectedCastleFaction;
+              return `
+                <button
+                  type="button"
+                  class="map-size-btn ${act ? 'active' : ''}"
+                  data-castle-faction="${esc(fid)}"
+                  style="text-align:left;padding:7px 9px;${act ? `border-color:${fm.color};background:rgba(255,255,255,0.08);` : ''}"
+                >
+                  <strong style="color:${fm.color};font-size:12.5px;">${esc(fm.name)}</strong>
+                  <span style="font-size:10.5px;opacity:0.85;">8 рангов существ</span>
+                  <small style="font-size:10px;line-height:1.25;">${esc(fm.desc)}</small>
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
         <div class="map-size-picker">
@@ -211,7 +241,7 @@ function renderZoneModalContent(zoneId, app) {
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
           <button type="button" class="btn-primary" data-action="start-expedition" ${canLaunch ? '' : 'disabled'}>
-            Начать вылазку · ${esc(selectedSize.id)} · Сл. ${selectedDiff.id} · ${esc(goalBtnText)}
+            Начать вылазку · ${esc(selectedSize.id)} · ${esc(selectedCastleMeta.short)} · Сл. ${selectedDiff.id} · ${esc(goalBtnText)}
           </button>
         </div>
       `,
@@ -958,6 +988,9 @@ export function renderTavernView(container, app, actions) {
   });
   container.querySelectorAll('[data-exp-difficulty]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setExpeditionDifficulty(btn.getAttribute('data-exp-difficulty')));
+  });
+  container.querySelectorAll('[data-castle-faction]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setCastleFaction(btn.getAttribute('data-castle-faction')));
   });
   container.querySelectorAll('[data-exp-goal]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setExpeditionGoalType(btn.getAttribute('data-exp-goal')));
