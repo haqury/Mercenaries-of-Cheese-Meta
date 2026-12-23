@@ -358,8 +358,8 @@ export function renderHeroView(container, app, actions) {
     const minLvNote = meta.requiredHeroLevel > 1 ? `, герой ≥ ${meta.requiredHeroLevel}` : ', с 1 ур.';
     const desc =
       meta.kind === 'wandering'
-        ? `Бродячее (ранг ${rankNum}${minLvNote}) · цена след. ур.: ${cost} оч. · +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается)`
-        : `${meta.desc || meta.role} (ранг ${rankNum}${minLvNote}) · цена след. ур.: ${cost} оч. · ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ур., макс. в отряде).`;
+        ? `Бродячее (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается)`
+        : `${meta.desc || meta.role} (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ур., макс. в отряде).`;
     return renderPerkRow({
       branchId: `spec:${id}`,
       title: meta.name,

@@ -643,8 +643,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
         const desc =
           meta.kind === 'wandering'
-            ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч. · +${outPct}% урон / -${inPct}% получ.`
-            : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч. · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя)`;
+            ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · +${outPct}% урон / -${inPct}% получ.`
+            : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя)`;
         return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
       }),
     ].join('');

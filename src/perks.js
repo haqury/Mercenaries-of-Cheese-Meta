@@ -587,9 +587,7 @@ export function getPerkUpgradeCost(hero, branchId) {
   if (branchId.startsWith('spec:')) {
     const key = branchId.slice(5);
     const meta = getCreatureSpecMeta(key);
-    const curRank = Math.max(0, Math.floor(Number(hero?.perks?.creatureSpecs?.[key] || 0)));
-    const baseCost = Math.max(1, Math.floor(Number(meta?.creatureLevel || 1)));
-    return baseCost + curRank;
+    return Math.max(1, Math.floor(Number(meta?.tierRank || meta?.creatureLevel || 1)));
   }
   if (branchId === 'creatureSpec') {
     const uid = hero?.perks?.creatureSpec?.unitTypeId || 'banner_guard';

@@ -416,7 +416,7 @@ function renderZoneModalContent(zoneId, app) {
                 ${
                   unlocked
                     ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
-                    : `Закрыто: прокачайте «Специализацию» (ранг ${tpl.tier}: ${tpl.tier} оч., далее +1 за ур.${reqHeroLv > 1 ? ` · с ${reqHeroLv} ур. героя` : ''})`
+                    : `Закрыто: прокачайте «Специализацию» (ранг ${tpl.tier} · ${tpl.tier} оч./ур.${reqHeroLv > 1 ? ` · с ${reqHeroLv} ур. героя` : ''})`
                 }
               </div>
             </div>
@@ -756,7 +756,7 @@ export function renderTavernView(container, app, actions) {
                 <h3 class="modal-title" style="color:${esc(inspectedTpl.color)};">${esc(inspectedTpl.name)} <span class="gold mono">Ур. ${inspectedTpl.tier}</span>${count > 0 ? ` <span class="gold mono">×${count}</span>` : ''}</h3>
                 <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
               </div>
-              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)} · ранг спец. ${inspectedTpl.tier}: ${inspectedTpl.tier} оч.${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}</div>
+              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)} · ранг спец. ${inspectedTpl.tier} · ${inspectedTpl.tier} оч./ур.${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}</div>
               <div class="servant-info-body">
                 <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(typeId)}"></canvas>
                 <div class="servant-info-stats tabular">
