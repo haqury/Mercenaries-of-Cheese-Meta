@@ -5,7 +5,7 @@
  * Все герои рисуются строго через статичный UnitVisualAdapter.
  */
 
-import { MAX_ACTIVE_SQUAD, MAX_TAVERN_SLOTS, SUPPORT_UNIT_TYPES } from './logic/constants.js';
+import { MAX_ACTIVE_SQUAD, MAX_TAVERN_SLOTS, getCreatureTemplate } from './logic/constants.js';
 import { getHeroSpecSlots, resolveSelectedServantStacks } from './state.js';
 import { createUnitVisualAdapter } from './unitVisualAdapter.js';
 
@@ -42,7 +42,7 @@ export const TAVERN_ZONES = [
   { id: 'counter', label: 'Стойка трактирщика', hint: 'Состав отряда и найм', x: 0.34, y: 0.28, w: 0.24, h: 0.27 },
   { id: 'merchant', label: 'Лавка торговца', hint: 'Оружие, броня, зелья', x: 0.77, y: 0.24, w: 0.22, h: 0.43 },
   { id: 'table', label: 'Тактический стол', hint: 'Начать вылазку', x: 0.38, y: 0.56, w: 0.34, h: 0.29 },
-  { id: 'recruiter', label: 'Вербовщик слуг', hint: 'Найм и статы всех юнитов', x: 0.01, y: 0.58, w: 0.36, h: 0.40 },
+  { id: 'recruiter', label: 'Вербовщик существ', hint: 'Найм и статы существ', x: 0.01, y: 0.58, w: 0.36, h: 0.40 },
   { id: 'chest', label: 'Сундук таверны', hint: 'Склад и пост в замке', x: 0.79, y: 0.73, w: 0.19, h: 0.25 },
 ];
 
@@ -140,7 +140,7 @@ export function getChairPlacement(slotIndex, width, height) {
 }
 
 /**
- * Формирует список всех юнитов, которые сейчас находятся в активном отряде (герои + стеки слуг, до 7).
+ * Формирует список всех юнитов, которые сейчас находятся в активном отряде (герои + стеки существ, до 7).
  */
 export function buildTavernSquadUnits(save) {
   if (!save) return [];
@@ -155,7 +155,7 @@ export function buildTavernSquadUnits(save) {
   const specSlots = getHeroSpecSlots(activeHeroes);
   for (const st of stacks) {
     if (entries.length >= MAX_ACTIVE_SQUAD) break;
-    const tpl = SUPPORT_UNIT_TYPES[st.typeId];
+    const tpl = getCreatureTemplate(st.typeId);
     if (!tpl) continue;
     const specMult = 1 + (st.specRank || 0) * 0.1;
     const unitHp = Math.round(tpl.hp * specMult);
@@ -171,6 +171,7 @@ export function buildTavernSquadUnits(save) {
       unit: {
         id: `tav_sup_${st.typeId}`,
         supportTypeId: st.typeId,
+        enemyTypeId: tpl.enemyTypeId || null,
         unitKind: 'support',
         role: 'support',
         team: 'ally',
@@ -393,7 +394,7 @@ function drawZoneHoverFrame(ctx, z, hovered, save, viewWidth) {
       : z.id === 'counter'
         ? `Отряд ${activeCount}/${MAX_ACTIVE_SQUAD} · Резерв ${reserveCount}/${save?.tavernSlots || 7}`
         : z.id === 'recruiter'
-          ? `Слуги: ${Object.values(save?.creatureReserve || {}).reduce((a, b) => a + Number(b || 0), 0)}`
+          ? `Существа: ${Object.values(save?.creatureReserve || {}).reduce((a, b) => a + Number(b || 0), 0)}`
           : z.id === 'chest'
             ? `${save?.inventory?.length || 0} предм.`
             : z.id === 'table'
@@ -531,7 +532,7 @@ export function renderTavernScene(ctx, width, height, state) {
     });
   }
 
-  // Все юниты отряда (герои и слуги, сортировка по Y для правильного перекрытия), строго через UnitVisualAdapter
+  // Все юниты отряда (герои и существа, сортировка по Y для правильного перекрытия), строго через UnitVisualAdapter
   const placements = squadEntries
     .map((entry, i) => getHeroPlacement(entry, i, activeIds, width, height))
     .sort((a, b) => a.footY - b.footY);

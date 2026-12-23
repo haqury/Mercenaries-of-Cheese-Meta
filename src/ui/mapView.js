@@ -9,6 +9,7 @@ import {
   ROLES,
   SUPPORT_UNIT_TYPES,
   getCreatureSpecMeta,
+  getCreatureTemplate,
   getStackSizeLabel,
 } from '../logic/constants.js';
 import { calcHeroPower, calcSquadPower, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
@@ -32,6 +33,7 @@ import {
   SPELL_IDS,
   getAbilityRequirement,
   getAuraRadius,
+  getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
   getSpellTierName,
@@ -176,19 +178,19 @@ function renderSquadSlotStripHtml(squad, scope = 'bar', selected = null) {
         `;
       }
       const su = slot.data;
-      const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+      const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
       const count = Math.max(1, Number(su.count || 1));
       return `
         <div
           class="map-army-slot support ${isSelected ? 'selected' : ''}"
           ${isLoot ? '' : `draggable="true" data-slot-drop="${esc(scope)}:${i}" data-slot-drag="${esc(scope)}:${i}:support:${esc(su.id)}" data-slot-squad="${esc(squad.id)}"`}
           ${isLoot ? `data-loot-pick-unit="support:${esc(su.id)}"` : isModal ? `data-modal-pick-unit="support:${esc(su.id)}"` : `data-open-squad-menu="${esc(squad.id)}" data-open-squad-unit="support:${esc(su.id)}"`}
-          title="${esc(tpl.name)} ×${count} — ${esc(tpl.skillName)}"
+          title="${esc(tpl.name)} ×${count}${tpl.skillName ? ` — ${esc(tpl.skillName)}` : ''}"
         >
           <canvas class="map-army-canvas" width="48" height="54" data-army-support-canvas="${esc(su.typeId)}"></canvas>
           <span class="map-army-badge count mono">×${count}</span>
           <div class="map-army-name">${esc(tpl.name)}</div>
-          <div class="map-army-sub muted">${esc(tpl.role || 'слуга')}</div>
+          <div class="map-army-sub muted">${esc(tpl.role || 'существо')}</div>
         </div>
       `;
     })
@@ -363,7 +365,7 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
 }
 
 function renderSupportArtPaneHtml(selSupport, squadHeroes = []) {
-  const tpl = SUPPORT_UNIT_TYPES[selSupport.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+  const tpl = getCreatureTemplate(selSupport.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
   const count = Math.max(1, Number(selSupport.count || 1));
   const bestSpec = getSquadBestCreatureSpec(squadHeroes, selSupport.typeId);
   const specRank = bestSpec.rank || 0;
@@ -378,7 +380,7 @@ function renderSupportArtPaneHtml(selSupport, squadHeroes = []) {
         <canvas id="squad-modal-support-art" width="190" height="210" data-modal-support-art="${esc(selSupport.typeId)}"></canvas>
       </div>
       <div class="homm-support-tags">
-        <span class="homm-tag">${esc(tpl.role || 'слуга')}</span>
+        <span class="homm-tag">${esc(tpl.role || 'существо')}</span>
         ${specRank > 0 ? `<span class="homm-tag gold">Спец. ур. ${specRank} (+${specPct}%)</span>` : ''}
         ${selSupport.fromReserve ? `<span class="homm-tag emerald">Из резерва</span>` : ''}
       </div>
@@ -412,7 +414,7 @@ function renderLootModalHtml(exp, activeSquad, app) {
     ? renderHeroEquipmentPaneHtml(selHero, { showActions: true })
     : selSupport
       ? renderSupportArtPaneHtml(selSupport, heroes) +
-        `<div class="muted" style="font-size:11.5px;text-align:center;">Слуги не носят предметы — выберите героя снизу.</div>`
+        `<div class="muted" style="font-size:11.5px;text-align:center;">Существа не носят предметы — выберите героя снизу.</div>`
       : '';
 
   const rightPaneHtml = `
@@ -514,13 +516,17 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
   const req = getAbilityRequirement(hero, branchId);
   const locked = !req.allowed;
   if (!showUnavailable && rank <= 0) return '';
-  const canClick = (hero.perkPoints || 0) > 0 && !locked;
+  const cost = getPerkUpgradeCost(hero, branchId);
+  const canClick = (hero.perkPoints || 0) >= cost && !locked;
   const rankTag = tierRank || req.tierRank;
   const reqBadge = locked
     ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}${req.creatureLevel ? ` (${req.creatureLevel}×10)` : ''}</span>`
     : '';
-  const tierBadge =
-    rankTag && !branchId.startsWith('spec:') ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>` : '';
+  const tierBadge = branchId.startsWith('spec:')
+    ? `<span class="prog-tier-tag">Ур. сущ. ${req.creatureLevel || 1}</span>`
+    : rankTag
+      ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
+      : '';
   return `
     <div class="prog-row homm-prog-row ${locked ? 'locked' : ''}">
       <div class="prog-row-info">
@@ -539,8 +545,8 @@ function renderHeroProgRow(hero, { branchId, title, desc, rank, accentColor = nu
         class="btn-sm perk-plus ${canClick ? 'btn-primary' : ''}"
         data-modal-invest-perk="${esc(hero.id)}:${esc(branchId)}"
         ${canClick ? '' : 'disabled'}
-        title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : 'Повысить за 1 очко развития'}"
-      >+</button>
+        title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : `Повысить за ${cost} оч. развития`}"
+      >${cost > 1 ? `+${cost}` : '+'}</button>
     </div>
   `;
 }
@@ -555,7 +561,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
   const isAct = exp.activeSquadId === squad.id;
   const showUnavailable = app.showUnavailableMapSkills !== false;
 
-  // Определяем выбранного юнита в модалке (герой или слуга)
+  // Определяем выбранного юнита в модалке (герой или существо)
   let selected = app.squadModalSelected;
   let selHero = null;
   let selSupport = null;
@@ -625,10 +631,11 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const statPct = Math.round((lv || 1) * (6 + hLv * 2));
         const outPct = Math.round((lv || 1) * (6 + hLv * 1));
         const inPct = Math.min(60, Math.round((lv || 1) * (4 + hLv * 0.8)));
+        const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
         const desc =
-          meta.kind === 'enemy'
-            ? `Ур. существа ${meta.creatureLevel} (герой ≥ ${meta.requiredHeroLevel}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`
-            : `${meta.desc} · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя, макс. в отряде)`;
+          meta.kind === 'wandering'
+            ? `Ур. существа ${meta.creatureLevel} (герой ≥ ${meta.requiredHeroLevel}) · ${cost} оч. · +${outPct}% урон / -${inPct}% получ.`
+            : `${meta.desc || meta.role} · ${cost} оч. · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя)`;
         return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
       }),
     ].join('');
@@ -676,7 +683,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       </div>
     `;
   } else if (selSupport) {
-    const tpl = SUPPORT_UNIT_TYPES[selSupport.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+    const tpl = getCreatureTemplate(selSupport.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
     const count = Math.max(1, Number(selSupport.count || 1));
     const bestSpec = getSquadBestCreatureSpec(squad.heroes || [], selSupport.typeId);
     const specMult = 1 + (bestSpec.statPct || 0);
@@ -706,11 +713,11 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       }
       <div class="homm-sec-label" style="margin-top:12px;">Умение и аура</div>
       <div class="action-card" style="background:rgba(16,12,8,0.72);border-color:rgba(202,158,76,0.38);">
-        <strong style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.skillName)}</strong>
-        <div class="soft" style="font-size:12.5px;line-height:1.45;">${esc(tpl.skillDesc || tpl.desc || 'Поддерживает союзный отряд в бою.')}</div>
+        <strong style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.skillName || 'Без активного умения')}</strong>
+        <div class="soft" style="font-size:12.5px;line-height:1.45;">${esc(tpl.skillDesc || tpl.desc || 'Сражается в составе союзного отряда.')}</div>
       </div>
       <div class="muted" style="font-size:11.5px;margin-top:10px;line-height:1.45;">
-        Подсказка: перетаскивайте юнитов в нижней полосе, чтобы менять их порядок. Стек слуг можно перенести на соседний дружественный отряд прямо с нижней панели карты.
+        Подсказка: перетаскивайте юнитов в нижней полосе, чтобы менять их порядок. Стек существ можно перенести на соседний дружественный отряд прямо с нижней панели карты.
       </div>
     `;
   }
@@ -755,11 +762,11 @@ function renderSquadMenuModalHtml(exp, squad, app) {
                     ${
                       supports.length > 0
                         ? `
-                          <select class="perk-select" data-split-support-for="${esc(selHero.id)}" title="Передать стек слуг новому отряду">
-                            <option value="">Без слуг</option>
+                          <select class="perk-select" data-split-support-for="${esc(selHero.id)}" title="Передать стек существ новому отряду">
+                            <option value="">Без существ</option>
                             ${supports
                               .map((su) => {
-                                const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+                                const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
                                 return `<option value="${esc(su.typeId)}">+ ${esc(tpl.name)} ×${Math.max(1, Number(su.count || 1))}</option>`;
                               })
                               .join('')}
@@ -859,7 +866,7 @@ export function renderMapView(container, app, actions) {
     if (gHero) {
       const incomeBonus = 22 + gHero.level * 8;
       const spec = gHero.perks?.creatureSpec || { rank: 0, unitTypeId: 'banner_guard' };
-      const specTpl = SUPPORT_UNIT_TYPES[spec.unitTypeId] || SUPPORT_UNIT_TYPES.banner_guard;
+      const specTpl = getCreatureTemplate(spec.unitTypeId) || SUPPORT_UNIT_TYPES.banner_guard;
       const discountPct = Math.min(0.45, 0.25 + (spec.rank || 0) * 0.05);
       const specCost = Math.max(20, Math.round(specTpl.cost * (1 - discountPct)));
       const canHireSpec = activeSquad.supportUnits.length < maxSupport && exp.localGold >= specCost;
@@ -1136,7 +1143,7 @@ export function renderMapView(container, app, actions) {
                     `;
                   }
                   const su = slot.data;
-                  const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+                  const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
                   const bestSpec = getSquadBestCreatureSpec(activeSquad.heroes || [], su.typeId);
                   const specPct = Math.round((bestSpec.statPct || 0) * 100);
                   return `
@@ -1150,7 +1157,7 @@ export function renderMapView(container, app, actions) {
                           <div class="homm3-unit-name-row">
                             <strong class="homm3-unit-name" style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.name)}</strong>
                           </div>
-                          <div class="homm3-unit-sub">${esc(tpl.skillName)}${specPct > 0 ? ` · <span class="emerald">+${specPct}%</span>` : ''}</div>
+                          <div class="homm3-unit-sub">${esc(tpl.skillName || tpl.role || 'существо')}${specPct > 0 ? ` · <span class="emerald">+${specPct}%</span>` : ''}</div>
                         </div>
                         <button type="button" class="homm3-dismiss-btn" data-dismiss-support="${esc(su.id)}" title="Отпустить стек">×</button>
                       </div>
@@ -1192,15 +1199,15 @@ export function renderMapView(container, app, actions) {
     ${app.lootModal ? renderLootModalHtml(exp, activeSquad, app) : modalSquad ? renderSquadMenuModalHtml(exp, modalSquad, app) : ''}
   `;
 
-  // Рисуем мини-спрайты героев и слуг в нижней ленте и модальном меню отряда
+  // Рисуем мини-спрайты героев и существ в нижней ленте и модальном меню отряда
   const paintHeroMini = (el, heroId) => {
     const hero = (exp.squads || []).flatMap((s) => s.heroes || []).find((h) => h.id === heroId);
     if (hero) drawHeroPortraitSprite(el, hero);
   };
   const paintSupportMini = (el, typeId) => {
-    const tpl = SUPPORT_UNIT_TYPES[typeId];
+    const tpl = getCreatureTemplate(typeId);
     if (!tpl) return;
-    drawSupportPortraitSprite(el, typeId, tpl.color);
+    drawSupportPortraitSprite(el, typeId, tpl.color, tpl.enemyTypeId || null);
   };
 
   container.querySelectorAll('[data-army-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-army-hero-canvas')));
@@ -1229,17 +1236,25 @@ export function renderMapView(container, app, actions) {
     );
   });
 
-  // Увеличенная иллюстрация слуги на художественном фоне в HoMM3-меню отряда
+  // Увеличенная иллюстрация существа на художественном фоне в HoMM3-меню отряда
   container.querySelectorAll('[data-modal-support-art]').forEach((el) => {
     const typeId = el.getAttribute('data-modal-support-art');
-    const tpl = SUPPORT_UNIT_TYPES[typeId];
+    const tpl = getCreatureTemplate(typeId);
     if (!tpl) return;
     const sCtx = el.getContext('2d');
     if (!sCtx) return;
     sCtx.clearRect(0, 0, el.width, el.height);
     drawUnitSprite(
       sCtx,
-      { id: `modal_art_${typeId}`, unitKind: 'support', supportTypeId: typeId, role: 'support', team: 'ally', color: tpl.color },
+      {
+        id: `modal_art_${typeId}`,
+        unitKind: 'support',
+        supportTypeId: typeId,
+        enemyTypeId: tpl.enemyTypeId || null,
+        role: 'support',
+        team: 'ally',
+        color: tpl.color,
+      },
       el.width / 2,
       el.height - 18,
       Math.min(el.width, el.height) * 0.88,

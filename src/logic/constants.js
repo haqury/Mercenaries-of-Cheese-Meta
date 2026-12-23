@@ -217,10 +217,11 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'banner_guard',
     name: 'Знаменосец',
     role: 'Пассивная аура (1 гекс)',
-    cost: 65,
+    tier: 2,
+    cost: 80,
     color: '#c9a64a',
     hp: 58,
-    atk: 8,
+    atk: 9,
     def: 8,
     spd: 11,
     range: 1,
@@ -236,10 +237,11 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'hex_acolyte',
     name: 'Колдун дебафов',
     role: 'Ослабление брони и замедление',
+    tier: 2,
     cost: 75,
     color: '#9e70c4',
-    hp: 46,
-    atk: 6,
+    hp: 44,
+    atk: 7,
     def: 5,
     spd: 12,
     range: 1,
@@ -255,11 +257,12 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'archer_servant',
     name: 'Стрелок',
     role: 'Дальний обстрел врагов',
-    cost: 70,
+    tier: 2,
+    cost: 75,
     color: '#d99642',
-    hp: 44,
+    hp: 42,
     atk: 12,
-    def: 4,
+    def: 5,
     spd: 12,
     range: 6,
     moveRange: 4,
@@ -271,10 +274,11 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'iron_squire',
     name: 'Страж',
     role: 'Щитовая аура строя',
-    cost: 60,
+    tier: 2,
+    cost: 75,
     color: '#889990',
-    hp: 76,
-    atk: 7,
+    hp: 70,
+    atk: 8,
     def: 12,
     spd: 9,
     range: 1,
@@ -289,10 +293,11 @@ export const SUPPORT_UNIT_TYPES = {
     id: 'war_bard',
     name: 'Боевой бард',
     role: 'Ускорение и бодрость',
+    tier: 2,
     cost: 70,
     color: '#6ca8cf',
-    hp: 48,
-    atk: 7,
+    hp: 46,
+    atk: 8,
     def: 6,
     spd: 13,
     range: 1,
@@ -385,7 +390,7 @@ export const STARTING_ABILITY_CHOICES = [
   { id: 'ranged:line', group: 'Дальний бой', name: 'Пробивающий выстрел I', desc: 'Пробивает по прямой: 1 гекс. Уровень увеличивает только урон (II с ур. 10, III с ур. 20).' },
   { id: 'aura:valor', group: 'Аура', name: 'Аура доблести I', desc: 'Пассивный баф союзников в радиусе 1 гекса. Уровень усиливает эффект (II с ур. 10, III с ур. 20).' },
   { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец', desc: 'Открывает найм знаменосца (пассивная аура в радиусе 1 гекса) и +1 к лимиту в отряде.' },
-  { id: 'spec:archer_servant', group: 'Специализация', name: 'Слуга-стрелок', desc: 'Открывает найм стрелка и +1 к лимиту в отряде.' },
+  { id: 'spec:archer_servant', group: 'Специализация', name: 'Стрелок', desc: 'Открывает найм стрелка и +1 к лимиту в отряде.' },
 ];
 
 export const TILE_TYPES = {
@@ -479,58 +484,63 @@ export const ENEMY_GROUPS = [
 ];
 
 export const ENEMY_TEMPLATES = {
-  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, isCreature: true, hp: 20, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
-  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, isCreature: true, hp: 26, atk: 7, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 19 },
-  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, isCreature: true, hp: 28, atk: 6, def: 7, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 19 },
-  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
-  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
-  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
-  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
-  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
-  elder_dragon: { id: 'elder_dragon', name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
-  lich_archon: { id: 'lich_archon', name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
-  void_behemoth: { id: 'void_behemoth', name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },
+  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, cost: 30, isCreature: true, hp: 20, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
+  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, cost: 40, isCreature: true, hp: 26, atk: 7, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 19 },
+  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, cost: 40, isCreature: true, hp: 28, atk: 6, def: 7, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 19 },
+  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, cost: 65, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
+  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, cost: 85, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
+  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, cost: 70, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
+  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, cost: 140, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
+  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, cost: 175, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
+  elder_dragon: { id: 'elder_dragon', name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, cost: 850, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
+  lich_archon: { id: 'lich_archon', name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, cost: 800, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
+  void_behemoth: { id: 'void_behemoth', name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, cost: 1100, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },
 };
 
 export const MONSTER_TARGET_IDS = ['elder_dragon', 'lich_archon', 'void_behemoth'];
 
-// Единый реестр специализаций: все слуги таверны (с 1 ур.) + ВСЕ бродячие существа (нужен ур. героя = ур. существа × 10)
+// Единый реестр специализаций для всех существ игры
 export function getCreatureSpecKeyForEnemy(enemyId) {
   return `enemy_${enemyId}`;
 }
 
 export function buildAllCreatureSpecs() {
-  const catalog = {};
+  const entries = [];
   for (const id of Object.keys(SUPPORT_UNIT_TYPES)) {
     const tpl = SUPPORT_UNIT_TYPES[id];
-    const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
-    catalog[id] = {
+    const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 2)));
+    entries.push({
       id,
       kind: 'support',
       name: tpl.name,
       role: tpl.role,
+      desc: `${tpl.skillName}: ${tpl.skillDesc}`,
       color: tpl.color,
       cost: tpl.cost,
       skillName: tpl.skillName,
       creatureLevel,
       requiredHeroLevel: 1,
-    };
+    });
   }
   for (const id of Object.keys(ENEMY_TEMPLATES)) {
     const tpl = ENEMY_TEMPLATES[id];
     const creatureLevel = Math.max(1, Math.floor(Number(tpl.tier || 1)));
     const specId = getCreatureSpecKeyForEnemy(id);
-    catalog[specId] = {
+    entries.push({
       id: specId,
       enemyTypeId: id,
       kind: 'wandering',
       name: tpl.name,
       role: tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит',
+      desc: tpl.isBossMonster ? 'Чудище 7+ уровня' : (tpl.range > 1 ? 'Бродячий стрелок' : 'Бродячий юнит'),
       color: tpl.color,
       creatureLevel,
       requiredHeroLevel: creatureLevel * 10,
-    };
+    });
   }
+  entries.sort((a, b) => a.creatureLevel - b.creatureLevel || (a.kind === b.kind ? 0 : a.kind === 'support' ? -1 : 1) || a.name.localeCompare(b.name, 'ru'));
+  const catalog = {};
+  for (const item of entries) catalog[item.id] = item;
   return catalog;
 }
 
@@ -547,10 +557,11 @@ export function getCreatureSpecMeta(specId) {
       kind: 'support',
       name: tpl.name,
       role: tpl.role,
+      desc: `${tpl.skillName}: ${tpl.skillDesc}`,
       color: tpl.color,
       cost: tpl.cost,
       skillName: tpl.skillName,
-      creatureLevel: Math.max(1, Math.floor(Number(tpl.tier || 1))),
+      creatureLevel: Math.max(1, Math.floor(Number(tpl.tier || 2))),
       requiredHeroLevel: 1,
     };
   }
@@ -576,5 +587,48 @@ export function getCreatureSpecMeta(specId) {
 
 export function getCreatureSpecRequiredLevel(specId) {
   return getCreatureSpecMeta(specId)?.requiredHeroLevel || 1;
+}
+
+export function getCreatureTemplate(creatureId) {
+  if (!creatureId) return null;
+  if (SUPPORT_UNIT_TYPES[creatureId]) {
+    const tpl = SUPPORT_UNIT_TYPES[creatureId];
+    return {
+      ...tpl,
+      tier: Math.max(1, Math.floor(Number(tpl.tier || 2))),
+      mag: tpl.mag || 0,
+      requiredHeroLevel: 1,
+      enemyTypeId: null,
+    };
+  }
+  const enemyId = creatureId.startsWith('enemy_') ? creatureId.slice(6) : creatureId;
+  const enemyTpl = ENEMY_TEMPLATES[enemyId];
+  if (enemyTpl) {
+    const tier = Math.max(1, Math.floor(Number(enemyTpl.tier || 1)));
+    return {
+      id: creatureId.startsWith('enemy_') ? creatureId : getCreatureSpecKeyForEnemy(enemyId),
+      enemyTypeId: enemyId,
+      name: enemyTpl.name,
+      short: enemyTpl.short,
+      role: enemyTpl.isBossMonster ? 'Чудище' : enemyTpl.range > 1 ? 'Стрелок' : 'Боец',
+      tier,
+      cost: enemyTpl.cost || Math.round(25 + tier * tier * 15),
+      color: enemyTpl.color,
+      hp: enemyTpl.hp,
+      atk: enemyTpl.atk,
+      def: enemyTpl.def,
+      mag: enemyTpl.mag || 0,
+      spd: enemyTpl.spd,
+      range: enemyTpl.range || 1,
+      moveRange: enemyTpl.moveRange || 4,
+      powerWeight: enemyTpl.powerWeight || 0,
+      isBossMonster: Boolean(enemyTpl.isBossMonster),
+      skillType: null,
+      skillName: null,
+      skillDesc: null,
+      requiredHeroLevel: tier * 10,
+    };
+  }
+  return null;
 }
 

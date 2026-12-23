@@ -62,7 +62,7 @@ export const UNIT_SPRITE_ID_MAP = {
 };
 
 /**
- * Целевая высота PNG-спрайта относительно drawSize (слуги одного роста с героями).
+ * Целевая высота PNG-спрайта относительно drawSize (существа одного роста с героями).
  */
 export const SPRITE_TARGET_HEIGHT_SCALE = {
   warrior: 1.08,
@@ -2895,6 +2895,9 @@ export function resolveUnitSpriteKey(unit) {
     if (unit.supportTypeId && UNIT_SPRITE_ID_MAP[unit.supportTypeId]) {
       return UNIT_SPRITE_ID_MAP[unit.supportTypeId];
     }
+    if (unit.enemyTypeId && UNIT_SPRITE_ID_MAP[unit.enemyTypeId]) {
+      return UNIT_SPRITE_ID_MAP[unit.enemyTypeId];
+    }
     return unit.skillType === 'debuff_enemy' ? 'support_debuff' : 'support_buff';
   }
 
@@ -3151,9 +3154,9 @@ export function drawHeroPortraitSprite(canvas, hero) {
 }
 
 /**
- * Карточка портрета слуги/существа с авто-перерисовкой после загрузки спрайта.
+ * Карточка портрета существа с авто-перерисовкой после загрузки спрайта.
  */
-export function drawSupportPortraitSprite(canvas, typeId, accentColor = '#6ec495') {
+export function drawSupportPortraitSprite(canvas, typeId, accentColor = '#6ec495', enemyTypeId = null) {
   if (!canvas || !typeId) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -3177,6 +3180,7 @@ export function drawSupportPortraitSprite(canvas, typeId, accentColor = '#6ec495
     id: `sup_port_${typeId}`,
     unitKind: 'support',
     supportTypeId: typeId,
+    enemyTypeId: enemyTypeId || null,
     role: 'support',
     team: 'ally',
     color: accentColor,
@@ -3193,7 +3197,7 @@ export function drawSupportPortraitSprite(canvas, typeId, accentColor = '#6ec495
   if (entry && entry.status === 'loading') {
     pendingPortraits.set(canvas, {
       spriteKey,
-      redraw: () => drawSupportPortraitSprite(canvas, typeId, accentColor),
+      redraw: () => drawSupportPortraitSprite(canvas, typeId, accentColor, enemyTypeId),
     });
   } else {
     pendingPortraits.delete(canvas);

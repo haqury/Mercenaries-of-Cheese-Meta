@@ -1,10 +1,11 @@
 import {
-  ALL_SUPPORT_TYPE_IDS,
+  ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
   BELT_SIZE,
+  CREATURE_SPEC_CATALOG,
   INVESTABLE_STATS,
   MAX_ACTIVE_SQUAD,
-  SUPPORT_UNIT_TYPES,
+  getCreatureTemplate,
 } from './logic/constants.js';
 import {
   getHeroUnlockedSpells,
@@ -332,7 +333,7 @@ export function getHeroWeaponAttackMode(hero) {
 
 export function createEmptyCreatureReserve() {
   const res = {};
-  for (const id of ALL_SUPPORT_TYPE_IDS) res[id] = 0;
+  for (const id of ALL_CREATURE_SPEC_IDS) res[id] = 0;
   return res;
 }
 
@@ -358,7 +359,7 @@ export function migrateSaveState(save) {
   if (!save.creatureReserve || typeof save.creatureReserve !== 'object') {
     save.creatureReserve = createEmptyCreatureReserve();
   } else {
-    for (const id of ALL_SUPPORT_TYPE_IDS) {
+    for (const id of ALL_CREATURE_SPEC_IDS) {
       save.creatureReserve[id] = Math.max(0, Math.floor(Number(save.creatureReserve[id] || 0)));
     }
   }
@@ -568,7 +569,7 @@ export function getHeroSpecSlots(heroes) {
     let hadAny = false;
     for (const [unitTypeId, rawRank] of Object.entries(specs)) {
       const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
-      if (rank > 0 && SUPPORT_UNIT_TYPES[unitTypeId]) {
+      if (rank > 0 && CREATURE_SPEC_CATALOG[unitTypeId]) {
         hadAny = true;
         bonus[unitTypeId] = (bonus[unitTypeId] || 0) + rank;
         totalBonusSlots += rank;
@@ -578,19 +579,21 @@ export function getHeroSpecSlots(heroes) {
     }
     if (!hadAny && h.perks.creatureSpec?.rank > 0 && h.perks.creatureSpec.unitTypeId) {
       const uid = h.perks.creatureSpec.unitTypeId;
-      const rank = h.perks.creatureSpec.rank;
-      bonus[uid] = (bonus[uid] || 0) + rank;
-      totalBonusSlots += rank;
-      if (!unlockedBy[uid]) unlockedBy[uid] = [];
-      unlockedBy[uid].push({ heroId: h.id, name: h.name, rank });
+      if (CREATURE_SPEC_CATALOG[uid]) {
+        const rank = h.perks.creatureSpec.rank;
+        bonus[uid] = (bonus[uid] || 0) + rank;
+        totalBonusSlots += rank;
+        if (!unlockedBy[uid]) unlockedBy[uid] = [];
+        unlockedBy[uid].push({ heroId: h.id, name: h.name, rank });
+      }
     }
   }
   return { byType: bonus, unlockedBy, totalBonusSlots };
 }
 
 export function buyReserveCreature(save, unitTypeId) {
-  const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
-  if (!tpl) return { ok: false, reason: 'Этот вид существ ещё нельзя нанять в таверне.' };
+  const tpl = getCreatureTemplate(unitTypeId);
+  if (!tpl) return { ok: false, reason: 'Неизвестный вид существа.' };
   const specs = getHeroSpecSlots(save.heroes);
   if (!specs.byType[unitTypeId] || specs.byType[unitTypeId] <= 0) {
     return { ok: false, reason: 'Нужен герой с перком «Специализация по существам» для этого вида.' };
@@ -616,7 +619,7 @@ export function resolveStartingSpecUnits(heroes, reserve, consume = false, maxUn
     normalizeHeroPerks(h);
     for (const [uid, rawRank] of Object.entries(h.perks?.creatureSpecs || {})) {
       const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
-      if (rank > 0 && SUPPORT_UNIT_TYPES[uid]) {
+      if (rank > 0 && CREATURE_SPEC_CATALOG[uid]) {
         rankByType[uid] = Math.max(rankByType[uid] || 0, rank);
       }
     }
@@ -643,7 +646,7 @@ export function resolveStartingSpecUnits(heroes, reserve, consume = false, maxUn
 }
 
 /**
- * Возвращает суммарное число занятых ячеек активного отряда (герои + стеки слуг).
+ * Возвращает суммарное число занятых ячеек активного отряда (герои + стеки существ).
  */
 export function getActiveSquadSlotCount(save) {
   if (!save) return 0;
@@ -653,8 +656,8 @@ export function getActiveSquadSlotCount(save) {
 }
 
 /**
- * Приводит выбранных в отряд слуг к доступному резерву, сумме специализаций героев отряда
- * и общему лимиту 7 ячеек отряда (герои + стеки слуг).
+ * Приводит выбранных в отряд существ к доступному резерву, сумме специализаций героев отряда
+ * и общему лимиту 7 ячеек отряда (герои + стеки существ).
  */
 export function clampActiveServants(save) {
   if (!save) return {};
@@ -667,7 +670,7 @@ export function clampActiveServants(save) {
   const maxServantStacks = Math.max(0, MAX_ACTIVE_SQUAD - activeHeroes.length);
   const cleaned = {};
   let stackCount = 0;
-  for (const id of ALL_SUPPORT_TYPE_IDS) {
+  for (const id of ALL_CREATURE_SPEC_IDS) {
     if (stackCount >= maxServantStacks) break;
     const want = Math.max(0, Math.floor(Number(save.activeServants[id] || 0)));
     const owned = Math.max(0, Math.floor(Number(reserve[id] || 0)));
@@ -683,7 +686,7 @@ export function clampActiveServants(save) {
 }
 
 /**
- * Формирует отряд слуг в формате стеков HoMM3 (по 1 стеку на каждый выбранный вид)
+ * Формирует отряд существ в формате стеков HoMM3 (по 1 стеку на каждый выбранный вид)
  * на основе суммы специализаций героев активного отряда.
  */
 export function resolveSelectedServantStacks(activeHeroes, reserve, activeServants) {
@@ -693,14 +696,14 @@ export function resolveSelectedServantStacks(activeHeroes, reserve, activeServan
     normalizeHeroPerks(h);
     for (const [uid, rawRank] of Object.entries(h.perks?.creatureSpecs || {})) {
       const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
-      if (rank > 0 && SUPPORT_UNIT_TYPES[uid]) {
+      if (rank > 0 && CREATURE_SPEC_CATALOG[uid]) {
         rankByType[uid] = Math.max(rankByType[uid] || 0, rank);
       }
     }
   }
   const maxServantStacks = Math.max(0, MAX_ACTIVE_SQUAD - (activeHeroes || []).length);
   const stacks = [];
-  for (const typeId of ALL_SUPPORT_TYPE_IDS) {
+  for (const typeId of ALL_CREATURE_SPEC_IDS) {
     if (stacks.length >= maxServantStacks) break;
     const cap = Math.max(0, Math.floor(Number(slots.byType[typeId] || 0)));
     const owned = Math.max(0, Math.floor(Number(reserve?.[typeId] || 0)));

@@ -497,13 +497,32 @@ export function getAbilityRequirement(hero, branchId) {
   return { allowed: true, requiredLevel: 1, tierRank: 1 };
 }
 
+export function getPerkUpgradeCost(hero, branchId) {
+  if (!branchId) return 1;
+  if (branchId.startsWith('spec:')) {
+    const key = branchId.slice(5);
+    const meta = getCreatureSpecMeta(key);
+    const curRank = Math.max(0, Math.floor(Number(hero?.perks?.creatureSpecs?.[key] || 0)));
+    const baseCost = Math.max(1, Math.floor(Number(meta?.creatureLevel || 1)));
+    return baseCost + curRank;
+  }
+  if (branchId === 'creatureSpec') {
+    const uid = hero?.perks?.creatureSpec?.unitTypeId || 'banner_guard';
+    return getPerkUpgradeCost(hero, `spec:${uid}`);
+  }
+  return 1;
+}
+
 /**
  * Прокачивает конкретный пункт развития (как старые ветки, так и отдельные
  * заклинания, ауры, удары, выстрелы и специализации через 'category:subId').
  */
 export function investPerkPoint(hero, branchId) {
   normalizeHeroPerks(hero);
-  if (hero.perkPoints <= 0) return { ok: false, reason: 'Нет свободных очков развития.' };
+  const cost = getPerkUpgradeCost(hero, branchId);
+  if (hero.perkPoints < cost) {
+    return { ok: false, reason: `Недостаточно очков развития (нужно ${cost}, есть ${hero.perkPoints || 0}).` };
+  }
 
   const req = getAbilityRequirement(hero, branchId);
   if (!req.allowed) {
@@ -572,8 +591,8 @@ export function investPerkPoint(hero, branchId) {
   }
 
   syncLegacyPerkFields(hero.perks);
-  hero.perkPoints -= 1;
-  return { ok: true };
+  hero.perkPoints -= cost;
+  return { ok: true, cost };
 }
 
 /**
@@ -583,7 +602,7 @@ export function grantStartingAbility(hero, abilityId) {
   normalizeHeroPerks(hero);
   if (!abilityId) return false;
   const saved = hero.perkPoints;
-  hero.perkPoints = 1;
+  hero.perkPoints = Math.max(1, getPerkUpgradeCost(hero, abilityId));
   const res = investPerkPoint(hero, abilityId);
   hero.perkPoints = saved;
   return res.ok;
@@ -893,7 +912,7 @@ export function calcTavernCastlePostYield(heroes) {
 
 /**
  * Бонус специализации по существу от ОДНОГО героя, растущий с уровнем героя.
- * - Для слуг: +6% + 2%×ур.героя к ОЗ/АТК/ЗАЩ за ранг; +2% + 0.5%×ур.героя к силе умения за ранг.
+ * - Для союзных существ: +6% + 2%×ур.героя к ОЗ/АТК/ЗАЩ за ранг; +2% + 0.5%×ур.героя к силе умения за ранг.
  * - Для бродячих врагов: +6% + 1%×ур.героя исходящего урона и -4% - 0.8%×ур.героя получаемого урона за ранг.
  */
 export function getHeroSpecBonus(hero, unitTypeId) {

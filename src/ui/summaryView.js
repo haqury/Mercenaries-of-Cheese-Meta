@@ -1,4 +1,4 @@
-import { SUPPORT_UNIT_TYPES } from '../logic/constants.js';
+import { getCreatureTemplate } from '../logic/constants.js';
 import { formatItemStats } from '../logic/items.js';
 import { esc } from './dom.js';
 
@@ -26,7 +26,7 @@ export function renderSummaryView(container, app, actions) {
     postBonus && postBonus.creatures
       ? Object.entries(postBonus.creatures)
           .filter(([, count]) => count > 0)
-          .map(([id, count]) => `${SUPPORT_UNIT_TYPES[id]?.name || id} +${count}`)
+          .map(([id, count]) => `${getCreatureTemplate(id)?.name || id} +${count}`)
           .join(', ')
       : '';
 

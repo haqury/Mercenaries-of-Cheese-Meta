@@ -4,8 +4,8 @@ import {
   HEX_ROWS,
   MAX_EXPEDITION_UNITS,
   ROLES,
-  SUPPORT_UNIT_TYPES,
   getCreatureSpecKeyForEnemy,
+  getCreatureTemplate,
 } from './constants.js';
 import {
   applyHeroXp,
@@ -127,7 +127,8 @@ export function getAliveStackCount(unit) {
 }
 
 function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
-  const tpl = SUPPORT_UNIT_TYPES[sup.typeId];
+  const tpl = getCreatureTemplate(sup.typeId);
+  if (!tpl) return null;
   const bestSpec = getSquadBestCreatureSpec(squadHeroes, sup.typeId);
   const specRank = bestSpec.rank > 0 ? bestSpec.rank : 0;
   const specStatPct = bestSpec.rank > 0 ? bestSpec.statPct : 0;
@@ -140,6 +141,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     id: makeId('u'),
     sourceHeroId: null,
     supportTypeId: tpl.id,
+    enemyTypeId: tpl.enemyTypeId || null,
     specRank,
     specStatPct,
     specSkillBonus,
@@ -149,13 +151,13 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     stackCount: count,
     initialStackCount: count,
     name: tpl.name,
-    short: tpl.name.slice(0, 3).toUpperCase(),
+    short: tpl.short || tpl.name.slice(0, 3).toUpperCase(),
     role: 'support',
-    roleName: 'Слуга',
+    roleName: 'Существо',
     unitKind: 'support',
     team,
     color: tpl.color,
-    level: 1 + specRank,
+    level: Math.max(1, tpl.tier || 1) + specRank,
     perks: null,
     q,
     r,
@@ -163,12 +165,12 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     maxHp,
     atk: Math.round(tpl.atk * specMult),
     def: Math.round(tpl.def * specMult),
-    mag: 8,
+    mag: tpl.mag || 8,
     spd: tpl.spd,
     healBonus: 0,
     range: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 1,
     skillRange: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 7,
-    rangedRange: tpl.skillType === 'ranged_volley' ? 24 : 1,
+    rangedRange: tpl.skillType === 'ranged_volley' ? 24 : (tpl.range > 1 ? tpl.range : 1),
     moveRange: tpl.moveRange,
     skillType: tpl.skillType,
     skillName: tpl.skillName,
@@ -292,7 +294,7 @@ export function getEffectiveStats(unit, battle = null) {
 
   if (unit.defending) defMult += 0.35;
 
-  // Слуги и бродячие враги работают как стеки HoMM3: сила атаки масштабируется числом живых существ
+  // Существа работают как стеки HoMM3: сила атаки масштабируется числом живых бойцов
   const isStackedUnit = (unit.unitKind === 'support' || unit.isStack) && unit.unitHp > 0;
   const stackMult = isStackedUnit ? Math.max(1, getAliveStackCount(unit)) : 1;
 
@@ -393,12 +395,14 @@ export function createBattleState(config) {
   };
 
   const spawnAllySupport = (s, slotIdx) => {
-    const tpl = SUPPORT_UNIT_TYPES[s.typeId];
-    const isRanged = tpl?.skillType === 'ranged_volley' || (tpl?.range || 1) > 1;
+    const tpl = getCreatureTemplate(s.typeId);
+    if (!tpl) return;
+    const isRanged = tpl.skillType === 'ranged_volley' || (tpl.range || 1) > 1;
     const preferredCols = isRanged ? [0, 1, 2] : [1, 0, 2];
     const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
     const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2, 3]);
     const u = createSupportUnit(s, pos.q, pos.r, heroList);
+    if (!u) return;
     u.slotIdx = slotIdx;
     units.push(u);
   };
@@ -435,7 +439,7 @@ export function createBattleState(config) {
     }
   }
 
-  // Размещаем оставшихся героев и слуг, если slotOrder не был передан или был неполным
+  // Размещаем оставшихся героев и существ, если slotOrder не был передан или был неполным
   let nextFreeSlot = 0;
   const takeFreeSlot = () => {
     while (nextFreeSlot < MAX_EXPEDITION_UNITS && typeof slotOrder?.[nextFreeSlot] === 'string') {
@@ -480,15 +484,16 @@ export function createBattleState(config) {
     });
     const rivalSupports = Array.isArray(config.rival.supportUnits) ? config.rival.supportUnits : [];
     rivalSupports.slice(0, Math.max(0, MAX_EXPEDITION_UNITS - rivalHeroes.length)).forEach((s, i) => {
-      if (!s || !SUPPORT_UNIT_TYPES[s.typeId]) return;
-      const tpl = SUPPORT_UNIT_TYPES[s.typeId];
-      const isRanged = tpl?.skillType === 'ranged_volley' || (tpl?.range || 1) > 1;
+      const tpl = s ? getCreatureTemplate(s.typeId) : null;
+      if (!tpl) return;
+      const isRanged = tpl.skillType === 'ranged_volley' || (tpl.range || 1) > 1;
       const preferredCols = isRanged
         ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
         : [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3];
       const rowOrder = [enemyRows[(rivalHeroes.length + i) % enemyRows.length], ...enemyRows];
       const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
-      units.push(createSupportUnit(s, pos.q, pos.r, rivalHeroes, 'enemy'));
+      const u = createSupportUnit(s, pos.q, pos.r, rivalHeroes, 'enemy');
+      if (u) units.push(u);
     });
   } else if (config.enemyGroup) {
     const rows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
@@ -1715,8 +1720,8 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
     }
     battle.activeCombatSkillId = null;
   } else if (unit.unitKind === 'support') {
-    const tpl = SUPPORT_UNIT_TYPES[unit.supportTypeId];
-    if (tpl.skillType === 'passive_aura') return false;
+    const tpl = getCreatureTemplate(unit.supportTypeId);
+    if (!tpl || !tpl.skillType || tpl.skillType === 'passive_aura') return false;
     const specBonus = typeof unit.specSkillBonus === 'number' ? unit.specSkillBonus : (unit.specRank || 0) * 0.04;
     if (tpl.skillType === 'ranged_volley') {
       battle.events.push({

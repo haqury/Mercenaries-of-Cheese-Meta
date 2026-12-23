@@ -1,6 +1,5 @@
 import {
   ALL_CREATURE_SPEC_IDS,
-  ALL_SUPPORT_TYPE_IDS,
   BASE_HIRE_PRICE,
   BASE_SLOT_PRICE,
   CREATURE_SPEC_CATALOG,
@@ -15,7 +14,7 @@ import {
   MONSTER_TARGET_IDS,
   ROLES,
   SHOP_REFRESH_PRICE,
-  SUPPORT_UNIT_TYPES,
+  getCreatureTemplate,
 } from '../logic/constants.js';
 import {
   calcHeroPower,
@@ -79,15 +78,15 @@ function renderZoneModalContent(zoneId, app) {
           : 'Выбраться';
     const deploySummary =
       servantStacks.length > 0
-        ? servantStacks.map((s) => `${SUPPORT_UNIT_TYPES[s.typeId]?.name || s.typeId} ×${s.count}`).join(', ')
-        : 'Нет слуг в отряде';
+        ? servantStacks.map((s) => `${getCreatureTemplate(s.typeId)?.name || s.typeId} ×${s.count}`).join(', ')
+        : 'Нет существ в отряде';
     return {
       title: 'Тактический стол с картой',
       body: `
         <div class="zone-stats-grid tabular">
           <div class="zone-stat-box"><span>Герои</span><strong class="gold">${activeHeroes.length}/${MAX_ACTIVE_SQUAD}</strong></div>
           <div class="zone-stat-box"><span>Сила героев</span><strong class="soft">${squadPower.total}</strong></div>
-          <div class="zone-stat-box"><span>Слуги (HoMM3)</span><strong class="emerald">${servantStacks.length} стек. (${totalServantCount})</strong></div>
+          <div class="zone-stat-box"><span>Существа</span><strong class="emerald">${servantStacks.length} стек. (${totalServantCount})</strong></div>
         </div>
         <div class="map-size-picker">
           <div class="map-size-label">Размер карты (стандарт HoMM3): <strong class="gold">${esc(selectedSize.label)}</strong></div>
@@ -171,7 +170,7 @@ function renderZoneModalContent(zoneId, app) {
           }
         </div>
         <div class="muted" style="font-size:12px;">
-          Слуги в походе: ${esc(deploySummary)}
+          Существа в походе: ${esc(deploySummary)}
         </div>
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
@@ -239,7 +238,7 @@ function renderZoneModalContent(zoneId, app) {
               <span class="mono gold">×${entry.count}</span>
             </div>
             <div class="inn-slot-sub">
-              <span class="muted">Слуга</span>
+              <span class="muted">Существо · ур.${tpl.tier || 1}</span>
               <span class="muted tabular">ОЗ ${entry.unit.hp}</span>
             </div>
           </div>
@@ -298,8 +297,9 @@ function renderZoneModalContent(zoneId, app) {
         `
         : `
           <div class="inn-list scroll-y">
-            ${ALL_SUPPORT_TYPE_IDS.map((typeId) => {
-              const tpl = SUPPORT_UNIT_TYPES[typeId];
+            ${ALL_CREATURE_SPEC_IDS.map((typeId) => {
+              const tpl = getCreatureTemplate(typeId);
+              if (!tpl) return '';
               const owned = save.creatureReserve?.[typeId] || 0;
               const cap = specSlots.byType[typeId] || 0;
               const chosen = Math.min(save.activeServants?.[typeId] || 0, owned, cap);
@@ -311,7 +311,7 @@ function renderZoneModalContent(zoneId, app) {
                   <canvas class="inn-slot-canvas" width="42" height="50" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;"></canvas>
                   <div class="inn-slot-info" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;">
                     <div class="inn-slot-top">
-                      <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
+                      <strong style="color:${esc(tpl.color)};">${esc(tpl.name)} <span class="gold" style="font-weight:500;font-size:10.5px;">ур.${tpl.tier}</span></strong>
                       <span class="muted tabular" style="font-size:11px;">рез. ${owned} · лим. ${cap}</span>
                     </div>
                     <div class="muted" style="font-size:10.5px;">
@@ -373,115 +373,72 @@ function renderZoneModalContent(zoneId, app) {
   }
 
   if (zoneId === 'recruiter') {
-    const wanderingSpecs = ALL_CREATURE_SPEC_IDS
-      .map((id) => CREATURE_SPEC_CATALOG[id])
-      .filter((m) => m && m.kind === 'wandering')
-      .sort((a, b) => a.creatureLevel - b.creatureLevel || a.name.localeCompare(b.name, 'ru'));
+    const orderedIds = [...ALL_CREATURE_SPEC_IDS].sort((a, b) => {
+      const ta = getCreatureTemplate(a);
+      const tb = getCreatureTemplate(b);
+      const tierDiff = (ta?.tier || 1) - (tb?.tier || 1);
+      if (tierDiff !== 0) return tierDiff;
+      return (ta?.name || a).localeCompare(tb?.name || b, 'ru');
+    });
 
-    const specSourcesAll = {};
-    for (const h of save.heroes || []) {
-      const specs = h.perks?.creatureSpecs || {};
-      for (const [sid, rawRank] of Object.entries(specs)) {
-        const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
-        if (rank > 0) {
-          if (!specSourcesAll[sid]) specSourcesAll[sid] = [];
-          specSourcesAll[sid].push({ name: h.name, rank });
-        }
-      }
-    }
-
-    const supportRowsHtml = ALL_SUPPORT_TYPE_IDS.map((typeId) => {
-      const tpl = SUPPORT_UNIT_TYPES[typeId];
-      const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
-      const unlocked = unlockedList.length > 0;
-      const totalSlots = specSlots.byType[typeId] || 0;
-      const owned = save.creatureReserve?.[typeId] || 0;
-      const price = Math.round(tpl.cost * 1.15);
-      const canBuy = unlocked && save.metaGold >= price;
-      return `
-        <div class="zone-item-row ${unlocked ? '' : 'locked'}">
-          <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
-              <span class="muted" style="font-size:11px;">${esc(tpl.role)}</span>
-              <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит отряда: ${totalSlots}</span>
-            </div>
-            <div class="soft tabular" style="font-size:11px;margin-top:2px;">
-              ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
-            </div>
-            <div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>
-            <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
+    const creatureRowsHtml = orderedIds
+      .map((typeId) => {
+        const tpl = getCreatureTemplate(typeId);
+        if (!tpl) return '';
+        const meta = CREATURE_SPEC_CATALOG[typeId];
+        const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
+        const unlocked = unlockedList.length > 0;
+        const totalSlots = specSlots.byType[typeId] || 0;
+        const owned = save.creatureReserve?.[typeId] || 0;
+        const price = Math.round(tpl.cost * 1.15);
+        const canBuy = unlocked && save.metaGold >= price;
+        const reqHeroLv = tpl.requiredHeroLevel || meta?.requiredHeroLevel || 1;
+        const roleNote = tpl.isBossMonster ? 'Чудище 7+ ур.' : tpl.role;
+        return `
+          <div class="zone-item-row ${unlocked ? '' : 'locked'}">
+            <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
+                <span class="gold tabular" style="font-size:11px;">Ур. ${tpl.tier}</span>
+                <span class="muted" style="font-size:11px;">${esc(roleNote)}</span>
+                <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит: ${totalSlots}</span>
+              </div>
+              <div class="soft tabular" style="font-size:11px;margin-top:2px;">
+                ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def}${tpl.mag > 0 ? ` · МАГ ${tpl.mag}` : ''} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
+              </div>
               ${
-                unlocked
-                  ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
-                  : 'Закрыто: прокачайте «Специализацию по существам» на этот вид'
+                tpl.skillName
+                  ? `<div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>`
+                  : ''
               }
+              <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
+                ${
+                  unlocked
+                    ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
+                    : `Закрыто: прокачайте «Специализацию» (1-й ранг: ${tpl.tier} оч., далее +1 за ранг${reqHeroLv > 1 ? ` · с ${reqHeroLv} ур. героя` : ''})`
+                }
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
+              <button type="button" class="btn-sm" data-inspect-servant="${esc(typeId)}">Статы</button>
+              <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
+                Нанять (${price} зол.)
+              </button>
             </div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
-            <button type="button" class="btn-sm" data-inspect-servant="${esc(typeId)}">Статы</button>
-            <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
-              Нанять (${price} зол.)
-            </button>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    const wanderingRowsHtml = wanderingSpecs.map((meta) => {
-      const tpl = ENEMY_TEMPLATES[meta.enemyTypeId];
-      if (!tpl) return '';
-      const specList = specSourcesAll[meta.id] || [];
-      const hasSpec = specList.length > 0;
-      const roleNote = tpl.isBossMonster ? 'Чудище 7+ ур.' : meta.role;
-      return `
-        <div class="zone-item-row ${hasSpec ? '' : 'locked'}">
-          <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(meta.id)}" data-inspect-servant="${esc(meta.id)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
-          <div style="min-width:0;flex:1;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
-              <span class="gold tabular" style="font-size:11px;">Ур. ${tpl.tier}</span>
-              <span class="muted" style="font-size:11px;">${esc(roleNote)}</span>
-            </div>
-            <div class="soft tabular" style="font-size:11px;margin-top:2px;">
-              ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def}${tpl.mag > 0 ? ` · МАГ ${tpl.mag}` : ''} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
-            </div>
-            <div style="font-size:11px;margin-top:2px;" class="${hasSpec ? 'soft' : 'crimson'}">
-              ${
-                hasSpec
-                  ? `Специализация: ${specList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')} · найм в таверне пока недоступен`
-                  : `Закрыто: нужна специализация (доступна с ${meta.requiredHeroLevel} ур. героя)`
-              }
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
-            <button type="button" class="btn-sm" data-inspect-servant="${esc(meta.id)}">Статы</button>
-            <button type="button" class="btn-sm" disabled>
-              ${hasSpec ? 'Недоступно' : `Нужен ур. ${meta.requiredHeroLevel}+`}
-            </button>
-          </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      })
+      .join('');
 
     return {
-      title: 'Вербовщик слуг (справочник и резерв)',
+      title: 'Вербовщик существ (справочник и резерв)',
       body: `
         <div class="muted" style="font-size:12px;">
-          Покупка открывается только для существ с изученным перком <strong>«Специализация по существам»</strong>. Посмотреть характеристики можно у всех существующих юнитов, включая существ высоких уровней.
+          Покупка любого существа открывается только после изучения перка <strong>«Специализация по существам»</strong> (цена ранга = уровень существа + текущий ранг). Посмотреть характеристики можно у всех юнитов.
         </div>
         <div class="zone-list scroll-y">
-          <div class="zone-subhead" style="margin-top:2px;">
-            <strong>Слуги таверны</strong>
-            <span class="muted tabular" style="font-size:11px;">специализация с 1 ур. героя</span>
-          </div>
-          ${supportRowsHtml}
-          <div class="zone-subhead" style="margin-top:10px;">
-            <strong>Существа и чудища высоких уровней</strong>
-            <span class="muted tabular" style="font-size:11px;">специализация с ур. существа × 10</span>
-          </div>
-          ${wanderingRowsHtml}
+          ${creatureRowsHtml}
         </div>
         <div class="modal-actions" style="justify-content:space-between;align-items:center;">
           <span class="tabular soft" style="font-size:12px;">Золото: <strong class="gold">${save.metaGold}</strong></span>
@@ -762,44 +719,45 @@ export function renderTavernView(container, app, actions) {
   const openZone = app.tavernZoneModal || null;
   const modalMeta = openZone ? renderZoneModalContent(openZone, app) : null;
   const inspectedServantId = app.inspectedTavernServant || null;
+  const inspectedTpl = inspectedServantId ? getCreatureTemplate(inspectedServantId) : null;
   const inspectedMeta = inspectedServantId ? CREATURE_SPEC_CATALOG[inspectedServantId] || null : null;
-  const inspectedSupportTpl = inspectedServantId ? SUPPORT_UNIT_TYPES[inspectedServantId] || null : null;
-  const inspectedEnemyTpl =
-    inspectedMeta?.kind === 'wandering' ? ENEMY_TEMPLATES[inspectedMeta.enemyTypeId] || null : null;
   const inspectedServantEntry = inspectedServantId
     ? squadEntries.find((e) => e.kind === 'servant' && e.typeId === inspectedServantId) || null
     : null;
 
-  const servantModalHtml = inspectedSupportTpl
+  const servantModalHtml = inspectedTpl
     ? (() => {
         const specSlots = getHeroSpecSlots(activeHeroes);
         const allSpecSlots = getHeroSpecSlots(save.heroes);
-        const typeId = inspectedSupportTpl.id;
+        const typeId = inspectedTpl.id;
         const owned = inspectedServantEntry ? inspectedServantEntry.owned : (save.creatureReserve?.[typeId] || 0);
         const specCap = inspectedServantEntry ? inspectedServantEntry.specCap : (specSlots.byType[typeId] || 0);
         const count = inspectedServantEntry ? inspectedServantEntry.count : 0;
         const maxTake = Math.min(owned, specCap);
-        const unitHp = inspectedServantEntry ? inspectedServantEntry.unit.unitHp : inspectedSupportTpl.hp;
-        const stackHp = inspectedServantEntry ? inspectedServantEntry.unit.hp : inspectedSupportTpl.hp;
-        const stackMaxHp = inspectedServantEntry ? inspectedServantEntry.unit.maxHp : inspectedSupportTpl.hp;
-        const unitAtk = inspectedServantEntry ? inspectedServantEntry.unit.atk : inspectedSupportTpl.atk;
-        const unitDef = inspectedServantEntry ? inspectedServantEntry.unit.def : inspectedSupportTpl.def;
-        const unitSpd = inspectedServantEntry ? inspectedServantEntry.unit.spd : inspectedSupportTpl.spd;
-        const unitMove = inspectedServantEntry ? inspectedServantEntry.unit.moveRange : inspectedSupportTpl.moveRange;
-        const unitRange = inspectedServantEntry ? inspectedServantEntry.unit.range : inspectedSupportTpl.range;
-        const price = Math.round(inspectedSupportTpl.cost * 1.15);
+        const unitHp = inspectedServantEntry ? inspectedServantEntry.unit.unitHp : inspectedTpl.hp;
+        const stackHp = inspectedServantEntry ? inspectedServantEntry.unit.hp : inspectedTpl.hp;
+        const stackMaxHp = inspectedServantEntry ? inspectedServantEntry.unit.maxHp : inspectedTpl.hp;
+        const unitAtk = inspectedServantEntry ? inspectedServantEntry.unit.atk : inspectedTpl.atk;
+        const unitDef = inspectedServantEntry ? inspectedServantEntry.unit.def : inspectedTpl.def;
+        const unitMag = inspectedServantEntry ? (inspectedServantEntry.unit.mag ?? inspectedTpl.mag ?? 0) : (inspectedTpl.mag || 0);
+        const unitSpd = inspectedServantEntry ? inspectedServantEntry.unit.spd : inspectedTpl.spd;
+        const unitMove = inspectedServantEntry ? inspectedServantEntry.unit.moveRange : inspectedTpl.moveRange;
+        const unitRange = inspectedServantEntry ? inspectedServantEntry.unit.range : inspectedTpl.range;
+        const price = Math.round(inspectedTpl.cost * 1.15);
         const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
         const unlocked = unlockedList.length > 0;
         const canBuy = unlocked && save.metaGold >= price;
         const sources = specSlots.unlockedBy[typeId] || [];
+        const reqHeroLv = inspectedTpl.requiredHeroLevel || inspectedMeta?.requiredHeroLevel || 1;
+        const roleLabel = inspectedTpl.isBossMonster ? 'Чудище 7+ ур. (босс вылазки)' : inspectedTpl.role;
         return `
           <div class="modal-backdrop tavern-zone-backdrop" data-action="close-servant-bg">
-            <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(inspectedSupportTpl.name)}">
+            <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(inspectedTpl.name)}">
               <div class="hire-modal-head">
-                <h3 class="modal-title" style="color:${esc(inspectedSupportTpl.color)};">${esc(inspectedSupportTpl.name)}${count > 0 ? ` <span class="gold mono">×${count}</span>` : ''}</h3>
+                <h3 class="modal-title" style="color:${esc(inspectedTpl.color)};">${esc(inspectedTpl.name)} <span class="gold mono">Ур. ${inspectedTpl.tier}</span>${count > 0 ? ` <span class="gold mono">×${count}</span>` : ''}</h3>
                 <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
               </div>
-              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(inspectedSupportTpl.role)} · Уровень существа: 1</div>
+              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)} · 1-й ранг спец.: ${inspectedTpl.tier} оч.${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}</div>
               <div class="servant-info-body">
                 <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(typeId)}"></canvas>
                 <div class="servant-info-stats tabular">
@@ -815,21 +773,25 @@ export function renderTavernView(container, app, actions) {
                         <div><span class="muted">Атака (база):</span> <strong class="gold">${unitAtk}</strong></div>
                       `
                   }
-                  <div><span class="muted">Защита:</span> <strong>${unitDef}</strong> · <span class="muted">Скорость:</span> <strong>${unitSpd}</strong></div>
+                  <div><span class="muted">Защита:</span> <strong>${unitDef}</strong>${unitMag > 0 ? ` · <span class="muted">Магия:</span> <strong>${unitMag}</strong>` : ''} · <span class="muted">Скорость:</span> <strong>${unitSpd}</strong></div>
                   <div><span class="muted">Ход:</span> <strong>${unitMove} гекс.</strong> · <span class="muted">Дальность:</span> <strong>${unitRange} гекс.</strong></div>
                   <div><span class="muted">Цена найма:</span> <strong class="gold">${price} зол.</strong></div>
                 </div>
               </div>
-              <div class="soft" style="font-size:12px;">
-                <strong>${esc(inspectedSupportTpl.skillName)}:</strong> ${esc(inspectedSupportTpl.skillDesc)}
-              </div>
+              ${
+                inspectedTpl.skillName
+                  ? `<div class="soft" style="font-size:12px;">
+                       <strong>${esc(inspectedTpl.skillName)}:</strong> ${esc(inspectedTpl.skillDesc)}
+                     </div>`
+                  : ''
+              }
               <div class="${unlocked ? 'muted' : 'crimson'}" style="font-size:11px;">
                 ${
                   sources.length > 0
                     ? `Лимит в отряд дают: ${sources.map((s) => `${esc(s.name)} (+${s.rank})`).join(', ')}`
                     : unlocked
                       ? `Специализация изучена: ${unlockedList.map((s) => `${esc(s.name)} (ур. ${s.rank})`).join(', ')}`
-                      : 'Закрыто для найма: прокачайте «Специализацию по существам» на этот вид'
+                      : `Закрыто для найма: прокачайте «Специализацию по существам»${reqHeroLv > 1 ? ` (с ${reqHeroLv} ур. героя)` : ''}`
                 }
               </div>
               <div class="modal-actions" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -846,7 +808,7 @@ export function renderTavernView(container, app, actions) {
                       : ''
                   }
                   <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
-                    ${unlocked ? `Нанять (${price} зол.)` : 'Нужна специализация'}
+                    ${unlocked ? `Нанять (${price} зол.)` : reqHeroLv > 1 ? `Нужна спец. (${reqHeroLv}+ ур.)` : 'Нужна специализация'}
                   </button>
                 </div>
                 <button type="button" data-action="close-servant">Закрыть</button>
@@ -855,51 +817,7 @@ export function renderTavernView(container, app, actions) {
           </div>
         `;
       })()
-    : inspectedEnemyTpl && inspectedMeta
-      ? (() => {
-          const specOwners = [];
-          for (const h of save.heroes || []) {
-            const rank = Math.max(0, Math.floor(Number(h.perks?.creatureSpecs?.[inspectedMeta.id] || 0)));
-            if (rank > 0) specOwners.push({ name: h.name, rank });
-          }
-          const roleLabel = inspectedEnemyTpl.isBossMonster ? 'Чудище 7+ ур. (босс вылазки)' : inspectedMeta.role;
-          return `
-            <div class="modal-backdrop tavern-zone-backdrop" data-action="close-servant-bg">
-              <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(inspectedEnemyTpl.name)}">
-                <div class="hire-modal-head">
-                  <h3 class="modal-title" style="color:${esc(inspectedEnemyTpl.color)};">${esc(inspectedEnemyTpl.name)} <span class="gold mono">Ур. ${inspectedEnemyTpl.tier}</span></h3>
-                  <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
-                </div>
-                <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)}</div>
-                <div class="servant-info-body">
-                  <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(inspectedMeta.id)}"></canvas>
-                  <div class="servant-info-stats tabular">
-                    <div><span class="muted">Уровень существа:</span> <strong class="gold">${inspectedEnemyTpl.tier}</strong></div>
-                    <div><span class="muted">ОЗ (база):</span> <strong>${inspectedEnemyTpl.hp}</strong></div>
-                    <div><span class="muted">Атака (база):</span> <strong class="gold">${inspectedEnemyTpl.atk}</strong></div>
-                    <div><span class="muted">Защита:</span> <strong>${inspectedEnemyTpl.def}</strong> · <span class="muted">Магия:</span> <strong>${inspectedEnemyTpl.mag || 0}</strong></div>
-                    <div><span class="muted">Скорость:</span> <strong>${inspectedEnemyTpl.spd}</strong> · <span class="muted">Ход:</span> <strong>${inspectedEnemyTpl.moveRange} гекс.</strong></div>
-                    <div><span class="muted">Дальность:</span> <strong>${inspectedEnemyTpl.range} гекс.</strong> · <span class="muted">Вес силы:</span> <strong>${inspectedEnemyTpl.powerWeight || 0}</strong></div>
-                  </div>
-                </div>
-                <div class="${specOwners.length > 0 ? 'soft' : 'crimson'}" style="font-size:11.5px;">
-                  ${
-                    specOwners.length > 0
-                      ? `Специализация изучена: ${specOwners.map((s) => `${esc(s.name)} (ур. ${s.rank})`).join(', ')}. Найм этого существа в таверне пока недоступен.`
-                      : `Требуется перк «Специализация по существам» (открывается с ${inspectedMeta.requiredHeroLevel} уровня героя). Покупка без специализации недоступна.`
-                  }
-                </div>
-                <div class="modal-actions" style="justify-content:space-between;align-items:center;">
-                  <button type="button" class="btn-sm" disabled>
-                    ${specOwners.length > 0 ? 'Найм недоступен' : `Нужна спец. (${inspectedMeta.requiredHeroLevel}+ ур.)`}
-                  </button>
-                  <button type="button" data-action="close-servant">Закрыть</button>
-                </div>
-              </div>
-            </div>
-          `;
-        })()
-      : '';
+    : '';
 
   container.innerHTML = `
     <div class="tavern-scene-shell">
@@ -944,7 +862,7 @@ export function renderTavernView(container, app, actions) {
     </div>
   `;
 
-  // Рисуем мини-портреты героев и слуг внутри модалок трактирщика / карточки слуги
+  // Рисуем мини-портреты героев и существ внутри модалок трактирщика / карточки существа
   container.querySelectorAll('[data-inn-hero-canvas]').forEach((c) => {
     const heroId = c.getAttribute('data-inn-hero-canvas');
     const hero = save.heroes.find((h) => h.id === heroId);
@@ -954,37 +872,27 @@ export function renderTavernView(container, app, actions) {
     const typeId = c.getAttribute('data-inn-servant-canvas');
     const ctxMini = c.getContext('2d');
     if (!ctxMini) return;
-    const supportTpl = SUPPORT_UNIT_TYPES[typeId];
-    const meta = CREATURE_SPEC_CATALOG[typeId];
-    if (supportTpl) {
-      ctxMini.clearRect(0, 0, c.width, c.height);
-      const drawSize = Math.min(c.width, c.height) * 0.88;
-      drawUnitSprite(
-        ctxMini,
-        { id: `mini_${typeId}`, unitKind: 'support', supportTypeId: typeId, role: 'support', team: 'ally', color: supportTpl.color },
-        c.width / 2,
-        c.height - 4,
-        drawSize,
-        0,
-        { anchorFeet: true, skipShadow: true, facing: 1 }
-      );
-      return;
-    }
-    if (meta?.kind === 'wandering') {
-      const enemyTpl = ENEMY_TEMPLATES[meta.enemyTypeId];
-      if (!enemyTpl) return;
-      ctxMini.clearRect(0, 0, c.width, c.height);
-      const drawSize = Math.min(c.width, c.height) * 0.88;
-      drawUnitSprite(
-        ctxMini,
-        { id: `mini_${typeId}`, unitKind: 'enemy', enemyTypeId: meta.enemyTypeId, role: 'enemy', team: 'enemy', color: enemyTpl.color },
-        c.width / 2,
-        c.height - 4,
-        drawSize,
-        0,
-        { anchorFeet: true, skipShadow: true, facing: -1 }
-      );
-    }
+    const tpl = getCreatureTemplate(typeId);
+    if (!tpl) return;
+    ctxMini.clearRect(0, 0, c.width, c.height);
+    const drawSize = Math.min(c.width, c.height) * 0.88;
+    drawUnitSprite(
+      ctxMini,
+      {
+        id: `mini_${typeId}`,
+        unitKind: 'support',
+        supportTypeId: typeId,
+        enemyTypeId: tpl.enemyTypeId || null,
+        role: 'support',
+        team: 'ally',
+        color: tpl.color,
+      },
+      c.width / 2,
+      c.height - 4,
+      drawSize,
+      0,
+      { anchorFeet: true, skipShadow: true, facing: 1 }
+    );
   });
 
   // Привязка кнопок нижней панели и модальных окон
@@ -1093,14 +1001,14 @@ export function renderTavernView(container, app, actions) {
               class="tavern-hero-badge clickable servant"
               style="left:${leftPx}px;top:${topPx}px;border-color:${esc(tpl.color)};"
               data-badge-servant="${esc(entry.typeId)}"
-              title="Нажмите, чтобы посмотреть характеристики слуги"
+              title="Нажмите, чтобы посмотреть характеристики существа"
             >
               <div class="thb-top">
                 <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
                 <span class="mono gold">×${entry.count}</span>
               </div>
               <div class="thb-meta tabular">
-                <span class="muted">Слуга</span>
+                <span class="muted">Существо</span>
                 <span class="emerald">ОЗ ${entry.unit.hp}</span>
               </div>
             </div>

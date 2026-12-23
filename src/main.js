@@ -12,7 +12,7 @@ import {
   ROLE_IDS,
   SHOP_REFRESH_PRICE,
   STARTING_ABILITY_CHOICES,
-  SUPPORT_UNIT_TYPES,
+  getCreatureTemplate,
 } from './logic/constants.js';
 import {
   buildBattleSummary,
@@ -769,7 +769,7 @@ const actions = {
       ids.splice(idx, 1);
     } else {
       if (getActiveSquadSlotCount(app.save) >= MAX_ACTIVE_SQUAD) {
-        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} ячеек (герои и слуги).`);
+        showToast(`В отряде максимум ${MAX_ACTIVE_SQUAD} ячеек (герои и существа).`);
         return;
       }
       ids.push(heroId);
@@ -794,11 +794,11 @@ const actions = {
     const next = Math.max(0, Math.min(maxTake, cur + Number(delta || 0)));
     if (next === cur) {
       if (delta > 0 && cap <= 0) {
-        showToast('Добавьте в отряд героя со специализацией на этот вид слуг.');
+        showToast('Добавьте в отряд героя со специализацией на этот вид существ.');
       } else if (delta > 0 && cur >= cap) {
         showToast(`Достигнут лимит отряда (${cap}) по специализациям героев.`);
       } else if (delta > 0 && cur >= owned) {
-        showToast('В резерве таверны больше нет слуг этого вида.');
+        showToast('В резерве таверны больше нет существ этого вида.');
       }
       return;
     }
@@ -1659,7 +1659,7 @@ const actions = {
       return;
     }
 
-    showToast('Чтобы отделить слуг, перетащите их на соседний дружественный отряд.');
+    showToast('Чтобы отделить существ, перетащите их на соседний дружественный отряд.');
   },
 
   selectMapSquad(squadId) {
@@ -1783,7 +1783,7 @@ const actions = {
       showToast(`Вылазка (${MAP_SIZES[sizeId].label}): убийство чудищ 7+ ур. (${targets.length}).`);
     } else if (servantStacks.length > 0) {
       const totalServants = servantStacks.reduce((a, s) => a + s.count, 0);
-      showToast(`Карта ${MAP_SIZES[sizeId].label}. С отрядом выходят слуги: ${totalServants} (${servantStacks.length} стек.).`);
+      showToast(`Карта ${MAP_SIZES[sizeId].label}. С отрядом выходят существа: ${totalServants} (${servantStacks.length} стек.).`);
     } else {
       showToast(`Начата вылазка на карте ${MAP_SIZES[sizeId].label}.`);
     }
@@ -1983,7 +1983,7 @@ const actions = {
     const res = hireSupportUnit(app.expedition, unitTypeId, discountPct, specRank);
     if (res.ok) {
       sfx.coin();
-      const name = SUPPORT_UNIT_TYPES[unitTypeId]?.name || res.unit.name;
+      const name = getCreatureTemplate(unitTypeId)?.name || res.unit.name;
       showToast(`Нанят со скидкой: ${name}.`);
     } else {
       showToast(res.reason);

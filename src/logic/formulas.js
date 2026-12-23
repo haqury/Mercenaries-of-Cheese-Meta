@@ -1,4 +1,4 @@
-import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, INVESTABLE_STATS, SUPPORT_UNIT_TYPES } from './constants.js';
+import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, INVESTABLE_STATS, getCreatureTemplate } from './constants.js';
 import { countSpentPerks } from '../perks.js';
 import { getHeroVisualStatBonus } from '../state.js';
 
@@ -106,7 +106,7 @@ export function calcHeroPower(hero) {
  * Вес одного стартового существа поддержки / специализации (намеренно меньше веса героя).
  */
 export function calcSupportUnitPower(unit) {
-  const tpl = SUPPORT_UNIT_TYPES[unit?.typeId];
+  const tpl = getCreatureTemplate(unit?.typeId);
   if (!tpl) return 18;
   return Math.round(18 + (tpl.hp * 0.08 + tpl.def * 0.4 + (unit.specRank || 0) * 4));
 }

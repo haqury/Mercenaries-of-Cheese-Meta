@@ -1448,7 +1448,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
     }
   }
 
-  // Подсветка допустимых соседних клеток при перетаскивании героя/слуги на карту
+  // Подсветка допустимых соседних клеток при перетаскивании героя/существа на карту
   let hoverPath = null;
   if (dragState?.active && activeSquad) {
     const canSplitHero = dragState.kind === 'hero' && (activeSquad.heroes?.length || 0) > 1;
@@ -1466,7 +1466,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         ctx.strokeRect(vx + 2, vy + 2, m.size - 4, m.size - 4);
       }
     }
-    // Подсвечиваем соседние дружественные отряды (передача героя или стека слуг)
+    // Подсвечиваем соседние дружественные отряды (передача героя или стека существ)
     for (const sq of expedition.squads || []) {
       if (sq.id === activeSquad.id) continue;
       if (Math.max(Math.abs(sq.x - activeSquad.x), Math.abs(sq.y - activeSquad.y)) > 2) continue;

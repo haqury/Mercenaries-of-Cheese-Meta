@@ -4,7 +4,7 @@ import {
   MAX_EXTRACT_SLOTS,
   MAX_SUPPORT_UNITS,
   OBJECT_TYPES,
-  SUPPORT_UNIT_TYPES,
+  getCreatureTemplate,
 } from './constants.js';
 import { getCalendarDate, getTileMoveCost, isPassable, revealTilesAround } from './mapGen.js';
 import { makeId } from './rng.js';
@@ -193,7 +193,7 @@ export function moveSquadSlot(squad, fromIdx, toIdx) {
   order[t] = order[f];
   order[f] = tmp;
 
-  // Синхронизируем порядок героев и слуг, чтобы первый герой в слотах становился лидером отряда на карте
+  // Синхронизируем порядок героев и существ, чтобы первый герой в слотах становился лидером отряда на карте
   const heroById = new Map((squad.heroes || []).map((h) => [h.id, h]));
   const supById = new Map((squad.supportUnits || []).map((s) => [s.id, s]));
   const reorderedHeroes = [];
@@ -282,7 +282,7 @@ export function transferUnitBetweenSquads(expedition, sourceSquadId, targetSquad
 
   if (kind === 'support') {
     const idx = source.supportUnits.findIndex((u) => u.id === unitId);
-    if (idx === -1) return { ok: false, reason: 'Стек слуг не найден.' };
+    if (idx === -1) return { ok: false, reason: 'Стек существ не найден.' };
     const sup = source.supportUnits[idx];
     const existing = target.supportUnits.find((u) => u.typeId === sup.typeId);
     if (!existing && target.heroes.length + target.supportUnits.length >= MAX_EXPEDITION_UNITS) {
@@ -372,7 +372,7 @@ export function splitHeroToNewSquad(expedition, sourceSquadId, heroId, moveSuppo
 }
 
 /**
- * Объединяет два дружественных отряда в один (слоты героев и стеки слуг суммируются, до 7 ячеек).
+ * Объединяет два дружественных отряда в один (слоты героев и стеки существ суммируются, до 7 ячеек).
  */
 export function mergeSquads(expedition, fromSquadId, intoSquadId) {
   const from = expedition.squads.find((s) => s.id === fromSquadId);
@@ -381,7 +381,7 @@ export function mergeSquads(expedition, fromSquadId, intoSquadId) {
     return { ok: false, reason: 'Невозможно объединить отряды.' };
   }
 
-  // Подсчитаем итоговое число ячеек после слияния одинаковых стеков слуг
+  // Подсчитаем итоговое число ячеек после слияния одинаковых стеков существ
   const mergedSupportMap = new Map();
   for (const s of into.supportUnits || []) {
     mergedSupportMap.set(s.typeId, { ...s, count: Math.max(1, Number(s.count || 1)) });
@@ -791,7 +791,7 @@ export function moveItemToFieldLoot(expedition, itemId) {
 }
 
 export function hireSupportUnit(expedition, unitTypeId, discountPct = 0, specRank = 0) {
-  const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
+  const tpl = getCreatureTemplate(unitTypeId);
   if (!tpl) return { ok: false, reason: 'Неизвестный юнит.' };
   const finalCost = Math.max(20, Math.round(tpl.cost * (1 - discountPct)));
   if (expedition.localGold < finalCost) {
@@ -815,7 +815,7 @@ export function hireSupportUnit(expedition, unitTypeId, discountPct = 0, specRan
   if (sq.supportUnits.length >= effectiveCap) {
     return {
       ok: false,
-      reason: `Лимит ячеек отряда: ${MAX_EXPEDITION_UNITS} (${sq.heroes.length} гер. + ${sq.supportUnits.length} стек. слуг).`,
+      reason: `Лимит ячеек отряда: ${MAX_EXPEDITION_UNITS} (${sq.heroes.length} гер. + ${sq.supportUnits.length} стек. существ).`,
     };
   }
   expedition.localGold -= finalCost;

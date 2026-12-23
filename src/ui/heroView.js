@@ -27,6 +27,7 @@ import {
   SPELL_IDS,
   getAbilityRequirement,
   getAuraRadius,
+  getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
   getSpellTierName,
@@ -190,13 +191,15 @@ export function renderHeroView(container, app, actions) {
     const req = getAbilityRequirement(hero, branchId);
     const locked = !req.allowed;
     if (!showUnavailable && rank <= 0) return '';
-    const canClick = perkPoints > 0 && !locked;
+    const cost = getPerkUpgradeCost(hero, branchId);
+    const canClick = perkPoints >= cost && !locked;
     const rankTag = tierRank || req.tierRank;
     const reqBadge = locked
       ? `<span class="prog-req-badge">С ур. ${req.requiredLevel}${req.creatureLevel ? ` (${req.creatureLevel}×10)` : ''}</span>`
       : '';
-    const tierBadge =
-      rankTag && !branchId.startsWith('spec:')
+    const tierBadge = branchId.startsWith('spec:')
+      ? `<span class="prog-tier-tag">Ур. сущ. ${req.creatureLevel || 1}</span>`
+      : rankTag
         ? `<span class="prog-tier-tag">Ранг ${rankTag}</span>`
         : '';
     return `
@@ -217,8 +220,8 @@ export function renderHeroView(container, app, actions) {
           class="btn-sm perk-plus ${canClick ? 'btn-primary' : ''}"
           data-invest-perk="${esc(branchId)}"
           ${canClick ? '' : 'disabled'}
-          title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : 'Повысить уровень за 1 очко развития'}"
-        >+</button>
+          title="${locked ? `Требуется уровень героя ≥ ${req.requiredLevel}` : `Повысить уровень за ${cost} оч. развития`}"
+        >${cost > 1 ? `+ (${cost})` : '+'}</button>
       </div>
     `;
   };
@@ -345,10 +348,11 @@ export function renderHeroView(container, app, actions) {
     const nextStatPct = Math.round((lv + 1) * (6 + hLv * 2));
     const curOutPct = Math.round(lv * (6 + hLv * 1));
     const curInPct = Math.min(60, Math.round(lv * (4 + hLv * 0.8)));
+    const cost = getPerkUpgradeCost(hero, `spec:${id}`);
     const desc =
-      meta.kind === 'enemy'
-        ? `Бродячее (ур. ${meta.creatureLevel}, нужен герой ≥ ${meta.requiredHeroLevel}) · за ур. героя: +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается, макс. в отряде)`
-        : `${meta.desc}. Сейчас: ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ранг, не стакается, макс. в отряде).`;
+      meta.kind === 'wandering'
+        ? `Бродячее (ур. ${meta.creatureLevel}, нужен герой ≥ ${meta.requiredHeroLevel}) · цена след. ранга: ${cost} оч. · +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается)`
+        : `${meta.desc || meta.role} · цена след. ранга: ${cost} оч. · ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ранг, макс. в отряде).`;
     return renderPerkRow({
       branchId: `spec:${id}`,
       title: meta.name,

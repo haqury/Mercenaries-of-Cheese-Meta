@@ -12,6 +12,7 @@ import {
   getHeroSpecBonus,
   getMagicCooldown,
   getMeleeDebuffSpec,
+  getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedDamageMult,
   getRangedModeBase,
@@ -138,10 +139,11 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
           } else if (branch.id === 'creatureSpec') {
             const specOpts = ALL_CREATURE_SPEC_IDS.map((id) => {
               const meta = getCreatureSpecMeta(id);
+              const specCost = getPerkUpgradeCost(hero, `spec:${id}`);
               const label =
-                meta?.kind === 'enemy'
-                  ? `${meta.name} (ур. ${meta.creatureLevel} · герой ≥ ${meta.requiredHeroLevel})`
-                  : meta?.name || id;
+                meta?.kind === 'wandering'
+                  ? `${meta.name} (ур. ${meta.creatureLevel} · герой ≥ ${meta.requiredHeroLevel} · ${specCost} оч.)`
+                  : `${meta?.name || id} (ур. ${meta?.creatureLevel || 2} · ${specCost} оч.)`;
               return `<option value="${esc(id)}" ${id === p.creatureSpec.unitTypeId ? 'selected' : ''}>${esc(label)}</option>`;
             }).join('');
             controls = `
@@ -155,7 +157,8 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
             branch.id === 'creatureSpec'
               ? getAbilityRequirement(hero, `spec:${p.creatureSpec.unitTypeId}`)
               : { allowed: true, requiredLevel: 1 };
-          const canAddThis = canInvest && specReq.allowed;
+          const upgradeCost = getPerkUpgradeCost(hero, branch.id);
+          const canAddThis = canInvest && (hero.perkPoints || 0) >= upgradeCost && specReq.allowed;
 
           return `
             <div class="perk-row ${rank > 0 ? 'active' : ''}">
@@ -171,9 +174,9 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
                 type="button"
                 class="btn-sm perk-plus ${canAddThis ? 'btn-primary' : ''}"
                 data-perk-add="${esc(scope)}:${esc(hero.id)}:${esc(branch.id)}"
-                title="${specReq.allowed ? esc(branch.desc) : `Требуется уровень героя ≥ ${specReq.requiredLevel}`}"
+                title="${specReq.allowed ? `Повысить за ${upgradeCost} оч. развития` : `Требуется уровень героя ≥ ${specReq.requiredLevel}`}"
                 ${canAddThis ? '' : 'disabled'}
-              >+</button>
+              >${upgradeCost > 1 ? `+${upgradeCost}` : '+'}</button>
             </div>
           `;
         }).join('')}
