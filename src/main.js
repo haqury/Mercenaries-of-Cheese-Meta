@@ -1570,9 +1570,7 @@ const actions = {
     const orderedRoleIds = [...new Set([...missingRoles, ...ROLE_IDS])];
     const hasAllRoles = ROLE_IDS.every((id) => app.save.heroes.some((h) => h.role === id));
 
-    const avgLv =
-      app.save.heroes.reduce((a, h) => a + h.level, 0) / Math.max(1, app.save.heroes.length);
-    const hireHeroLevel = Math.max(1, Math.round(Math.max(1, avgLv - 0.3)));
+    const hireHeroLevel = 1;
 
     if (!config) {
       sfx.click();
@@ -1594,8 +1592,8 @@ const actions = {
     }
     const hero =
       typeof config === 'string'
-        ? createHeroOfRole(config, app.save.heroes, Math.max(1, avgLv - 0.3))
-        : createCustomHero(config, app.save.heroes, Math.max(1, avgLv - 0.3));
+        ? createHeroOfRole(config, app.save.heroes, hireHeroLevel)
+        : createCustomHero(config, app.save.heroes, hireHeroLevel);
     const roleLabel = ROLES[hero.role]?.name || hero.role;
     app.save.metaGold -= price;
     app.save.heroes.push(hero);

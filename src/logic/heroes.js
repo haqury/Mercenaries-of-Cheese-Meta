@@ -68,10 +68,10 @@ export function getMissingHireRoles(existingHeroes = []) {
   return missing.length > 0 ? missing : [...ROLE_IDS];
 }
 
-export function createHeroOfRole(roleId, existingHeroes = [], avgLevel = 1) {
+export function createHeroOfRole(roleId, existingHeroes = [], _avgLevel = 1) {
   const validRoleId = ROLES[roleId] ? roleId : pick(getMissingHireRoles(existingHeroes));
   const avoidNames = existingHeroes.map((h) => h.name);
-  const level = Math.max(1, Math.round(avgLevel));
+  const level = 1;
   return createHero(validRoleId, { avoidNames, level });
 }
 
@@ -79,12 +79,12 @@ export function createHeroOfRole(roleId, existingHeroes = [], avgLevel = 1) {
  * Конструктор нового героя: внешность/класс + портрет + имя + набор статов и стартовый комплект шмота.
  * Вместо присваивания первой способности герой получает +1 очко способностей.
  */
-export function createCustomHero(config = {}, existingHeroes = [], avgLevel = 1) {
+export function createCustomHero(config = {}, existingHeroes = [], _avgLevel = 1) {
   const roleId = ROLES[config.roleId] ? config.roleId : 'warrior';
   const preset =
     HERO_STAT_PRESETS.find((p) => p.id === config.presetId) || HERO_STAT_PRESETS[0];
   const avoidNames = existingHeroes.map((h) => h.name);
-  const level = Math.max(1, Math.round(avgLevel));
+  const level = 1;
   const cleanName = typeof config.name === 'string' && config.name.trim()
     ? config.name.trim().slice(0, 18)
     : undefined;
