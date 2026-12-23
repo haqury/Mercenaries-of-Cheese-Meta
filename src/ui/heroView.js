@@ -102,7 +102,7 @@ export function describeSlotValue(hero, slotKey) {
       filled: Boolean(it || real),
       real,
       rarity: obj?.rarity || '',
-      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : it ? `${OFFHAND_LABELS[it]} — кликните, чтобы снять` : 'Пустой слот (щит/кинжал/фолиант)',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : it ? `${OFFHAND_LABELS[it]} — кликните, чтобы снять` : 'Пустой слот (щит/меч/кинжал/фолиант)',
     };
   }
   if (slotKey === 'armor') {
@@ -248,19 +248,19 @@ export function renderHeroView(container, app, actions) {
   };
 
   const p = hero.perks;
+  const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
+  const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
+
   const meleeRanksSum =
-    (p.combatSkills?.taunt_strike || 0) +
+    meleeCombatSkills.reduce((a, sk) => a + Number(p.combatSkills?.[sk.id] || 0), 0) +
     Object.values(p.meleeSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
   const rangedRanksSum =
-    (p.combatSkills?.aimed_shot || 0) +
+    rangedCombatSkills.reduce((a, sk) => a + Number(p.combatSkills?.[sk.id] || 0), 0) +
     Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
   const spellsRanksSum = Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
   const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
   const specsRanksSum = ALL_CREATURE_SPEC_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
   const globalRanksSum = GLOBAL_SKILL_IDS.reduce((a, id) => a + Number(p.globalSkills?.[id] || 0), 0);
-
-  const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
-  const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
   const meleeBody = [
     ...meleeCombatSkills.map((sk) =>

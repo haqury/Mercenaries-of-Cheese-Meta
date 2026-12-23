@@ -31,7 +31,10 @@ import {
   getHeroUnlockedCombatSkills,
   getHeroUnlockedSpells,
   getMagicCooldown,
+  getMeleeArcHexes,
   getMeleeDebuffSpec,
+  getMeleePierceHexes,
+  getMeleeWhirlwindHexes,
   getRangedAffectedHexes,
   getRangedDamageMult,
   getRangedModeBase,
@@ -1255,7 +1258,71 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   battle.log.unshift(
     `${attacker.name}: ${label} по ${target.name} → ${final} урона (погл. ${absorbed})${penaltyNote}${killText}.`
   );
+
+  // Пассивные ближние удары (дуга / пробивание / вихрь), включая контрудары
+  if (!opts.isRanged && !opts.useMagic && !opts.isPassiveSplash && hexDistance(attacker, target) === 1 && attacker.perks?.combatSkills) {
+    triggerMeleePassiveCleaves(battle, attacker, target, mult, opts);
+  }
+
   return { raw, absorbed, final, penalty, killedUnits };
+}
+
+function triggerMeleePassiveCleaves(battle, attacker, target, baseMult = 1.0, opts = {}) {
+  const passives = getHeroCombatPassiveBonuses(attacker);
+  const { horizontalStrikeLevel, piercingTiers, whirlwindTiers } = passives;
+  if (horizontalStrikeLevel <= 0 && piercingTiers.length === 0 && whirlwindTiers.length === 0) return;
+
+  const secondary = new Map();
+  const addHit = (u, pct, tag, color) => {
+    if (!u || !u.alive || u.team === attacker.team || u.id === target.id || pct <= 0) return;
+    let rec = secondary.get(u.id);
+    if (!rec) {
+      rec = { unit: u, pct: 0, tags: [], color };
+      secondary.set(u.id, rec);
+    }
+    rec.pct += pct;
+    if (!rec.tags.includes(tag)) rec.tags.push(tag);
+  };
+
+  if (horizontalStrikeLevel > 0) {
+    const pct = horizontalStrikeLevel * 0.1;
+    for (const h of getMeleeArcHexes(attacker, target)) {
+      addHit(getUnitAt(battle, h.q, h.r), pct, 'дуга', '#f2b05a');
+    }
+  }
+
+  if (piercingTiers.length > 0) {
+    const maxRange = Math.max(...piercingTiers.map((t) => t.range));
+    for (const h of getMeleePierceHexes(attacker, target, maxRange)) {
+      let pct = 0;
+      for (const tier of piercingTiers) {
+        if (tier.range >= h.step) pct += tier.level * 0.15;
+      }
+      addHit(getUnitAt(battle, h.q, h.r), pct, 'пробивание', '#ff8c66');
+    }
+  }
+
+  if (whirlwindTiers.length > 0) {
+    const maxRadius = Math.max(...whirlwindTiers.map((t) => t.radius));
+    for (const h of getMeleeWhirlwindHexes(attacker, maxRadius)) {
+      let pct = 0;
+      for (const tier of whirlwindTiers) {
+        if (tier.radius >= h.dist) pct += tier.level * 0.05;
+      }
+      addHit(getUnitAt(battle, h.q, h.r), pct, 'вихрь', '#74d0ff');
+    }
+  }
+
+  for (const rec of secondary.values()) {
+    if (!rec.unit.alive) continue;
+    const tagPrefix = opts.isRetaliation ? `контрудар: ${rec.tags.join(' + ')}` : rec.tags.join(' + ');
+    performStrike(battle, attacker, rec.unit, baseMult * rec.pct, tagPrefix, {
+      isPassiveSplash: true,
+      isRetaliation: Boolean(opts.isRetaliation),
+      color: rec.color || '#ffd285',
+      eventType: 'attack',
+    });
+  }
 }
 
 function triggerCounterAttackIfEligible(battle, attacker, defender) {
@@ -1268,6 +1335,7 @@ function triggerCounterAttackIfEligible(battle, attacker, defender) {
   const extraCounter = defender.unitKind === 'hero'
     ? getHeroCombatPassiveBonuses(defender).extraCounterHits
     : 0;
+  const hasDual = hasDualWieldAttack(defender);
   const hits = 1 + extraCounter;
   let performed = 0;
   for (let i = 0; i < hits; i++) {
@@ -1281,6 +1349,17 @@ function triggerCounterAttackIfEligible(battle, attacker, defender) {
       { isRetaliation: true, color: '#f2c27a' }
     );
     performed += 1;
+    if (hasDual && attacker.alive && defender.alive) {
+      performStrike(
+        battle,
+        defender,
+        attacker,
+        1.0,
+        i === 0 ? 'контрудар (2-е оруж.)' : `контрудар (${i + 1}, 2-е оруж.)`,
+        { isRetaliation: true, useOffHand: true, color: '#ffd996' }
+      );
+      performed += 1;
+    }
   }
   return performed;
 }
@@ -1289,17 +1368,19 @@ function executeAttackWithSpeed(battle, attacker, target, mult = 1.0, label = '�
   const extraHits = attacker.unitKind === 'hero'
     ? getHeroCombatPassiveBonuses(attacker).extraAttackHits
     : 0;
+  const hasDual = !opts.isRanged && !opts.useMagic && hasDualWieldAttack(attacker);
   const totalHits = 1 + extraHits;
   for (let i = 0; i < totalHits; i++) {
     if (!target.alive) break;
     const hitLabel = i === 0 ? label : `${label} (уд. ${i + 1})`;
     performStrike(battle, attacker, target, mult, hitLabel, opts);
-  }
-  if (target.alive && !opts.isRanged && !opts.useMagic && hasDualWieldAttack(attacker)) {
-    performStrike(battle, attacker, target, 0.45, 'второй удар', {
-      useOffHand: true,
-      color: '#ffd996',
-    });
+    if (hasDual && target.alive) {
+      performStrike(battle, attacker, target, mult, i === 0 ? 'второе оружие' : `второе оружие (уд. ${i + 1})`, {
+        ...opts,
+        useOffHand: true,
+        color: '#ffd996',
+      });
+    }
   }
   if (!opts.isRanged && !opts.useMagic && !opts.isRetaliation) {
     triggerCounterAttackIfEligible(battle, attacker, target);

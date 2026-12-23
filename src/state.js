@@ -121,6 +121,15 @@ export function isOneHandedWeapon(itemType) {
   return itemType === 'sword' || itemType === 'axe' || itemType === 'dagger';
 }
 
+export function canEquipInOffHand(item) {
+  if (!item) return false;
+  if (item.slot === 'offhand') return true;
+  if (item.slot === 'weapon' && (item.weaponType === 'sword' || item.weaponType === 'dagger')) {
+    return true;
+  }
+  return false;
+}
+
 export function isMountWeaponType(weaponType) {
   return MOUNT_TYPES.includes(weaponType);
 }
@@ -168,7 +177,8 @@ export function normalizeHeroVisualEquipment(hero) {
   if (!hero.offHand || typeof hero.offHand !== 'object') {
     hero.offHand = { ...def.offHand };
   } else {
-    const it = OFFHAND_TYPES.includes(hero.offHand.itemType) ? hero.offHand.itemType : null;
+    const rawIt = hero.offHand.itemType || hero.offHand.weaponType;
+    const it = OFFHAND_TYPES.includes(rawIt) ? rawIt : null;
     hero.offHand = {
       ...hero.offHand,
       id: it ? hero.offHand.id || `vis_off_${it}` : null,
@@ -373,9 +383,9 @@ export function getHeroVisualStatBonus(hero) {
 
 export function hasDualWieldAttack(heroOrUnit) {
   const main = heroOrUnit?.mainHand?.weaponType;
-  const off = heroOrUnit?.offHand?.itemType;
-  if (main === 'bow' || main === 'staff') return false;
-  return (isOneHandedWeapon(main) || !main) && isOneHandedWeapon(off);
+  const off = heroOrUnit?.offHand?.itemType || heroOrUnit?.offHand?.weaponType;
+  if (isTwoHandedWeapon(main)) return false;
+  return isOneHandedWeapon(main) && isOneHandedWeapon(off);
 }
 
 export function getHeroWeaponAttackMode(hero) {
@@ -519,8 +529,9 @@ export function updateHeroPerkOption(hero, branchId, field, value) {
 /**
  * Определяет, в какой из 6 слотов куклы героя попадает предмет.
  */
-export function resolveDollSlotForItem(item) {
+export function resolveDollSlotForItem(item, preferredSlotKey = null) {
   if (!item) return null;
+  if (preferredSlotKey === 'offHand' && canEquipInOffHand(item)) return 'offHand';
   if (item.slot === 'weapon' || item.slot === 'mount') return 'mainHand';
   if (item.slot === 'offhand') return 'offHand';
   if (item.slot === 'armor') return 'armor';
@@ -546,7 +557,7 @@ export function storeItemInBackpackOrChest(save, hero, item) {
   return 'chest';
 }
 
-export function equipItemOnDoll(save, hero, item) {
+export function equipItemOnDoll(save, hero, item, preferredSlotKey = null) {
   if (!hero || !item) return { ok: false, reason: 'Предмет не найден.' };
   normalizeHeroVisualEquipment(hero);
   normalizeHeroProgressionAndStorage(hero);
@@ -560,8 +571,22 @@ export function equipItemOnDoll(save, hero, item) {
     return { ok: true, slotKey: 'trinket' };
   }
 
-  const slotKey = resolveDollSlotForItem(item);
+  let slotKey = resolveDollSlotForItem(item, preferredSlotKey);
   if (!slotKey) return { ok: false, reason: 'Этот предмет нельзя надеть в слот экипировки.' };
+
+  // Удобство двойного хвата: клик по мечу/кинжалу кладёт его во вторую руку,
+  // если в правой руке уже есть одноручное оружие, а левая свободна.
+  if (
+    !preferredSlotKey &&
+    slotKey === 'mainHand' &&
+    canEquipInOffHand(item) &&
+    isEquippedRealItem(hero.mainHand) &&
+    !isTwoHandedWeapon(hero.mainHand?.weaponType) &&
+    isOneHandedWeapon(hero.mainHand?.weaponType) &&
+    !isEquippedRealItem(hero.offHand)
+  ) {
+    slotKey = 'offHand';
+  }
 
   if (slotKey === 'offHand' && isTwoHandedWeapon(hero.mainHand?.weaponType)) {
     return { ok: false, reason: 'Вторая рука занята двуручным оружием.' };
@@ -583,7 +608,7 @@ export function equipItemOnDoll(save, hero, item) {
       hero.offHand = { id: null, itemType: null };
     }
   } else if (slotKey === 'offHand') {
-    const it = item.itemType || 'shield';
+    const it = item.itemType || item.weaponType || 'shield';
     hero.offHand = { ...item, itemType: it };
   } else if (slotKey === 'armor') {
     const at = normalizeArmorType(item.armorType, 'heavy');

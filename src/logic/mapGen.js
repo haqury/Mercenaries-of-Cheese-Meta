@@ -17,7 +17,10 @@ import {
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
   TILE_TYPES,
+  CASTLE_FACTIONS,
+  CASTLE_FACTION_IDS,
   UNDEAD_CASTLE_NAMES,
+  ELEMENTAL_CASTLE_NAMES,
   getCastleDwellingsDef,
   getCastleFactionMeta,
   getCastleUnitIds,
@@ -545,7 +548,7 @@ export function createExpedition(
   });
 
   // Вместо алтаря поддержки — стартовое жилище существ выбранной фракции (как в HoMM3)
-  const playerCastleFaction = extraConfig?.castleFaction === 'undead' ? 'undead' : DEFAULT_CASTLE_FACTION;
+  const playerCastleFaction = CASTLE_FACTIONS[extraConfig?.castleFaction] ? extraConfig.castleFaction : DEFAULT_CASTLE_FACTION;
   const playerFactionMeta = getCastleFactionMeta(playerCastleFaction);
   const nearDwellType = playerFactionMeta.starterUnitId || 'militia';
   const nearDwellDef = DWELLING_DEFS[nearDwellType] || { label: 'Казармы ополчения', weeklyGrowth: 6, startStock: 5 };
@@ -591,16 +594,18 @@ export function createExpedition(
         }
       }
     }
+    const otherFactions = CASTLE_FACTION_IDS.filter((f) => f !== playerCastleFaction);
     const castleFaction =
       i === 0
         ? playerCastleFaction
-        : i % 2 === 1
-          ? playerCastleFaction === 'undead'
-            ? 'human'
-            : 'undead'
-          : playerCastleFaction;
+        : otherFactions[(i - 1) % otherFactions.length] || playerCastleFaction;
     const castleFactionMeta = getCastleFactionMeta(castleFaction);
-    const castleNamePool = castleFaction === 'undead' ? UNDEAD_CASTLE_NAMES : CASTLE_NAMES;
+    const castleNamePool =
+      castleFaction === 'undead'
+        ? UNDEAD_CASTLE_NAMES
+        : castleFaction === 'elemental'
+          ? ELEMENTAL_CASTLE_NAMES
+          : CASTLE_NAMES;
     const castleId = makeId('castle');
     if (i === 0) primaryCastleId = castleId;
     const isStarterCastleSlot = i === 0 || (prelimRivalCount > 0 && i <= prelimRivalCount);
@@ -669,7 +674,9 @@ export function createExpedition(
   const dwellingTypes =
     playerCastleFaction === 'undead'
       ? ['ud_zombie', 'ud_wraith', 'ud_vampire', 'ud_skeleton', 'hex_acolyte', 'banner_guard', 'archer_servant']
-      : ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
+      : playerCastleFaction === 'elemental'
+        ? ['el_air', 'el_water', 'el_earth', 'el_pixie', 'archer_servant', 'hex_acolyte', 'banner_guard']
+        : ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
   for (let i = 0; i < sizeSpec.dwellings; i++) {
     const utId = dwellingTypes[i % dwellingTypes.length];
     const def = DWELLING_DEFS[utId] || { label: 'Застава', weeklyGrowth: 2, startStock: 2 };
@@ -719,13 +726,21 @@ export function createExpedition(
           { typeId: 'ud_vampire', min: 1, max: 1 },
           { typeId: 'hex_acolyte', min: 1, max: 2 },
         ]
-      : [
-          { typeId: 'militia', min: 3, max: 5 },
-          { typeId: 'archer_servant', min: 2, max: 3 },
-          { typeId: 'banner_guard', min: 1, max: 2 },
-          { typeId: 'iron_squire', min: 1, max: 2 },
-          { typeId: 'royal_griffin', min: 1, max: 2 },
-        ];
+      : playerCastleFaction === 'elemental'
+        ? [
+            { typeId: 'el_pixie', min: 4, max: 6 },
+            { typeId: 'el_air', min: 2, max: 4 },
+            { typeId: 'el_water', min: 1, max: 2 },
+            { typeId: 'el_earth', min: 1, max: 1 },
+            { typeId: 'hex_acolyte', min: 1, max: 2 },
+          ]
+        : [
+            { typeId: 'militia', min: 3, max: 5 },
+            { typeId: 'archer_servant', min: 2, max: 3 },
+            { typeId: 'banner_guard', min: 1, max: 2 },
+            { typeId: 'iron_squire', min: 1, max: 2 },
+            { typeId: 'royal_griffin', min: 1, max: 2 },
+          ];
   const rareKeys = ['sulfur', 'crystals', 'mercury', 'gems'];
   const buildChestOption = (kind) => {
     if (kind === 'gold') {

@@ -6,6 +6,11 @@
  * - Без нарезки на слои, без костяных пивотов и без покадровой анимации конечностей/дыхания.
  */
 
+import {
+  bakeProceduralUnitSprite,
+  hasProceduralUnitBaker,
+} from './unitProceduralSprites.js';
+
 export const UNIT_SPRITE_W = 128;
 export const UNIT_SPRITE_H = 160;
 export const UNIT_FOOT_Y = 146; // единая линия стоп внутри холста 128×160
@@ -29,6 +34,43 @@ export const SPRITE_PATHS = {
   enemy_bandit: 'assets/sprites/enemy_bandit.png',
   enemy_guard: 'assets/sprites/enemy_guard.png',
   enemy_cultist: 'assets/sprites/enemy_cultist.png',
+  hero_axe: 'src/assets/images/hero_axe_1798030726340.jpg',
+  hero_dagger: 'src/assets/images/hero_dagger_1798030728016.jpg',
+  hero_mount_horse: 'src/assets/images/hero_mount_horse_1798030728283.jpg',
+  hero_mount_wolf: 'src/assets/images/hero_mount_wolf_1798030729166.jpg',
+  hero_mount_bear: 'src/assets/images/hero_mount_bear_1798030730133.jpg',
+  // Замок людей (отрисованные спрайты в едином стиле)
+  militia: 'assets/sprites/units/militia.png',
+  royal_griffin: 'assets/sprites/units/royal_griffin.png',
+  swordsman: 'assets/sprites/units/swordsman.png',
+  chaplain: 'assets/sprites/units/chaplain.png',
+  paladin: 'assets/sprites/units/paladin.png',
+  archangel: 'assets/sprites/units/archangel.png',
+  seraph: 'assets/sprites/units/seraph.png',
+  // Некрополис (отрисованные спрайты)
+  ud_skeleton: 'assets/sprites/units/ud_skeleton.png',
+  ud_zombie: 'assets/sprites/units/ud_zombie.png',
+  ud_wraith: 'assets/sprites/units/ud_wraith.png',
+  ud_vampire: 'assets/sprites/units/ud_vampire.png',
+  ud_lich: 'assets/sprites/units/ud_lich.png',
+  ud_dread_knight: 'assets/sprites/units/ud_dread_knight.png',
+  ud_bone_dragon: 'assets/sprites/units/ud_bone_dragon.png',
+  ud_reaper: 'assets/sprites/units/ud_reaper.png',
+  // Цитадель стихий (отрисованные спрайты)
+  el_pixie: 'assets/sprites/units/el_pixie.png',
+  el_air: 'assets/sprites/units/el_air.png',
+  el_water: 'assets/sprites/units/el_water.png',
+  el_earth: 'assets/sprites/units/el_earth.png',
+  el_fire: 'assets/sprites/units/el_fire.png',
+  el_energy: 'assets/sprites/units/el_energy.png',
+  el_storm: 'assets/sprites/units/el_storm.png',
+  el_phoenix: 'assets/sprites/units/el_phoenix.png',
+  // Враги и боссы (отрисованные спрайты)
+  goblin: 'assets/sprites/units/goblin.png',
+  orc: 'assets/sprites/units/orc.png',
+  captain: 'assets/sprites/units/captain.png',
+  elder_dragon: 'assets/sprites/units/elder_dragon.png',
+  void_behemoth: 'assets/sprites/units/void_behemoth.png',
 };
 
 /**
@@ -41,40 +83,50 @@ export const UNIT_SPRITE_ID_MAP = {
   healer: 'healer',
   archer: 'archer',
   buffer: 'buffer',
-  // Юниты поддержки и 8 рангов Замка людей (SUPPORT_UNIT_TYPES)
+  // Юниты поддержки (специализации)
   banner_guard: 'servant_banner_guard',
   war_bard: 'servant_war_bard',
   iron_squire: 'servant_iron_squire',
   hex_acolyte: 'servant_hex_acolyte',
   archer_servant: 'servant_archer',
-  militia: 'servant_iron_squire',
-  royal_griffin: 'servant_war_bard',
-  swordsman: 'warrior',
-  chaplain: 'healer',
-  paladin: 'servant_banner_guard',
-  archangel: 'buffer',
-  seraph: 'support_buff',
-  // 8 рангов Некрополиса (Нежить)
-  ud_skeleton: 'enemy_bandit',
-  ud_zombie: 'enemy_guard',
-  ud_wraith: 'enemy_cultist',
-  ud_vampire: 'servant_hex_acolyte',
-  ud_lich: 'enemy_cultist',
-  ud_dread_knight: 'enemy_guard',
-  ud_bone_dragon: 'enemy_guard',
-  ud_reaper: 'support_debuff',
-  // Враги (ENEMY_TEMPLATES)
+  // Замок людей (8 рангов)
+  militia: 'militia',
+  royal_griffin: 'royal_griffin',
+  swordsman: 'swordsman',
+  chaplain: 'chaplain',
+  paladin: 'paladin',
+  archangel: 'archangel',
+  seraph: 'seraph',
+  // Некрополис (8 рангов Нежити)
+  ud_skeleton: 'ud_skeleton',
+  ud_zombie: 'ud_zombie',
+  ud_wraith: 'ud_wraith',
+  ud_vampire: 'ud_vampire',
+  ud_lich: 'ud_lich',
+  ud_dread_knight: 'ud_dread_knight',
+  ud_bone_dragon: 'ud_bone_dragon',
+  ud_reaper: 'ud_reaper',
+  // Цитадель стихий (8 рангов Элементалей)
+  el_pixie: 'el_pixie',
+  el_air: 'el_air',
+  el_water: 'el_water',
+  el_earth: 'el_earth',
+  el_fire: 'el_fire',
+  el_energy: 'el_energy',
+  el_storm: 'el_storm',
+  el_phoenix: 'el_phoenix',
+  // Враги и боссы (ENEMY_TEMPLATES)
   wolf: 'enemy_wolf',
   bandit: 'enemy_bandit',
-  goblin: 'enemy_bandit',
-  skeleton: 'enemy_bandit',
-  orc: 'enemy_guard',
-  dark_knight: 'enemy_guard',
-  captain: 'enemy_guard',
+  goblin: 'goblin',
+  skeleton: 'ud_skeleton',
+  orc: 'orc',
+  dark_knight: 'ud_dread_knight',
+  captain: 'captain',
   cultist: 'enemy_cultist',
-  elder_dragon: 'enemy_guard',
-  lich_archon: 'enemy_cultist',
-  void_behemoth: 'enemy_guard',
+  elder_dragon: 'elder_dragon',
+  lich_archon: 'ud_lich',
+  void_behemoth: 'void_behemoth',
 };
 
 /**
@@ -96,6 +148,60 @@ export const SPRITE_TARGET_HEIGHT_SCALE = {
   enemy_bandit: 0.98,
   enemy_guard: 1.12,
   enemy_cultist: 1.02,
+  hero_axe: 1.12,
+  hero_dagger: 1.06,
+  hero_mount_horse: 1.32,
+  hero_mount_wolf: 1.24,
+  hero_mount_bear: 1.32,
+  // Замок людей
+  militia: 1.02,
+  royal_griffin: 1.18,
+  swordsman: 1.08,
+  chaplain: 1.06,
+  paladin: 1.28,
+  archangel: 1.24,
+  seraph: 1.28,
+  // Некрополис
+  ud_skeleton: 1.02,
+  ud_zombie: 1.04,
+  ud_wraith: 1.08,
+  ud_vampire: 1.08,
+  ud_lich: 1.14,
+  ud_dread_knight: 1.28,
+  ud_bone_dragon: 1.34,
+  ud_reaper: 1.26,
+  // Цитадель стихий
+  el_pixie: 0.96,
+  el_air: 1.1,
+  el_water: 1.1,
+  el_earth: 1.14,
+  el_fire: 1.16,
+  el_energy: 1.16,
+  el_storm: 1.24,
+  el_phoenix: 1.32,
+  // Враги и боссы
+  goblin: 0.88,
+  orc: 1.16,
+  captain: 1.14,
+  elder_dragon: 1.36,
+  void_behemoth: 1.34,
+};
+
+const PROCEDURAL_HEIGHT_SCALE = {
+  el_phoenix: 1.24,
+  ud_bone_dragon: 1.24,
+  elder_dragon: 1.26,
+  void_behemoth: 1.26,
+  el_storm: 1.18,
+  seraph: 1.18,
+  archangel: 1.16,
+  paladin: 1.12,
+  ud_dread_knight: 1.14,
+  ud_reaper: 1.18,
+  lich_archon: 1.16,
+  royal_griffin: 1.12,
+  el_pixie: 0.92,
+  goblin: 0.88,
 };
 
 const ALPHA_TRIM_THRESHOLD = 12;
@@ -2728,7 +2834,7 @@ function runFlushPendingPortraits() {
       pendingPortraits.delete(canvas);
       continue;
     }
-    if (flushAll || keys.has(entry.spriteKey)) {
+    if (flushAll || entry.spriteKey === '*' || keys.has(entry.spriteKey)) {
       pendingPortraits.delete(canvas);
       if (typeof entry.redraw === 'function') entry.redraw();
       else drawHeroPortraitSprite(canvas, entry.hero);
@@ -2890,6 +2996,19 @@ export function preloadExternalSprites() {
   }
 }
 
+export function resolveHeroWeaponSpriteKey(unit) {
+  const wt = unit?.mainHand?.weaponType || '';
+  if (wt === 'sword') return 'warrior';
+  if (wt === 'axe') return 'hero_axe';
+  if (wt === 'dagger') return 'hero_dagger';
+  if (wt === 'bow') return 'archer';
+  if (wt === 'staff') return unit?.role === 'buffer' ? 'buffer' : 'healer';
+  if (wt === 'horse') return 'hero_mount_horse';
+  if (wt === 'wolf') return 'hero_mount_wolf';
+  if (wt === 'bear') return 'hero_mount_bear';
+  return null;
+}
+
 export function resolveUnitSpriteKey(unit) {
   if (!unit) return 'warrior';
 
@@ -2900,6 +3019,8 @@ export function resolveUnitSpriteKey(unit) {
     unit.role === 'archer' ||
     unit.role === 'buffer'
   ) {
+    const weaponKey = resolveHeroWeaponSpriteKey(unit);
+    if (weaponKey) return weaponKey;
     const role =
       unit.role === 'healer' || unit.role === 'archer' || unit.role === 'buffer'
         ? unit.role
@@ -2926,6 +3047,11 @@ export function resolveUnitSpriteKey(unit) {
 function getProceduralUnitSpriteBundle(unit) {
   if (!unit) return getCached('hero_warrior_0', () => bakeWarrior(0));
 
+  const resolvedKey = resolveUnitSpriteKey(unit);
+  if (hasProceduralUnitBaker(resolvedKey)) {
+    return getCached(`proc_${resolvedKey}`, () => bakeProceduralUnitSprite(resolvedKey));
+  }
+
   if (
     unit.unitKind === 'hero' ||
     unit.role === 'warrior' ||
@@ -2934,8 +3060,13 @@ function getProceduralUnitSpriteBundle(unit) {
     unit.role === 'buffer'
   ) {
     const tier = getTierIndex(unit);
-    if (unit.role === 'archer') {
+    if (resolvedKey === 'archer' || unit.role === 'archer') {
       return getCached(`hero_archer_${tier}`, () => bakeArcherFallback(tier));
+    }
+    if (resolvedKey === 'healer' || (resolvedKey === 'buffer' && unit.role === 'buffer')) {
+      return getCached(`hero_${resolvedKey}_${tier}`, () =>
+        resolvedKey === 'healer' ? bakeHealer(tier) : bakeBuffer(tier)
+      );
     }
     const role = unit.role === 'healer' || unit.role === 'buffer' ? unit.role : 'warrior';
     return getCached(`hero_${role}_${tier}`, () =>
@@ -2944,6 +3075,12 @@ function getProceduralUnitSpriteBundle(unit) {
   }
 
   if (unit.unitKind === 'support') {
+    if (unit.supportTypeId && hasProceduralUnitBaker(unit.supportTypeId)) {
+      return getCached(`proc_${unit.supportTypeId}`, () => bakeProceduralUnitSprite(unit.supportTypeId));
+    }
+    if (unit.enemyTypeId && hasProceduralUnitBaker(unit.enemyTypeId)) {
+      return getCached(`proc_${unit.enemyTypeId}`, () => bakeProceduralUnitSprite(unit.enemyTypeId));
+    }
     const isDebuff = unit.skillType === 'debuff_enemy' || unit.supportTypeId === 'hex_acolyte';
     return isDebuff
       ? getCached('sup_debuff', () => bakeSupportDebuff())
@@ -2951,6 +3088,9 @@ function getProceduralUnitSpriteBundle(unit) {
   }
 
   const eid = unit.enemyTypeId;
+  if (eid && hasProceduralUnitBaker(eid)) {
+    return getCached(`proc_${eid}`, () => bakeProceduralUnitSprite(eid));
+  }
   if (eid === 'wolf') return getCached('enemy_beast', () => bakeEnemyBeast());
   if (eid === 'cultist') return getCached('enemy_caster', () => bakeEnemyCaster());
   if (eid === 'skeleton') return getCached('enemy_skeleton', () => bakeEnemyRaider(true));
@@ -3055,7 +3195,8 @@ function getUnitDrawDims(unit, bundle, drawSize) {
     };
   }
 
-  const w = drawSize;
+  const procScale = PROCEDURAL_HEIGHT_SCALE[bundle.spriteKey] ?? 1.0;
+  const w = drawSize * procScale;
   const h = w * (sprite.height / sprite.width);
   return {
     w,

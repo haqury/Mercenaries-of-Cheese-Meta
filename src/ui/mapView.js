@@ -260,7 +260,7 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
       <button
         type="button"
         class="doll-slot homm-doll-slot ${info.filled ? 'filled' : ''} ${info.locked ? 'locked' : ''}"
-        ${hasReal ? `draggable="true" data-item-drag="doll" data-drag-hero="${esc(selHero.id)}" data-drag-slot="${esc(slotMeta.key)}" data-drag-item-slot="${esc(selHero[slotMeta.key].slot || '')}"` : ''}
+        ${hasReal ? `draggable="true" data-item-drag="doll" data-drag-hero="${esc(selHero.id)}" data-drag-slot="${esc(slotMeta.key)}" data-drag-item-slot="${esc(selHero[slotMeta.key].slot || '')}" data-drag-weapon-type="${esc(selHero[slotMeta.key].weaponType || selHero[slotMeta.key].itemType || '')}"` : ''}
         data-item-drop="doll"
         data-drop-hero="${esc(selHero.id)}"
         data-drop-slot="${esc(slotMeta.key)}"
@@ -356,6 +356,7 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
                    data-drag-hero="${esc(selHero.id)}"
                    data-drag-slot="${idx}"
                    data-drag-item-slot="${esc(item.slot || '')}"
+                   data-drag-weapon-type="${esc(item.weaponType || item.itemType || '')}"
                    data-item-drop="backpack"
                    data-drop-hero="${esc(selHero.id)}"
                    data-drop-slot="${idx}"
@@ -478,6 +479,7 @@ function renderLootModalHtml(exp, activeSquad, app) {
                     data-item-drag="loot"
                     data-drag-slot="${esc(it.id)}"
                     data-drag-item-slot="${esc(it.slot || '')}"
+                    data-drag-weapon-type="${esc(it.weaponType || it.itemType || '')}"
                     title="${esc(it.name + ' · ' + formatItemStats(it))}"
                   >
                     <div class="homm-loot-icon">
@@ -1418,9 +1420,12 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
   const castleDwellings = castleObj.dwellings || {};
   const orderedIds = getCastleUnitIds(castleObj.faction).filter((id) => castleDwellings[id]);
   const isUndeadCastle = castleObj.faction === 'undead';
-  const crestFill = isUndeadCastle ? '#6ad9cf' : '#dfb350';
-  const crestStroke = isUndeadCastle ? '#1b4f4d' : '#614213';
-  const factionLabel = castleObj.factionName || (isUndeadCastle ? 'Некрополис' : 'Замок людей');
+  const isElementalCastle = castleObj.faction === 'elemental';
+  const crestFill = isUndeadCastle ? '#6ad9cf' : isElementalCastle ? '#57d4ff' : '#dfb350';
+  const crestStroke = isUndeadCastle ? '#1b4f4d' : isElementalCastle ? '#195078' : '#614213';
+  const factionLabel =
+    castleObj.factionName ||
+    (isUndeadCastle ? 'Некрополис' : isElementalCastle ? 'Цитадель стихий' : 'Замок людей');
 
   let totalStock = 0;
   let builtCount = 0;
@@ -2411,6 +2416,13 @@ export function renderMapView(container, app, actions) {
     if (accept === 'blocked') return false;
     if (accept === 'any') return true;
     if (accept === 'belt') return drag.itemSlot === 'consumable';
+    if (accept === 'doll:offHand') {
+      if (drag.dollTarget === 'offHand') return true;
+      if (drag.itemSlot === 'weapon' && (drag.weaponType === 'sword' || drag.weaponType === 'dagger')) {
+        return true;
+      }
+      return false;
+    }
     if (accept.startsWith('doll:')) {
       return Boolean(drag.dollTarget && accept === `doll:${drag.dollTarget}`);
     }
@@ -2430,11 +2442,13 @@ export function renderMapView(container, app, actions) {
       const sourceHeroId = el.getAttribute('data-drag-hero') || null;
       const sourceSlot = el.getAttribute('data-drag-slot');
       const itemSlot = el.getAttribute('data-drag-item-slot') || '';
+      const weaponType = el.getAttribute('data-drag-weapon-type') || '';
       itemDrag = {
         sourceKind,
         sourceHeroId,
         sourceSlot,
         itemSlot,
+        weaponType,
         dollTarget: resolveDollKeyForItemSlot(itemSlot),
       };
       el.classList.add('is-dragging');

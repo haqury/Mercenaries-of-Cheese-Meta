@@ -154,7 +154,7 @@ function renderZoneModalContent(zoneId, app) {
           <div class="map-size-label">
             Первичный замок на карте: <strong style="color:${selectedCastleMeta.color};">${esc(selectedCastleMeta.name)}</strong>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:6px;">
             ${CASTLE_FACTION_IDS.map((fid) => {
               const fm = CASTLE_FACTIONS[fid];
               const act = fid === selectedCastleFaction;

@@ -2941,7 +2941,7 @@ const actions = {
 
     if (targetType === 'doll') {
       const targetKey = String(targetSlot);
-      const validSlot = resolveDollSlotForItem(item);
+      const validSlot = resolveDollSlotForItem(item, targetKey);
       if (!validSlot || validSlot !== targetKey) {
         restoreSource();
         showToast('Этот предмет не подходит для данного слота.');
@@ -2965,7 +2965,7 @@ const actions = {
         dstHero.mainHand = { ...item, slot: 'weapon', weaponType: wt, ...(isMt ? { isMount: true } : {}) };
         if (isTwoHandedWeapon(wt)) dstHero.offHand = { id: null, itemType: null };
       } else if (targetKey === 'offHand') {
-        dstHero.offHand = { ...item, itemType: item.itemType || 'shield' };
+        dstHero.offHand = { ...item, itemType: item.itemType || item.weaponType || 'shield' };
       } else if (targetKey === 'armor') {
         dstHero.armor = { ...item, armorType: item.armorType || 'heavy' };
       } else if (targetKey === 'helmet') {

@@ -749,6 +749,181 @@ export const SUPPORT_UNIT_TYPES = {
     auraAtkPct: 0.22,
     auraDefPct: 0.16,
   },
+  // === Цитадель стихий / Замок элементалей (8 рангов существ) ===
+  el_pixie: {
+    id: 'el_pixie',
+    faction: 'elemental',
+    name: 'Фея',
+    short: 'ФЕЯ',
+    role: 'Быстрая крылатая искорка',
+    tier: 1,
+    cost: 34,
+    color: '#95f2c4',
+    hp: 22,
+    atk: 6,
+    def: 4,
+    spd: 12,
+    range: 1,
+    moveRange: 6,
+    skillType: 'power_strike',
+    skillName: 'Укол пыльцы',
+    skillDesc: 'Стремительный укол крылатого духа (125% урона).',
+    skillMult: 1.25,
+  },
+  el_air: {
+    id: 'el_air',
+    faction: 'elemental',
+    name: 'Элементаль воздуха',
+    short: 'ЭЛВ',
+    role: 'Стремительный вихрь',
+    tier: 2,
+    cost: 70,
+    color: '#a3ebff',
+    hp: 46,
+    atk: 11,
+    def: 7,
+    spd: 13,
+    range: 1,
+    moveRange: 6,
+    skillType: 'debuff_enemy',
+    skillName: 'Шквальный порыв',
+    skillDesc: 'Сбивает врага ветром: -2 скорости и -12% атаки на 2 хода.',
+    debuffAtkPct: 0.12,
+    debuffSpdFlat: 2,
+    debuffTurns: 2,
+  },
+  el_water: {
+    id: 'el_water',
+    faction: 'elemental',
+    name: 'Элементаль воды',
+    short: 'ЭВО',
+    role: 'Водяной стрелок и лекарь',
+    tier: 3,
+    cost: 128,
+    color: '#4ea8f0',
+    hp: 76,
+    atk: 14,
+    def: 12,
+    mag: 14,
+    spd: 10,
+    range: 4,
+    moveRange: 4,
+    skillType: 'heal_ally',
+    skillName: 'Живая волна',
+    skillDesc: 'Омывает союзника целебной водой и даёт +12% защиты на 2 хода.',
+    healMult: 2.0,
+    buffDefPct: 0.12,
+    buffTurns: 2,
+  },
+  el_earth: {
+    id: 'el_earth',
+    faction: 'elemental',
+    name: 'Элементаль земли',
+    short: 'ЭЗМ',
+    role: 'Каменный бастион',
+    tier: 4,
+    cost: 195,
+    color: '#c2a06b',
+    hp: 138,
+    atk: 19,
+    def: 22,
+    spd: 7,
+    range: 1,
+    moveRange: 3,
+    skillType: 'buff_shield',
+    skillName: 'Каменная кожа',
+    skillDesc: '+34% защиты союзнику на 2 хода.',
+    buffDefPct: 0.34,
+    buffTurns: 2,
+  },
+  el_fire: {
+    id: 'el_fire',
+    faction: 'elemental',
+    name: 'Элементаль огня',
+    short: 'ЭОГ',
+    role: 'Пылающий боец стихии',
+    tier: 5,
+    cost: 275,
+    color: '#ff8a42',
+    hp: 124,
+    atk: 26,
+    def: 15,
+    mag: 16,
+    spd: 12,
+    range: 1,
+    moveRange: 5,
+    skillType: 'power_strike',
+    skillName: 'Вспышка пламени',
+    skillDesc: 'Обжигающий удар огнём (140% урона).',
+    skillMult: 1.4,
+  },
+  el_energy: {
+    id: 'el_energy',
+    faction: 'elemental',
+    name: 'Элементаль энергии',
+    short: 'ЭЭН',
+    role: 'Дальний разряд арканы',
+    tier: 6,
+    cost: 395,
+    color: '#b48bff',
+    hp: 168,
+    atk: 30,
+    def: 22,
+    mag: 26,
+    spd: 13,
+    range: 5,
+    moveRange: 5,
+    skillType: 'ranged_volley',
+    skillName: 'Цепной разряд',
+    skillDesc: 'Мощный дальний залп энергией по врагу.',
+    skillMult: 1.35,
+  },
+  el_storm: {
+    id: 'el_storm',
+    faction: 'elemental',
+    name: 'Элементаль бури',
+    short: 'ЭБР',
+    role: 'Грозовой великан',
+    tier: 7,
+    cost: 645,
+    color: '#63d6ff',
+    hp: 295,
+    atk: 44,
+    def: 34,
+    mag: 28,
+    spd: 14,
+    range: 4,
+    moveRange: 6,
+    skillType: 'debuff_enemy',
+    skillName: 'Грозовой шквал',
+    skillDesc: 'Оглушает громом: -22% защиты и -2 скорости на 2 хода.',
+    debuffDefPct: 0.22,
+    debuffSpdFlat: 2,
+    debuffTurns: 2,
+  },
+  el_phoenix: {
+    id: 'el_phoenix',
+    faction: 'elemental',
+    name: 'Феникс',
+    short: 'ФНК',
+    role: 'Бессмертная птица пламени',
+    tier: 8,
+    cost: 1010,
+    color: '#ffbe4a',
+    hp: 405,
+    atk: 57,
+    def: 42,
+    mag: 32,
+    spd: 17,
+    range: 1,
+    moveRange: 8,
+    skillType: 'passive_aura',
+    skillName: 'Жар возрождения',
+    skillDesc: 'Пассивная аура (R2): +24% атаки и +14% защиты всем союзникам рядом.',
+    auraRadius: 2,
+    auraAtkPct: 0.24,
+    auraDefPct: 0.14,
+  },
 };
 
 export const SUPPORT_TYPE_IDS = ['banner_guard', 'hex_acolyte', 'archer_servant', 'iron_squire', 'war_bard'];
@@ -772,6 +947,16 @@ export const UNDEAD_CASTLE_UNIT_IDS = [
   'ud_bone_dragon',
   'ud_reaper',
 ];
+export const ELEMENTAL_CASTLE_UNIT_IDS = [
+  'el_pixie',
+  'el_air',
+  'el_water',
+  'el_earth',
+  'el_fire',
+  'el_energy',
+  'el_storm',
+  'el_phoenix',
+];
 export const CASTLE_FACTIONS = {
   human: {
     id: 'human',
@@ -789,8 +974,16 @@ export const CASTLE_FACTIONS = {
     desc: 'Тёмная твердыня нежити: скелеты, вампиры, личи и драконы.',
     starterUnitId: 'ud_skeleton',
   },
+  elemental: {
+    id: 'elemental',
+    name: 'Цитадель стихий',
+    short: 'Элементали',
+    color: '#57d4ff',
+    desc: 'Кристальная твердыня стихий: феи, элементали и фениксы.',
+    starterUnitId: 'el_pixie',
+  },
 };
-export const CASTLE_FACTION_IDS = ['human', 'undead'];
+export const CASTLE_FACTION_IDS = ['human', 'undead', 'elemental'];
 export const DEFAULT_CASTLE_FACTION = 'human';
 export const EXPEDITION_RESOURCE_KEYS = ['gold', 'wood', 'metal', 'sulfur', 'crystals', 'mercury', 'gems'];
 
@@ -973,16 +1166,87 @@ export const UNDEAD_CASTLE_DWELLINGS = {
   },
 };
 
+export const ELEMENTAL_CASTLE_DWELLINGS = {
+  el_pixie: {
+    tier: 1, name: 'Роща фей', weeklyGrowth: 7, maxLevel: 3,
+    buildCost: { gold: 78, wood: 0, metal: 0 },
+    upgradeCosts: [
+      { gold: 108, wood: 2, metal: 1 },
+      { gold: 215, wood: 3, metal: 2, gems: 1 },
+    ],
+  },
+  el_air: {
+    tier: 2, name: 'Алтарь воздуха', weeklyGrowth: 4, maxLevel: 3,
+    buildCost: { gold: 145, wood: 3, metal: 0 },
+    upgradeCosts: [
+      { gold: 185, wood: 4, metal: 1 },
+      { gold: 325, wood: 5, metal: 2, mercury: 1 },
+    ],
+  },
+  el_water: {
+    tier: 3, name: 'Алтарь воды', weeklyGrowth: 3, maxLevel: 3,
+    buildCost: { gold: 225, wood: 4, metal: 2 },
+    upgradeCosts: [
+      { gold: 265, wood: 4, metal: 3, crystals: 1 },
+      { gold: 430, wood: 6, metal: 4, crystals: 2, gems: 1 },
+    ],
+  },
+  el_earth: {
+    tier: 4, name: 'Монолит земли', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 330, wood: 5, metal: 4 },
+    upgradeCosts: [
+      { gold: 375, wood: 5, metal: 5, sulfur: 1 },
+      { gold: 575, wood: 6, metal: 6, sulfur: 2, crystals: 1 },
+    ],
+  },
+  el_fire: {
+    tier: 5, name: 'Алтарь огня', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 455, wood: 6, metal: 5, sulfur: 1, mercury: 1 },
+    upgradeCosts: [
+      { gold: 495, wood: 6, metal: 5, sulfur: 2, mercury: 2 },
+      { gold: 745, wood: 8, metal: 6, sulfur: 3, mercury: 3 },
+    ],
+  },
+  el_energy: {
+    tier: 6, name: 'Алтарь энергии', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 635, wood: 8, metal: 7, crystals: 2, gems: 1 },
+    upgradeCosts: [
+      { gold: 695, wood: 8, metal: 7, crystals: 2, gems: 2 },
+      { gold: 995, wood: 10, metal: 9, crystals: 3, gems: 3 },
+    ],
+  },
+  el_storm: {
+    tier: 7, name: 'Чертог бури', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 920, wood: 10, metal: 10, mercury: 2, gems: 2, crystals: 2 },
+    upgradeCosts: [
+      { gold: 1040, wood: 10, metal: 10, mercury: 3, gems: 3, crystals: 2 },
+      { gold: 1470, wood: 12, metal: 12, mercury: 4, gems: 4, crystals: 4 },
+    ],
+  },
+  el_phoenix: {
+    tier: 8, name: 'Погребальный пик', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 1380, wood: 14, metal: 14, sulfur: 3, crystals: 3, mercury: 3, gems: 3 },
+    upgradeCosts: [
+      { gold: 1580, wood: 14, metal: 14, sulfur: 4, crystals: 4, mercury: 4, gems: 4 },
+      { gold: 2150, wood: 18, metal: 18, sulfur: 6, crystals: 6, mercury: 6, gems: 6 },
+    ],
+  },
+};
+
 export function getCastleFactionMeta(faction = DEFAULT_CASTLE_FACTION) {
   return CASTLE_FACTIONS[faction] || CASTLE_FACTIONS.human;
 }
 
 export function getCastleUnitIds(faction = DEFAULT_CASTLE_FACTION) {
-  return faction === 'undead' ? UNDEAD_CASTLE_UNIT_IDS : HUMAN_CASTLE_UNIT_IDS;
+  if (faction === 'undead') return UNDEAD_CASTLE_UNIT_IDS;
+  if (faction === 'elemental') return ELEMENTAL_CASTLE_UNIT_IDS;
+  return HUMAN_CASTLE_UNIT_IDS;
 }
 
 export function getCastleDwellingsDef(faction = DEFAULT_CASTLE_FACTION) {
-  return faction === 'undead' ? UNDEAD_CASTLE_DWELLINGS : HUMAN_CASTLE_DWELLINGS;
+  if (faction === 'undead') return UNDEAD_CASTLE_DWELLINGS;
+  if (faction === 'elemental') return ELEMENTAL_CASTLE_DWELLINGS;
+  return HUMAN_CASTLE_DWELLINGS;
 }
 
 export const ALL_SUPPORT_TYPE_IDS = Object.keys(SUPPORT_UNIT_TYPES);
@@ -1096,6 +1360,7 @@ export const HERO_NAMES = {
 
 export const CASTLE_NAMES = ['Кремень-град', 'Ясеневая башня', 'Воронье гнездо', 'Светлый дозор'];
 export const UNDEAD_CASTLE_NAMES = ['Чёрный погост', 'Пепельный шпиль', 'Костяной трон', 'Туманный склеп'];
+export const ELEMENTAL_CASTLE_NAMES = ['Лазурный пик', 'Кристалл ветров', 'Сердце стихий', 'Огненный венец'];
 
 export const SHRINE_TYPES = [
   {
@@ -1143,6 +1408,10 @@ export const DWELLING_DEFS = {
   ud_zombie: { label: 'Чумное кладбище', weeklyGrowth: 4, startStock: 3 },
   ud_wraith: { label: 'Гробница теней', weeklyGrowth: 3, startStock: 2 },
   ud_vampire: { label: 'Багровый особняк', weeklyGrowth: 2, startStock: 2 },
+  el_pixie: { label: 'Роща фей', weeklyGrowth: 7, startStock: 6 },
+  el_air: { label: 'Алтарь воздуха', weeklyGrowth: 4, startStock: 3 },
+  el_water: { label: 'Алтарь воды', weeklyGrowth: 3, startStock: 2 },
+  el_earth: { label: 'Монолит земли', weeklyGrowth: 2, startStock: 2 },
 };
 
 export const RIVAL_FACTION_COLORS = ['#cf4a44', '#9b59d6', '#d98c2b', '#2ea399'];

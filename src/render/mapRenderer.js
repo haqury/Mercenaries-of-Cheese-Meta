@@ -791,6 +791,10 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
               r = obj.captured ? 72 : 106;
               g = obj.captured ? 236 : 217;
               b = obj.captured ? 222 : 207;
+            } else if (obj.faction === 'elemental') {
+              r = obj.captured ? 92 : 87;
+              g = obj.captured ? 224 : 212;
+              b = obj.captured ? 255 : 255;
             } else {
               r = obj.captured ? 86 : 230;
               g = obj.captured ? 168 : 226;
@@ -1127,6 +1131,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
                 ? (expedition.rivalFactions || []).find((f) => f.id === obj.owner) || null
                 : null;
             const isUndead = obj.faction === 'undead';
+            const isElemental = obj.faction === 'elemental';
             const isPrimary = Boolean(obj.isPrimaryCastle || obj.id === expedition.primaryCastleId);
             const key = obj.captured || rivalOwner ? 'castle_captured' : 'castle_neutral';
             const spr = getMapSprite(key);
@@ -1139,6 +1144,16 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
                 m.size * 0.9,
                 'rgba(66, 198, 188, 0.24)',
                 'rgba(18, 44, 48, 0)'
+              );
+            } else if (isElemental) {
+              drawSoftHalo(
+                ctx,
+                cx,
+                cy - m.size * 0.25,
+                m.size * 1.48,
+                m.size * 0.94,
+                'rgba(88, 212, 255, 0.28)',
+                'rgba(24, 92, 168, 0)'
               );
             } else if (isPrimary) {
               drawSoftHalo(
@@ -1155,6 +1170,8 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
             ctx.save();
             if (isUndead) {
               ctx.filter = 'hue-rotate(155deg) saturate(0.75) brightness(0.78)';
+            } else if (isElemental) {
+              ctx.filter = 'hue-rotate(188deg) saturate(1.35) brightness(1.12)';
             }
             const placed = drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.16, m.size * 3.05);
             ctx.restore();

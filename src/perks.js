@@ -8,8 +8,6 @@ import { getHexNeighbors, inHexBounds, offsetToCube } from './logic/hex.js';
 
 export const MELEE_DEBUFF_MODES = {
   armor_crack: { id: 'armor_crack', name: 'Улучшенный удар: Раскол брони', short: 'Раскол брони', desc: 'Ближний удар снижает защиту цели', color: '#e69d45', tierRank: 1, requiredLevel: 1 },
-  weakness: { id: 'weakness', name: 'Улучшенный удар: Слабость', short: 'Слабость', desc: 'Ближний удар снижает урон цели', color: '#cf74b8', tierRank: 1, requiredLevel: 1 },
-  slow: { id: 'slow', name: 'Улучшенный удар: Замедление', short: 'Замедление', desc: 'Ближний удар снижает скорость цели', color: '#74b8e6', tierRank: 1, requiredLevel: 1 },
 };
 
 export const RANGED_MODES = {
@@ -138,6 +136,96 @@ export const COMBAT_SKILL_CATALOG = {
     tierRank: 4,
     requiredLevel: 30,
     cost: 4,
+  },
+  horizontal_strike: {
+    id: 'horizontal_strike',
+    group: 'melee',
+    name: 'Горизонтальный удар',
+    short: 'Гориз. удар',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит удар по дуге — +10% урона за уровень врагам в соседних клетках.',
+    passive: true,
+    color: '#f2b05a',
+    tierRank: 1,
+    requiredLevel: 1,
+    cost: 1,
+  },
+  piercing_strike: {
+    id: 'piercing_strike',
+    group: 'melee',
+    name: 'Пробивающий удар I',
+    short: 'Пробив. удар I',
+    desc: 'Пассивный: ближняя атака (включая контрудар) пробивает на 1 гекс за целью, нанося +15% урона за уровень.',
+    passive: true,
+    color: '#e87654',
+    pierceRange: 1,
+    tierRank: 1,
+    requiredLevel: 1,
+    cost: 1,
+  },
+  piercing_strike_2: {
+    id: 'piercing_strike_2',
+    group: 'melee',
+    name: 'Пробивающий удар II',
+    short: 'Пробив. удар II',
+    desc: 'Пассивный: ближняя атака (включая контрудар) пробивает на 2 гекса за целью, нанося +15% урона за уровень.',
+    passive: true,
+    color: '#e8614a',
+    pierceRange: 2,
+    tierRank: 2,
+    requiredLevel: 10,
+    cost: 2,
+  },
+  piercing_strike_3: {
+    id: 'piercing_strike_3',
+    group: 'melee',
+    name: 'Пробивающий удар III',
+    short: 'Пробив. удар III',
+    desc: 'Пассивный: ближняя атака (включая контрудар) пробивает на 3 гекса за целью, нанося +15% урона за уровень.',
+    passive: true,
+    color: '#e8483c',
+    pierceRange: 3,
+    tierRank: 3,
+    requiredLevel: 20,
+    cost: 3,
+  },
+  whirlwind_strike: {
+    id: 'whirlwind_strike',
+    group: 'melee',
+    name: 'Вихревая атака I',
+    short: 'Вихрь I',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 1 гекс.',
+    passive: true,
+    color: '#6ec8e8',
+    whirlwindRadius: 1,
+    tierRank: 1,
+    requiredLevel: 1,
+    cost: 1,
+  },
+  whirlwind_strike_2: {
+    id: 'whirlwind_strike_2',
+    group: 'melee',
+    name: 'Вихревая атака II',
+    short: 'Вихрь II',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 2 гекса.',
+    passive: true,
+    color: '#52b5f0',
+    whirlwindRadius: 2,
+    tierRank: 2,
+    requiredLevel: 10,
+    cost: 2,
+  },
+  whirlwind_strike_3: {
+    id: 'whirlwind_strike_3',
+    group: 'melee',
+    name: 'Вихревая атака III',
+    short: 'Вихрь III',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 3 гекса.',
+    passive: true,
+    color: '#3a9ef5',
+    whirlwindRadius: 3,
+    tierRank: 3,
+    requiredLevel: 20,
+    cost: 3,
   },
 };
 export const COMBAT_SKILL_IDS = Object.keys(COMBAT_SKILL_CATALOG);
@@ -310,7 +398,7 @@ export const GLOBAL_SKILL_CATALOG = {
 export const GLOBAL_SKILL_IDS = Object.keys(GLOBAL_SKILL_CATALOG);
 
 export const PERK_BRANCHES = [
-  { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол/слабость/замедл.)' },
+  { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол брони)' },
   { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
   { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
   { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
@@ -331,7 +419,7 @@ export function createDefaultPerks() {
 
   return {
     standard: 0,
-    meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
+    meleeSkills: { armor_crack: 0 },
     rangedSkills,
     combatSkills,
     spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
@@ -365,6 +453,7 @@ export function syncLegacyPerkFields(perks) {
   let bestMeleeMode = perks.meleeDebuff?.mode || 'armor_crack';
   let bestMeleeRank = 0;
   for (const [k, r] of Object.entries(perks.meleeSkills || {})) {
+    if (!MELEE_DEBUFF_MODES[k]) continue;
     if (r > bestMeleeRank || (r === bestMeleeRank && k === bestMeleeMode)) {
       bestMeleeRank = r;
       bestMeleeMode = k;
@@ -434,9 +523,10 @@ export function normalizeHeroPerks(hero) {
 
   const meleeSkills = {
     armor_crack: Math.max(0, Number(cur.meleeSkills?.armor_crack || 0)),
-    weakness: Math.max(0, Number(cur.meleeSkills?.weakness || 0)),
-    slow: Math.max(0, Number(cur.meleeSkills?.slow || 0)),
   };
+  const legacyMeleeRefund =
+    Math.max(0, Math.floor(Number(cur.meleeSkills?.weakness || 0))) +
+    Math.max(0, Math.floor(Number(cur.meleeSkills?.slow || 0)));
   if (!cur.meleeSkills && (cur.meleeDebuff?.rank || 0) > 0) {
     const m = MELEE_DEBUFF_MODES[cur.meleeDebuff.mode] ? cur.meleeDebuff.mode : 'armor_crack';
     meleeSkills[m] = Math.max(meleeSkills[m], Math.floor(Number(cur.meleeDebuff.rank || 0)));
@@ -448,7 +538,7 @@ export function normalizeHeroPerks(hero) {
   for (const id of Object.keys(RANGED_MODES)) {
     rangedSkills[id] = Math.max(0, Number(cur.rangedSkills?.[id] || 0));
   }
-  let legacyRangedRefund = legacySingleRefund + legacyStandardRefund;
+  let legacyRangedRefund = legacySingleRefund + legacyStandardRefund + legacyMeleeRefund;
   if (!cur.rangedSkills && (cur.ranged?.rank || 0) > 0) {
     if (RANGED_MODES[cur.ranged.mode]) {
       rangedSkills[cur.ranged.mode] = Math.max(rangedSkills[cur.ranged.mode], Math.floor(Number(cur.ranged.rank || 0)));
@@ -840,10 +930,28 @@ export function getHeroUnlockedSpells(heroOrUnit) {
 
 export function getHeroCombatPassiveBonuses(heroOrUnit) {
   const cs = heroOrUnit?.perks?.combatSkills || {};
+  const toLv = (v) => Math.max(0, Math.floor(Number(v || 0)));
+  const piercingTiers = ['piercing_strike', 'piercing_strike_2', 'piercing_strike_3']
+    .map((id) => ({
+      id,
+      range: COMBAT_SKILL_CATALOG[id].pierceRange || 1,
+      level: toLv(cs[id]),
+    }))
+    .filter((t) => t.level > 0);
+  const whirlwindTiers = ['whirlwind_strike', 'whirlwind_strike_2', 'whirlwind_strike_3']
+    .map((id) => ({
+      id,
+      radius: COMBAT_SKILL_CATALOG[id].whirlwindRadius || 1,
+      level: toLv(cs[id]),
+    }))
+    .filter((t) => t.level > 0);
   return {
-    retaliationBonus: Math.max(0, Math.floor(Number(cs.retaliation || 0))),
-    extraAttackHits: Math.max(0, Math.floor(Number(cs.attack_speed || 0))),
-    extraCounterHits: Math.max(0, Math.floor(Number(cs.counter_frequency || 0))),
+    retaliationBonus: toLv(cs.retaliation),
+    extraAttackHits: toLv(cs.attack_speed),
+    extraCounterHits: toLv(cs.counter_frequency),
+    horizontalStrikeLevel: toLv(cs.horizontal_strike),
+    piercingTiers,
+    whirlwindTiers,
   };
 }
 
@@ -903,34 +1011,14 @@ export function getAuraColor(auraPerk) {
 export function getMeleeDebuffSpec(meleePerk, forcedMode = null) {
   const mode = forcedMode || meleePerk?.mode || 'armor_crack';
   const r = meleePerk?.rank || 0;
-  if (r <= 0) return null;
+  if (r <= 0 || mode !== 'armor_crack') return null;
   const turns = 1 + Math.floor(r / 2);
-  if (mode === 'armor_crack') {
-    return {
-      type: 'perk_armor_crack',
-      label: 'Раскол брони',
-      defPct: Math.min(0.55, 0.12 + r * 0.06),
-      atkPct: 0,
-      spdFlat: 0,
-      turns,
-    };
-  }
-  if (mode === 'weakness') {
-    return {
-      type: 'perk_weakness',
-      label: 'Слабость',
-      defPct: 0,
-      atkPct: Math.min(0.45, 0.1 + r * 0.05),
-      spdFlat: 0,
-      turns,
-    };
-  }
   return {
-    type: 'perk_slow',
-    label: 'Замедление',
-    defPct: 0,
+    type: 'perk_armor_crack',
+    label: 'Раскол брони',
+    defPct: Math.min(0.55, 0.12 + r * 0.06),
     atkPct: 0,
-    spdFlat: Math.min(5, 1 + Math.floor((r + 1) / 2)),
+    spdFlat: 0,
     turns,
   };
 }
@@ -1039,6 +1127,65 @@ export function getRangedAffectedHexes(attacker, target, rangedPerk) {
       seen.add(key);
       out.push(off);
     }
+  }
+  return out;
+}
+
+/**
+ * Гексы дуги «Горизонтального удара»: соседние одновременно с атакующим и целью.
+ */
+export function getMeleeArcHexes(attacker, target) {
+  const aNeighbors = new Set(getHexNeighbors(attacker.q, attacker.r).map((n) => `${n.q},${n.r}`));
+  return getHexNeighbors(target.q, target.r).filter(
+    (n) => aNeighbors.has(`${n.q},${n.r}`) && !(n.q === attacker.q && n.r === attacker.r)
+  );
+}
+
+/**
+ * Гексы позади цели для «Пробивающего удара» (от 1 до range гексов строго за целью).
+ */
+export function getMeleePierceHexes(attacker, target, range = 1) {
+  const maxLen = Math.max(0, Math.floor(Number(range || 0)));
+  if (maxLen <= 0) return [];
+  const ac = offsetToCube(attacker.q, attacker.r);
+  const tc = offsetToCube(target.q, target.r);
+  const dx = tc.x - ac.x;
+  const dy = tc.y - ac.y;
+  const dz = tc.z - ac.z;
+  const dist = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+  if (dist !== 1) return [];
+  const out = [];
+  for (let step = 1; step <= maxLen; step++) {
+    const off = cubeToOffset(tc.x + dx * step, tc.z + dz * step);
+    if (!inHexBounds(off.q, off.r)) break;
+    out.push({ q: off.q, r: off.r, step });
+  }
+  return out;
+}
+
+/**
+ * Гексы вокруг атакующего для «Вихревой атаки» в радиусе 1..radius.
+ */
+export function getMeleeWhirlwindHexes(attacker, radius = 1) {
+  const maxR = Math.max(0, Math.floor(Number(radius || 0)));
+  if (maxR <= 0) return [];
+  const out = [];
+  const visited = new Set([`${attacker.q},${attacker.r}`]);
+  let frontier = [{ q: attacker.q, r: attacker.r, dist: 0 }];
+  while (frontier.length > 0) {
+    const next = [];
+    for (const cur of frontier) {
+      if (cur.dist >= maxR) continue;
+      for (const n of getHexNeighbors(cur.q, cur.r)) {
+        const k = `${n.q},${n.r}`;
+        if (visited.has(k)) continue;
+        visited.add(k);
+        const entry = { q: n.q, r: n.r, dist: cur.dist + 1 };
+        out.push(entry);
+        next.push(entry);
+      }
+    }
+    frontier = next;
   }
   return out;
 }

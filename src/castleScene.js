@@ -16,6 +16,7 @@ export const CASTLE_SCENE_H = 540;
 const TOWN_PANORAMA_PATHS = {
   human: 'assets/sprites/towns/castle_full.png',
   undead: 'assets/sprites/towns/necropolis_full.png',
+  elemental: 'assets/sprites/towns/elemental_full.png',
 };
 
 // Координаты { x, y, w, h } — центр и размер зоны здания в долях панорамы (16:9)
@@ -47,18 +48,35 @@ export const UNDEAD_CASTLE_BUILDING_SPOTS = [
   { key: 'ud_skeleton', label: 'Склеп костей', x: 0.86, y: 0.71, w: 0.14, h: 0.22 },
 ];
 
+export const ELEMENTAL_CASTLE_BUILDING_SPOTS = [
+  { key: 'town_hall', label: 'Ратуша', x: 0.35, y: 0.38, w: 0.14, h: 0.24 },
+  { key: 'el_earth', label: 'Монолит земли', x: 0.14, y: 0.41, w: 0.12, h: 0.26 },
+  { key: 'el_energy', label: 'Алтарь энергии', x: 0.25, y: 0.45, w: 0.10, h: 0.22 },
+  { key: 'el_storm', label: 'Чертог бури', x: 0.13, y: 0.64, w: 0.13, h: 0.18 },
+  { key: 'el_phoenix', label: 'Погребальный пик', x: 0.51, y: 0.17, w: 0.16, h: 0.29 },
+  { key: 'infirmary', label: 'Лазарет', x: 0.52, y: 0.43, w: 0.12, h: 0.22 },
+  { key: 'el_water', label: 'Алтарь воды', x: 0.67, y: 0.61, w: 0.12, h: 0.20 },
+  { key: 'el_fire', label: 'Алтарь огня', x: 0.70, y: 0.41, w: 0.12, h: 0.18 },
+  { key: 'el_air', label: 'Алтарь воздуха', x: 0.81, y: 0.42, w: 0.12, h: 0.22 },
+  { key: 'mage_guild', label: 'Гильдия магов', x: 0.90, y: 0.23, w: 0.10, h: 0.34 },
+  { key: 'el_pixie', label: 'Роща фей', x: 0.82, y: 0.61, w: 0.14, h: 0.18 },
+];
+
 export function getCastleBuildingSpots(faction = 'human') {
-  return faction === 'undead' ? UNDEAD_CASTLE_BUILDING_SPOTS : CASTLE_BUILDING_SPOTS;
+  if (faction === 'undead') return UNDEAD_CASTLE_BUILDING_SPOTS;
+  if (faction === 'elemental') return ELEMENTAL_CASTLE_BUILDING_SPOTS;
+  return CASTLE_BUILDING_SPOTS;
 }
 
 // Загрузка и кэш панорамных изображений
 const panoramaCache = {
   human: { status: 'idle', img: null },
   undead: { status: 'idle', img: null },
+  elemental: { status: 'idle', img: null },
 };
 
 function ensurePanoramaLoaded(faction = 'human') {
-  const key = faction === 'undead' ? 'undead' : 'human';
+  const key = faction === 'undead' ? 'undead' : faction === 'elemental' ? 'elemental' : 'human';
   const entry = panoramaCache[key];
   if (entry.status !== 'idle' || typeof Image === 'undefined') return entry;
   entry.status = 'loading';
@@ -79,6 +97,7 @@ function ensurePanoramaLoaded(faction = 'human') {
 export function preloadTownPanoramas() {
   ensurePanoramaLoaded('human');
   ensurePanoramaLoaded('undead');
+  ensurePanoramaLoaded('elemental');
 }
 
 // Эффект вспышки света и рассеивания тумана при постройке / улучшении здания
@@ -884,7 +903,8 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
   }
 
   const isUndead = castleObj.faction === 'undead';
-  const factionKey = isUndead ? 'undead' : 'human';
+  const isElemental = castleObj.faction === 'elemental';
+  const factionKey = isUndead ? 'undead' : isElemental ? 'elemental' : 'human';
   const pano = ensurePanoramaLoaded(factionKey);
   const usingPanorama = pano.status === 'ready' && Boolean(pano.img);
 
@@ -897,8 +917,14 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
       : cachedFallbackHuman || bakeFallbackBackdrop(false);
     if (bg) {
       ctx.drawImage(bg, 0, 0, W, H);
+      if (isElemental) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(42, 168, 224, 0.2)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
     } else {
-      ctx.fillStyle = isUndead ? '#152024' : '#3a4638';
+      ctx.fillStyle = isUndead ? '#152024' : isElemental ? '#142c44' : '#3a4638';
       ctx.fillRect(0, 0, W, H);
     }
     // Неровный берег реки с живыми отражениями и факелами у ворот (только на fallback)
@@ -910,7 +936,11 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
 
   // 2) Живая атмосфера поверх сцены (дымка и блики воды)
   ctx.save();
-  ctx.fillStyle = isUndead ? 'rgba(116, 206, 200, 0.08)' : 'rgba(255, 238, 198, 0.09)';
+  ctx.fillStyle = isUndead
+    ? 'rgba(116, 206, 200, 0.08)'
+    : isElemental
+      ? 'rgba(130, 232, 255, 0.10)'
+      : 'rgba(255, 238, 198, 0.09)';
   for (let i = 0; i < 4; i++) {
     const ox = ((i * 270 + timeSec * (6 + (i % 3) * 2)) % (W + 260)) - 130;
     const oy = 48 + (i % 3) * 34;
@@ -921,7 +951,11 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
   }
   if (usingPanorama) {
     // Лёгкое мерцание воды в левом нижнем углу и факелов у ворот
-    ctx.strokeStyle = isUndead ? 'rgba(146, 250, 240, 0.28)' : 'rgba(255, 238, 190, 0.25)';
+    ctx.strokeStyle = isUndead
+      ? 'rgba(146, 250, 240, 0.28)'
+      : isElemental
+        ? 'rgba(164, 246, 255, 0.34)'
+        : 'rgba(255, 238, 190, 0.25)';
     ctx.lineWidth = 1.6;
     const rx = W * 0.14 + Math.sin(timeSec * 1.9) * 10;
     ctx.beginPath();
@@ -930,11 +964,14 @@ export function renderCastleSceneCanvas(canvas, castleObj, selectedKey = null, t
     ctx.stroke();
 
     const gateTorchPulse = 0.2 + Math.sin(timeSec * 8.4) * 0.06;
-    const gtx = isUndead ? W * 0.61 : W * 0.62;
-    const gty = isUndead ? H * 0.72 : H * 0.72;
+    const gtx = isUndead ? W * 0.61 : isElemental ? W * 0.51 : W * 0.62;
+    const gty = isUndead ? H * 0.72 : isElemental ? H * 0.76 : H * 0.72;
     const tGlow = ctx.createRadialGradient(gtx, gty, 2, gtx, gty, 48);
-    tGlow.addColorStop(0, `rgba(255, 200, 88, ${gateTorchPulse})`);
-    tGlow.addColorStop(1, 'rgba(255, 160, 48, 0)');
+    tGlow.addColorStop(
+      0,
+      isElemental ? `rgba(122, 232, 255, ${gateTorchPulse})` : `rgba(255, 200, 88, ${gateTorchPulse})`
+    );
+    tGlow.addColorStop(1, isElemental ? 'rgba(64, 180, 255, 0)' : 'rgba(255, 160, 48, 0)');
     ctx.fillStyle = tGlow;
     ctx.beginPath();
     ctx.arc(gtx, gty, 48, 0, Math.PI * 2);
