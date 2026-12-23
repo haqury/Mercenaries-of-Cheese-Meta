@@ -5,7 +5,6 @@ import {
   INVESTABLE_STATS,
   ITEM_SLOTS,
   MAX_EXPEDITION_UNITS,
-  MAX_EXTRACT_SLOTS,
   OBJECT_TYPES,
   ROLES,
   SUPPORT_UNIT_TYPES,
@@ -33,11 +32,14 @@ import {
   SPELL_IDS,
   getAbilityRequirement,
   getAuraRadius,
+  getRangedAreaSize,
+  getRangedModeBase,
   getSpellTierName,
+  getSquadBestCreatureSpec,
   normalizeHeroPerks,
 } from '../perks.js';
 import { clampCamera, pixelToMapTile, renderMapCanvas, renderMapMinimap } from '../render/mapRenderer.js';
-import { drawHeroPortraitSprite, drawUnitSprite } from '../sprites.js';
+import { drawHeroPortraitSprite, drawSupportPortraitSprite, drawUnitSprite } from '../sprites.js';
 import {
   isEquippedRealItem,
   isTwoHandedWeapon,
@@ -56,8 +58,12 @@ function describeTile(tile, exp) {
   if (sq) {
     const activeSq = getActiveSquad(exp);
     const isAct = activeSq && sq.id === activeSq.id;
+    const isOpponent = Boolean(exp?.hotseat && activeSq && (sq.owner || 'p1') !== (activeSq.owner || 'p1'));
     const hCount = sq.heroes?.length || 0;
     const sCount = sq.supportUnits?.length || 0;
+    if (isOpponent) {
+      return `Отряд ${sq.owner === 'p2' ? 'Игрока 2' : 'Игрока 1'} «${sq.name}» (${hCount} гер.${sCount ? ` + ${sCount} стек.` : ''}) · ЛКМ — атаковать!`;
+    }
     return `${isAct ? 'Ваш активный отряд' : 'Дружественный отряд'} «${sq.name}» (${hCount} гер.${sCount ? ` + ${sCount} стек.` : ''}) · ${isAct ? 'ПКМ — меню отряда' : 'ЛКМ — выбрать · ПКМ — меню отряда'}`;
   }
   if (tile.explored === false) {
@@ -75,11 +81,17 @@ function describeTile(tile, exp) {
   const obj = tile.object;
   if (obj) {
     if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) {
-      const comp = formatEnemyGroupComposition(obj.enemy);
-      const total = obj.enemy?.totalCount || 1;
-      const tier = obj.enemy?.sizeLabel || getStackSizeLabel(total);
-      const threat = getEnemyThreatInfo(obj.enemy, exp?.entryPower);
-      text += ` · ${obj.label}: ${comp} (${tier}, ${threat.label})`;
+      if (obj.isMonsterTarget) {
+        text += ` · ЦЕЛЬ ОХОТЫ: ${obj.label} (бродячее чудище ${obj.monsterTier || 7} ур.)`;
+      } else if (obj.isRivalHeroSquad) {
+        text += ` · ЦЕЛЬ: ${obj.label} (отряд героев соперника)`;
+      } else {
+        const comp = formatEnemyGroupComposition(obj.enemy);
+        const total = obj.enemy?.totalCount || 1;
+        const tier = obj.enemy?.sizeLabel || getStackSizeLabel(total);
+        const threat = getEnemyThreatInfo(obj.enemy, exp?.entryPower);
+        text += ` · ${obj.label}: ${comp} (${tier}, ${threat.label})`;
+      }
     } else if (obj.type === OBJECT_TYPES.CASTLE) {
       const comp = obj.enemy ? formatEnemyGroupComposition(obj.enemy) : '';
       text += obj.captured
@@ -350,10 +362,12 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
   `;
 }
 
-function renderSupportArtPaneHtml(selSupport) {
+function renderSupportArtPaneHtml(selSupport, squadHeroes = []) {
   const tpl = SUPPORT_UNIT_TYPES[selSupport.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
   const count = Math.max(1, Number(selSupport.count || 1));
-  const specRank = selSupport.specRank || 0;
+  const bestSpec = getSquadBestCreatureSpec(squadHeroes, selSupport.typeId);
+  const specRank = bestSpec.rank || 0;
+  const specPct = Math.round((bestSpec.statPct || 0) * 100);
   return `
     <div class="homm-support-backdrop" style="--sup-accent:${esc(tpl.color || '#6ec495')};">
       <div class="homm-support-card-head">
@@ -365,7 +379,7 @@ function renderSupportArtPaneHtml(selSupport) {
       </div>
       <div class="homm-support-tags">
         <span class="homm-tag">${esc(tpl.role || 'слуга')}</span>
-        ${specRank > 0 ? `<span class="homm-tag gold">Спец. ур. ${specRank}</span>` : ''}
+        ${specRank > 0 ? `<span class="homm-tag gold">Спец. ур. ${specRank} (+${specPct}%)</span>` : ''}
         ${selSupport.fromReserve ? `<span class="homm-tag emerald">Из резерва</span>` : ''}
       </div>
     </div>
@@ -397,7 +411,7 @@ function renderLootModalHtml(exp, activeSquad, app) {
   const leftPaneHtml = selHero
     ? renderHeroEquipmentPaneHtml(selHero, { showActions: true })
     : selSupport
-      ? renderSupportArtPaneHtml(selSupport) +
+      ? renderSupportArtPaneHtml(selSupport, heroes) +
         `<div class="muted" style="font-size:11.5px;text-align:center;">Слуги не носят предметы — выберите героя снизу.</div>`
       : '';
 
@@ -577,7 +591,6 @@ function renderSquadMenuModalHtml(exp, squad, app) {
     const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
     const skillRowsHtml = [
-      renderHeroProgRow(selHero, { branchId: 'standard', title: 'Стандартный бой', desc: '+2 Силы и +2 Защиты за ур.', rank: p.standard || 0, tierRank: 1 }, showUnavailable),
       ...meleeCombatSkills.map((sk) =>
         renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
       ),
@@ -587,9 +600,11 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       ...rangedCombatSkills.map((sk) =>
         renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
       ),
-      ...Object.values(RANGED_MODES).map((m) =>
-        renderHeroProgRow(selHero, { branchId: `ranged:${m.id}`, title: m.name, desc: m.desc, rank: p.rangedSkills?.[m.id] || 0, tierRank: m.tierRank || 1 }, showUnavailable)
-      ),
+      ...Object.values(RANGED_MODES).map((m) => {
+        const sz = getRangedAreaSize(m);
+        const areaNote = getRangedModeBase(m) === 'line' ? `линия ${sz} г.` : `радиус ${sz} г.`;
+        return renderHeroProgRow(selHero, { branchId: `ranged:${m.id}`, title: m.name, desc: `${m.desc} (${areaNote})`, rank: p.rangedSkills?.[m.id] || 0, tierRank: m.tierRank || 1 }, showUnavailable);
+      }),
       ...SPELL_IDS.map((id) => {
         const sp = SPELL_CATALOG[id];
         const lv = p.spells?.[sp.id] || 0;
@@ -599,17 +614,21 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       ...AURA_IDS.map((id) => {
         const au = AURA_CATALOG[id];
         const lv = p.auras?.[au.id] || 0;
-        const rad = lv > 0 ? `Радиус ${getAuraRadius({ rank: lv })}` : 'Радиус 1 на ур. 1';
-        return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (${rad})`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
+        const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
+        return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (фикс. радиус ${rad} г.)`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
       }),
       ...ALL_CREATURE_SPEC_IDS.map((id) => {
         const meta = getCreatureSpecMeta(id);
         if (!meta) return '';
         const lv = p.creatureSpecs?.[id] || 0;
+        const hLv = Math.max(1, Number(selHero.level || 1));
+        const statPct = Math.round((lv || 1) * (6 + hLv * 2));
+        const outPct = Math.round((lv || 1) * (6 + hLv * 1));
+        const inPct = Math.min(60, Math.round((lv || 1) * (4 + hLv * 0.8)));
         const desc =
           meta.kind === 'enemy'
-            ? `Ур. существа ${meta.creatureLevel} (нужен герой ≥ ${meta.requiredHeroLevel})`
-            : meta.desc;
+            ? `Ур. существа ${meta.creatureLevel} (герой ≥ ${meta.requiredHeroLevel}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`
+            : `${meta.desc} · ${lv > 0 ? `+${statPct}%` : `+${statPct}% на ур.1`} (+2%/ур. героя, макс. в отряде)`;
         return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
       }),
     ].join('');
@@ -659,20 +678,32 @@ function renderSquadMenuModalHtml(exp, squad, app) {
   } else if (selSupport) {
     const tpl = SUPPORT_UNIT_TYPES[selSupport.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
     const count = Math.max(1, Number(selSupport.count || 1));
-    const specRank = selSupport.specRank || 0;
+    const bestSpec = getSquadBestCreatureSpec(squad.heroes || [], selSupport.typeId);
+    const specMult = 1 + (bestSpec.statPct || 0);
+    const specPct = Math.round((bestSpec.statPct || 0) * 100);
+    const skillPct = Math.round((bestSpec.skillPct || 0) * 100);
 
-    leftPaneHtml = renderSupportArtPaneHtml(selSupport);
+    leftPaneHtml = renderSupportArtPaneHtml(selSupport, squad.heroes || []);
 
     rightPaneHtml = `
       <div class="homm-sec-label">Характеристики стека</div>
       <div class="homm-sup-stats tabular">
         <div class="homm-sup-stat"><span>Количество</span><strong class="gold">×${count}</strong></div>
-        <div class="homm-sup-stat"><span>Здоровье (ед.)</span><strong>${tpl.hp}</strong></div>
-        <div class="homm-sup-stat"><span>Атака</span><strong>${tpl.atk ?? 10}</strong></div>
-        <div class="homm-sup-stat"><span>Защита</span><strong>${tpl.def ?? 8}</strong></div>
+        <div class="homm-sup-stat"><span>Здоровье (ед.)</span><strong>${Math.round(tpl.hp * specMult)}${specPct > 0 ? ` <span class="emerald" style="font-size:10px;">+${specPct}%</span>` : ''}</strong></div>
+        <div class="homm-sup-stat"><span>Атака</span><strong>${Math.round((tpl.atk ?? 10) * specMult)}</strong></div>
+        <div class="homm-sup-stat"><span>Защита</span><strong>${Math.round((tpl.def ?? 8) * specMult)}</strong></div>
         <div class="homm-sup-stat"><span>Скорость</span><strong>${tpl.spd ?? 8}</strong></div>
-        <div class="homm-sup-stat"><span>Специализация</span><strong class="emerald">${specRank > 0 ? `Ур. ${specRank}` : 'База'}</strong></div>
+        <div class="homm-sup-stat"><span>Специализация</span><strong class="emerald">${bestSpec.rank > 0 ? `Ур. ${bestSpec.rank} (+${specPct}%)` : 'База'}</strong></div>
       </div>
+      ${
+        bestSpec.rank > 0
+          ? `<div class="muted" style="font-size:11.5px;margin-top:6px;">
+               Макс. бонус отряда: <strong class="gold">${esc(bestSpec.heroName)}</strong> (ур. ${bestSpec.heroLevel}) — статы +${specPct}%, умение +${skillPct}% (не стакается).
+             </div>`
+          : `<div class="muted" style="font-size:11.5px;margin-top:6px;">
+               Бонус специализации зависит от уровня героя и не стакается между героями в отряде.
+             </div>`
+      }
       <div class="homm-sec-label" style="margin-top:12px;">Умение и аура</div>
       <div class="action-card" style="background:rgba(16,12,8,0.72);border-color:rgba(202,158,76,0.38);">
         <strong style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.skillName)}</strong>
@@ -891,7 +922,7 @@ export function renderMapView(container, app, actions) {
       <div class="action-card">
         <div class="sapphire" style="font-weight:700;">Портал выхода</div>
         <div class="soft" style="font-size:12px;">
-          Сохранит опыт, уровни, перки всех героев (включая разделённые отряды и гарнизоны) и ${exp.extractSlots.length}/${MAX_EXTRACT_SLOTS} предметов в таверну.
+          Сохранит опыт, уровни, перки и всё снаряжение при себе у каждого героя (включая разделённые отряды и гарнизоны).
         </div>
         <button type="button" class="btn-sm btn-emerald" data-action="extract-portal">
           Выйти через портал
@@ -923,14 +954,6 @@ export function renderMapView(container, app, actions) {
               <span class="map-res-label">Шахты</span>
               <strong class="tabular soft">${capturedMines.length}</strong>
             </div>
-            <div class="map-res-pill" title="Слоты выноса в таверну и походная сумка">
-              <span class="map-res-dot loot"></span>
-              <span class="map-res-label">Вынос</span>
-              <strong class="tabular emerald">${exp.extractSlots.length}/${MAX_EXTRACT_SLOTS}</strong>
-              <span class="muted">·</span>
-              <span class="map-res-label">Сумка</span>
-              <strong class="tabular soft">${exp.fieldLoot.length}</strong>
-            </div>
           </div>
           <div class="map-res-group">
             <div class="map-res-pill" title="Текущая игровая дата">
@@ -943,6 +966,23 @@ export function renderMapView(container, app, actions) {
             <div class="map-res-pill size-pill">
               <span class="mono muted">${esc(sizeBadge)}</span>
             </div>
+            ${
+              exp.hotseat
+                ? `<div class="map-res-pill" style="border-color:${exp.hotseatTurn === 'p2' ? 'rgba(217,83,79,0.7)' : 'rgba(91,147,214,0.7)'};">
+                     <strong style="color:${exp.hotseatTurn === 'p2' ? '#f08a84' : '#85bbf2'};">${exp.hotseatTurn === 'p2' ? 'Ход: Игрок 2' : 'Ход: Игрок 1'}</strong>
+                   </div>`
+                : exp.goal?.type === 'rival'
+                  ? `<div class="map-res-pill" style="border-color:rgba(245,149,83,0.7);">
+                       <strong style="color:#f5a962;">Соперники: ${exp.goal.defeated || 0}/${exp.goal.total || 1}</strong>
+                     </div>`
+                  : exp.goal?.type === 'monsters'
+                    ? `<div class="map-res-pill" style="border-color:rgba(240,101,93,0.7);">
+                         <strong class="crimson">Чудища 7+: ${exp.goal.defeated || 0}/${exp.goal.total || 1}</strong>
+                       </div>`
+                    : `<div class="map-res-pill" style="border-color:rgba(78,168,109,0.5);">
+                         <strong class="emerald">Цель: портал</strong>
+                       </div>`
+            }
           </div>
         </div>
 
@@ -972,198 +1012,162 @@ export function renderMapView(container, app, actions) {
         </div>
       </div>
 
-      <aside class="map-sidebar homm-sidebar">
+      <aside class="map-sidebar homm-sidebar homm3-panel">
         <div class="sidebar-section homm-minimap-box">
           <div class="homm-minimap-frame">
-            <canvas id="map-minimap-canvas" width="248" height="148" style="width:100%;height:auto;display:block;border-radius:3px;background:#0d100c;cursor:crosshair;"></canvas>
+            <canvas id="map-minimap-canvas" width="248" height="142" style="width:100%;height:auto;display:block;border-radius:2px;background:#0d100c;cursor:crosshair;"></canvas>
           </div>
           <div class="map-minimap-foot">
             <span class="mono muted">${esc(sizeBadge)}</span>
-            <button type="button" class="btn-sm btn-ghost" style="padding:2px 6px;font-size:11px;" data-action="center-camera">К отряду</button>
+            <button type="button" class="homm3-mini-btn" data-action="center-camera" title="Центрировать на отряде">⌖ К отряду</button>
           </div>
         </div>
 
+        <div class="homm3-status-plaque">
+          <div class="homm3-date-row">
+            <div class="homm3-date-badge tabular">
+              <span class="homm3-date-icon" aria-hidden="true">☀</span>
+              <span>М${Math.ceil(date.week / 4)} · Н${((date.week - 1) % 4) + 1} · Д${date.day}</span>
+            </div>
+            <div class="homm3-mp-text tabular" title="Очки движения активного отряда">
+              ОД <strong class="emerald">${Number(activeSquad.movePoints.toFixed(1))}</strong>/${activeSquad.maxMovePoints}
+            </div>
+          </div>
+          <div class="homm3-mp-track" aria-hidden="true">
+            <div class="homm3-mp-fill" style="width:${Math.max(0, Math.min(100, Math.round((activeSquad.movePoints / Math.max(1, activeSquad.maxMovePoints)) * 100)))}%;"></div>
+          </div>
+          <div class="homm3-res-grid tabular">
+            <div class="homm3-res-cell" title="Золото карты">
+              <svg class="homm3-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="#dfb350" stroke="#7a5416" stroke-width="1.4"/><circle cx="8" cy="8" r="3" fill="none" stroke="#fff3b0" stroke-width="1"/></svg>
+              <strong class="gold">${exp.localGold}</strong>
+            </div>
+            <div class="homm3-res-cell" title="Захваченные замки">
+              <svg class="homm3-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V7h2V4h2v2h4V4h2v3h2v7H9v-4H7v4H2z" fill="#8fb8e6" stroke="#2d4c73" stroke-width="1"/></svg>
+              <span>${capturedCastles.length}</span>
+            </div>
+            <div class="homm3-res-cell" title="Захваченные шахты">
+              <svg class="homm3-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l5-9 5 9H3z" fill="#a8b09a" stroke="#474d3d" stroke-width="1.1"/><circle cx="8" cy="9.5" r="1.8" fill="#f2ca6b"/></svg>
+              <span>${capturedMines.length}</span>
+            </div>
+            <div class="homm3-res-cell" title="Уровень лута / сила отряда">
+              <span class="homm3-cell-lbl">Л</span>
+              <span>${exp.lootLevel}</span>
+            </div>
+          </div>
+          ${
+            garrisonedList.length > 0
+              ? `<div class="homm3-garrison-note tabular">
+                   Гарнизоны (${garrisonedList.length}): ЗАЩ +${Math.round(exp.capturedCastleBonusDef * 100)}% · рег +${Math.round((exp.capturedCastleRegenPct || 0) * 100)}%
+                 </div>`
+              : ''
+          }
+        </div>
+
         ${
-          (exp.squads?.length || 0) > 1
-            ? `
-              <div class="sidebar-section" style="padding:8px 10px;">
-                <h3 class="sidebar-heading" style="margin-bottom:6px;">
-                  <span>Отряды на карте</span>
-                  <span class="tabular muted">${exp.squads.length}</span>
-                </h3>
+          (() => {
+            const ownSquads = exp.hotseat
+              ? (exp.squads || []).filter((sq) => (sq.owner || 'p1') === (exp.hotseatTurn || 'p1'))
+              : exp.squads || [];
+            if (ownSquads.length <= 1) return '';
+            return `
+              <div class="homm3-squads-bar">
+                <div class="homm3-sub-head">
+                  <span>ОТРЯДЫ</span>
+                  <span class="tabular">${ownSquads.length}</span>
+                </div>
                 <div class="map-squad-chips">
-                  ${exp.squads
+                  ${ownSquads
                     .map((sq) => {
                       const act = sq.id === activeSquad.id;
                       return `
-                        <button type="button" class="map-squad-chip ${act ? 'active' : ''}" data-select-squad="${esc(sq.id)}" title="Выбрать отряд (ПКМ — меню)">
+                        <button type="button" class="map-squad-chip homm3-sq-chip ${act ? 'active' : ''}" data-select-squad="${esc(sq.id)}" title="Выбрать отряд (ПКМ — меню)">
                           <strong>${esc(sq.name)}</strong>
-                          <span class="mono">${sq.heroes.length}г${sq.supportUnits.length ? `+${sq.supportUnits.length}` : ''} · ${Number(sq.movePoints.toFixed(1))} ОД</span>
+                          <span class="mono">${sq.heroes.length}г${sq.supportUnits.length ? `+${sq.supportUnits.length}` : ''} · ${Number(sq.movePoints.toFixed(0))}ОД</span>
                         </button>
                       `;
                     })
                     .join('')}
                 </div>
               </div>
-            `
-            : ''
+            `;
+          })()
         }
 
-        <div class="sidebar-section">
-          <h3 class="sidebar-heading">
-            <span>Нед. ${date.week} · День ${date.day}</span>
-            <span class="tabular soft">ОД ${Number(activeSquad.movePoints.toFixed(1))}/${activeSquad.maxMovePoints}</span>
-          </h3>
-          <div class="compact-row tabular">
-            <span class="muted">Золото карты:</span>
-            <strong class="gold">${exp.localGold}</strong>
-          </div>
-          <div class="compact-row tabular">
-            <span class="muted">Замки / Шахты:</span>
-            <strong class="soft">${capturedCastles.length} / ${capturedMines.length}</strong>
-          </div>
-          ${
-            garrisonedList.length > 0
-              ? `<div class="compact-row tabular">
-                   <span class="muted">Гарнизоны (${garrisonedList.length}):</span>
-                   <strong class="sapphire">ЗАЩ +${Math.round(exp.capturedCastleBonusDef * 100)}% · рег +${Math.round((exp.capturedCastleRegenPct || 0) * 100)}%</strong>
-                 </div>`
-              : ''
-          }
-          <div class="compact-row tabular">
-            <span class="muted">Уровень лута / сила:</span>
-            <strong class="soft">Ур.${exp.lootLevel} / ${exp.entryPower}</strong>
-          </div>
-        </div>
+        ${contextualHtml ? `<div class="sidebar-section homm3-context-box">${contextualHtml}</div>` : ''}
 
-        ${contextualHtml ? `<div class="sidebar-section">${contextualHtml}</div>` : ''}
-
-        <div class="sidebar-section scroll-y" style="flex:1;">
-          <h3 class="sidebar-heading">
-            <span>Состав отряда</span>
-            <span class="tabular muted">${activeSquad.heroes.length + activeSquad.supportUnits.length}/${MAX_EXPEDITION_UNITS}</span>
-          </h3>
-          <div class="slot-strip" style="margin-bottom:10px;">
-            ${getSquadSlots(activeSquad)
-              .filter(Boolean)
-              .map((slot) => {
-                if (slot.kind === 'hero') {
-                  const h = slot.data;
-                  const free = h.perkPoints || 0;
-                  const open = app.mapPerkHeroId === h.id;
-                  return `
-                    <div>
-                      <div class="mini-item">
-                        <div class="mini-item-main">
-                          <div class="mini-item-title">${esc(h.name)} <span class="muted" style="font-weight:400;">ур.${h.level}</span></div>
-                          <div class="mini-item-sub">${esc(ROLES[h.role].name)} · ОЗ ${Math.round((h.currentHpRatio ?? 1) * 100)}%</div>
+        <div class="homm3-roster-wrap">
+          <div class="homm3-sub-head">
+            <span>ОТРЯД · ${esc(activeSquad.name)}</span>
+            <span class="tabular gold">${activeSquad.heroes.length + activeSquad.supportUnits.length}/${MAX_EXPEDITION_UNITS}</span>
+          </div>
+          <div class="sidebar-section scroll-y homm3-roster-scroll">
+            <div class="homm3-roster-list">
+              ${getSquadSlots(activeSquad)
+                .filter(Boolean)
+                .map((slot) => {
+                  if (slot.kind === 'hero') {
+                    const h = slot.data;
+                    const free = h.perkPoints || 0;
+                    const hpPct = Math.max(0, Math.min(100, Math.round((h.currentHpRatio ?? 1) * 100)));
+                    const hpColor = hpPct >= 70 ? '#4ea86d' : hpPct >= 40 ? '#d9a441' : '#cf564f';
+                    const open = app.mapPerkHeroId === h.id;
+                    return `
+                      <div class="homm3-unit-wrap">
+                        <div class="homm3-unit-row ${open ? 'is-open' : ''}">
+                          <button type="button" class="homm3-portrait-btn" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="hero:${esc(h.id)}" title="Открыть героя «${esc(h.name)}»">
+                            <canvas width="38" height="44" data-sidebar-hero-canvas="${esc(h.id)}"></canvas>
+                          </button>
+                          <div class="homm3-unit-info" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="hero:${esc(h.id)}" title="Открыть героя">
+                            <div class="homm3-unit-name-row">
+                              <strong class="homm3-unit-name">${esc(h.name)}</strong>
+                              <span class="homm3-lv-tag tabular">ур.${h.level}</span>
+                            </div>
+                            <div class="homm3-unit-sub">${esc(ROLES[h.role]?.name || h.role)}</div>
+                            <div class="homm3-hp-bar" title="Здоровье ${hpPct}%">
+                              <div class="homm3-hp-fill" style="width:${hpPct}%;background:${hpColor};"></div>
+                            </div>
+                          </div>
+                          <button type="button" class="homm3-action-btn ${free > 0 ? 'has-points' : open ? 'is-active' : ''}" data-map-toggle-perk="${esc(h.id)}" title="${free > 0 ? `Свободно очков: ${free}` : 'Перки героя'}">
+                            ${free > 0 ? `+${free}` : 'П'}
+                          </button>
                         </div>
-                        <button type="button" class="btn-sm ${free > 0 ? 'btn-primary' : open ? 'btn-active' : 'btn-ghost'}" data-map-toggle-perk="${esc(h.id)}">
-                          Перки${free > 0 ? ` (+${free})` : ''}
-                        </button>
+                        ${open ? renderPerkDrawerHtml(h, 'map') : ''}
                       </div>
-                      ${open ? renderPerkDrawerHtml(h, 'map') : ''}
+                    `;
+                  }
+                  const su = slot.data;
+                  const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
+                  const bestSpec = getSquadBestCreatureSpec(activeSquad.heroes || [], su.typeId);
+                  const specPct = Math.round((bestSpec.statPct || 0) * 100);
+                  return `
+                    <div class="homm3-unit-wrap">
+                      <div class="homm3-unit-row homm3-support-row">
+                        <button type="button" class="homm3-portrait-btn" style="border-color:${esc(tpl.color || '#c89a44')}88;" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="support:${esc(su.id)}" title="Осмотр «${esc(tpl.name)}»">
+                          <canvas width="38" height="44" data-sidebar-support-canvas="${esc(su.typeId)}"></canvas>
+                          <span class="homm3-stack-badge tabular">×${Number(su.count || 1)}</span>
+                        </button>
+                        <div class="homm3-unit-info" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="support:${esc(su.id)}" title="Осмотр стека">
+                          <div class="homm3-unit-name-row">
+                            <strong class="homm3-unit-name" style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.name)}</strong>
+                          </div>
+                          <div class="homm3-unit-sub">${esc(tpl.skillName)}${specPct > 0 ? ` · <span class="emerald">+${specPct}%</span>` : ''}</div>
+                        </div>
+                        <button type="button" class="homm3-dismiss-btn" data-dismiss-support="${esc(su.id)}" title="Отпустить стек">×</button>
+                      </div>
                     </div>
                   `;
-                }
-                const su = slot.data;
-                const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
-                return `
-                  <div class="mini-item">
-                    <div class="mini-item-main">
-                      <div class="mini-item-title" style="color:${esc(tpl.color || '#f2ca6b')};">
-                        ${esc(tpl.name)}${Number(su.count || 1) > 1 ? ` <span class="gold">×${Number(su.count)}</span>` : ''}${su.specRank > 0 ? ` <span class="soft" style="font-size:11px;">(ур. ${su.specRank})</span>` : ''}
-                      </div>
-                      <div class="mini-item-sub">Слуга · ${esc(tpl.skillName)}</div>
-                    </div>
-                    <button type="button" class="btn-sm btn-ghost" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="support:${esc(su.id)}" title="Открыть карточку слуги">Осмотр</button>
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-
-          <h3 class="sidebar-heading">
-            <span>Поддержка</span>
-            <span class="tabular muted">${activeSquad.supportUnits.length}/${maxSupport}</span>
-          </h3>
-          <div class="slot-strip" style="margin-bottom:10px;">
-            ${
-              activeSquad.supportUnits.length === 0
-                ? `<div class="muted" style="font-size:12px;">Наймите юнитов на алтаре, в жилищах или переведите из резерва.</div>`
-                : activeSquad.supportUnits
-                    .map((su) => {
-                      const tpl = SUPPORT_UNIT_TYPES[su.typeId] || SUPPORT_UNIT_TYPES.banner_guard;
-                      return `
-                        <div class="mini-item">
-                          <div class="mini-item-main">
-                            <div class="mini-item-title">${esc(tpl.name)}${Number(su.count || 1) > 1 ? ` <span class="gold">×${Number(su.count)}</span>` : ''}${su.specRank > 0 ? ` <span class="soft" style="font-size:11px;">(ур. ${su.specRank})</span>` : ''}</div>
-                            <div class="mini-item-sub">${esc(tpl.skillName)}${su.fromReserve ? ' · резерв' : ''}</div>
-                          </div>
-                          <button type="button" class="btn-sm btn-ghost" data-dismiss-support="${esc(su.id)}" title="Отпустить">×</button>
-                        </div>
-                      `;
-                    })
-                    .join('')
-            }
-          </div>
-
-          <h3 class="sidebar-heading">
-            <span>Слоты выноса</span>
-            <span class="tabular emerald">${exp.extractSlots.length}/${MAX_EXTRACT_SLOTS}</span>
-          </h3>
-          <div class="slot-strip" style="margin-bottom:10px;">
-            ${
-              exp.extractSlots.length === 0
-                ? `<div class="muted" style="font-size:12px;">Пусто. Всё здесь сохранится при выходе через портал.</div>`
-                : exp.extractSlots
-                    .map(
-                      (it) => `
-                        <div class="mini-item" title="${esc(formatItemStats(it))}">
-                          <div class="mini-item-main">
-                            <div class="mini-item-title rarity-${esc(it.rarity)}">${esc(it.name)}</div>
-                            <div class="mini-item-sub">Ур.${it.level} · ${esc(formatItemStats(it))}</div>
-                          </div>
-                          <button type="button" class="btn-sm btn-ghost" data-to-field="${esc(it.id)}" title="В походную сумку">↓</button>
-                        </div>
-                      `
-                    )
-                    .join('')
-            }
-          </div>
-
-          <h3 class="sidebar-heading">
-            <span>Добыча в походе</span>
-            <span class="tabular muted">${exp.fieldLoot.length}</span>
-          </h3>
-          <div class="slot-strip">
-            ${
-              exp.fieldLoot.length === 0
-                ? `<div class="muted" style="font-size:12px;">Добытые предметы можно продать за золото карты или переложить в слот выноса.</div>`
-                : exp.fieldLoot
-                    .map(
-                      (it) => `
-                        <div class="mini-item" title="${esc(formatItemStats(it))}">
-                          <div class="mini-item-main">
-                            <div class="mini-item-title rarity-${esc(it.rarity)}">${esc(it.name)}</div>
-                            <div class="mini-item-sub">Ур.${it.level} · +${it.mapValue} зол.</div>
-                          </div>
-                          <div style="display:flex;gap:3px;">
-                            <button type="button" class="btn-sm" style="padding:2px 6px;" data-to-extract="${esc(it.id)}" title="В слот выноса" ${exp.extractSlots.length >= MAX_EXTRACT_SLOTS ? 'disabled' : ''}>↑</button>
-                            <button type="button" class="btn-sm btn-ghost" style="padding:2px 6px;" data-sell-field="${esc(it.id)}" title="Продать за золото карты">$</button>
-                          </div>
-                        </div>
-                      `
-                    )
-                    .join('')
-            }
+                })
+                .join('')}
+            </div>
           </div>
         </div>
 
-        <div class="map-footer">
-          <div class="muted" style="font-size:11.5px;max-height:36px;overflow:hidden;">
-            ${esc(exp.log[0] || '')}
-          </div>
+        <div class="map-footer homm3-footer">
+          ${
+            exp.log[0]
+              ? `<div class="homm3-log-line" title="${esc(exp.log[0])}">${esc(exp.log[0])}</div>`
+              : ''
+          }
           ${
             hasQueuedPath
               ? `<button type="button" class="btn-sm btn-emerald" style="width:100%;" data-action="continue-path" ${activeSquad.movePoints > 0.5 ? '' : 'disabled'}>
@@ -1171,11 +1175,14 @@ export function renderMapView(container, app, actions) {
                  </button>`
               : ''
           }
-          <div style="display:flex;gap:6px;">
-            <button type="button" class="btn-primary" style="flex:1;" data-action="end-turn">
-              Следующий ход
+          <div class="homm3-footer-btns">
+            <button type="button" class="homm3-end-turn-btn" data-action="end-turn" title="Завершить ход (передать день)">
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                <path d="M5 2h10v2l-3.5 5 3.5 5v2H5v-2l3.5-5L5 4V2zm2.2 2L10 8l2.8-4H7.2zm0 12h5.6L10 12l-2.8 4z" fill="currentColor"/>
+              </svg>
+              <span>След. ход</span>
             </button>
-            <button type="button" class="btn-danger btn-sm" data-action="abort-expedition">
+            <button type="button" class="homm3-retreat-btn" data-action="abort-expedition" title="Отступить в таверну">
               Отступить
             </button>
           </div>
@@ -1193,25 +1200,15 @@ export function renderMapView(container, app, actions) {
   const paintSupportMini = (el, typeId) => {
     const tpl = SUPPORT_UNIT_TYPES[typeId];
     if (!tpl) return;
-    const mCtx = el.getContext('2d');
-    if (!mCtx) return;
-    mCtx.clearRect(0, 0, el.width, el.height);
-    const drawSize = Math.min(el.width, el.height) * 0.88;
-    drawUnitSprite(
-      mCtx,
-      { id: `map_mini_${typeId}`, unitKind: 'support', supportTypeId: typeId, role: 'support', team: 'ally', color: tpl.color },
-      el.width / 2,
-      el.height - 3,
-      drawSize,
-      0,
-      { anchorFeet: true, skipShadow: true, facing: 1 }
-    );
+    drawSupportPortraitSprite(el, typeId, tpl.color);
   };
 
   container.querySelectorAll('[data-army-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-army-hero-canvas')));
   container.querySelectorAll('[data-army-support-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-army-support-canvas')));
   container.querySelectorAll('[data-modal-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-modal-hero-canvas')));
   container.querySelectorAll('[data-modal-support-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-modal-support-canvas')));
+  container.querySelectorAll('[data-sidebar-hero-canvas]').forEach((c) => paintHeroMini(c, c.getAttribute('data-sidebar-hero-canvas')));
+  container.querySelectorAll('[data-sidebar-support-canvas]').forEach((c) => paintSupportMini(c, c.getAttribute('data-sidebar-support-canvas')));
 
   // Большая кукла героя в левой панели HoMM3-меню отряда
   container.querySelectorAll('[data-modal-doll-hero]').forEach((el) => {
@@ -1515,15 +1512,6 @@ export function renderMapView(container, app, actions) {
     (heroId, branchId) => actions.investMapPerk(heroId, branchId),
     (heroId, branchId, field, value) => actions.changeMapPerkOption(heroId, branchId, field, value)
   );
-  container.querySelectorAll('[data-sell-field]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.sellMapFieldItem(btn.getAttribute('data-sell-field')));
-  });
-  container.querySelectorAll('[data-to-extract]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.moveMapItemToExtract(btn.getAttribute('data-to-extract')));
-  });
-  container.querySelectorAll('[data-to-field]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.moveMapItemToField(btn.getAttribute('data-to-field')));
-  });
 
   // Canvas loop, камера HoMM3 (зум, панорамирование, мини-карта, ПКМ)
   const canvas = container.querySelector('#map-canvas');

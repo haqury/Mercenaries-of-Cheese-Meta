@@ -345,6 +345,15 @@ export function createDefaultTournamentState() {
   };
 }
 
+export function createDefaultRaidRegistrationState() {
+  return {
+    registered: false,
+    heroIds: [],
+    power: 0,
+    registeredAt: null,
+  };
+}
+
 export function migrateSaveState(save) {
   if (!save.creatureReserve || typeof save.creatureReserve !== 'object') {
     save.creatureReserve = createEmptyCreatureReserve();
@@ -362,6 +371,17 @@ export function migrateSaveState(save) {
       heroIds: Array.isArray(save.tournament.heroIds) ? save.tournament.heroIds : [],
       power: Math.max(0, Math.round(Number(save.tournament.power || 0))),
       registeredAt: save.tournament.registeredAt || null,
+    };
+  }
+
+  if (!save.raidRegistration || typeof save.raidRegistration !== 'object') {
+    save.raidRegistration = createDefaultRaidRegistrationState();
+  } else {
+    save.raidRegistration = {
+      registered: Boolean(save.raidRegistration.registered),
+      heroIds: Array.isArray(save.raidRegistration.heroIds) ? save.raidRegistration.heroIds : [],
+      power: Math.max(0, Math.round(Number(save.raidRegistration.power || 0))),
+      registeredAt: save.raidRegistration.registeredAt || null,
     };
   }
 
@@ -570,7 +590,7 @@ export function getHeroSpecSlots(heroes) {
 
 export function buyReserveCreature(save, unitTypeId) {
   const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
-  if (!tpl) return { ok: false, reason: 'Неизвестный тип существа.' };
+  if (!tpl) return { ok: false, reason: 'Этот вид существ ещё нельзя нанять в таверне.' };
   const specs = getHeroSpecSlots(save.heroes);
   if (!specs.byType[unitTypeId] || specs.byType[unitTypeId] <= 0) {
     return { ok: false, reason: 'Нужен герой с перком «Специализация по существам» для этого вида.' };

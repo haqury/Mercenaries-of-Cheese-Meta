@@ -112,9 +112,13 @@ function renderInspectCardHtml(battle, inspected, active) {
           : ''
       }
       ${
-        auras.length
+        auras.length || (inspected.unitKind === 'support' && inspected.skillType === 'passive_aura')
           ? `<div class="inspect-auras">
-               <span class="muted">Ауры:</span> ${auras.map((a) => `${esc(a.name)} (R${getAuraRadius(a)})`).join(', ')}
+               <span class="muted">Ауры:</span> ${
+                 auras.length
+                   ? auras.map((a) => `${esc(a.name)} (R${getAuraRadius(a)})`).join(', ')
+                   : `${esc(inspected.skillName || 'Аура знамени')} (R${inspected.auraRadius || 1})`
+               }
              </div>`
           : ''
       }
@@ -133,7 +137,8 @@ export function renderBattleView(container, app, actions) {
   const battle = app.battle;
   const active = getActiveUnit(battle);
   const animLocked = isCombatAnimating(app.combatAnimator);
-  const isPlayerTurn = Boolean(active && active.team === 'ally' && !battle.finished);
+  const isHotseat = Boolean(battle.hotseat);
+  const isPlayerTurn = Boolean(active && !battle.finished && (isHotseat || active.team === 'ally'));
   const activeStats = active ? getEffectiveStats(active, battle) : null;
   const opts = app.battleOptions || { showGrid: true, showMoveOnHover: true, speed: 1 };
   const battleSpeed = Number(opts.speed || app.combatAnimator?.speed || 1);
@@ -148,7 +153,7 @@ export function renderBattleView(container, app, actions) {
     if (u && u.alive) queueUnits.push(u);
   }
 
-  const isHeroActive = Boolean(active && active.team === 'ally' && active.unitKind === 'hero');
+  const isHeroActive = Boolean(active && active.unitKind === 'hero' && (isHotseat || active.team === 'ally'));
   const unlockedCombatSkills = isHeroActive ? getHeroUnlockedCombatSkills(active) : [];
   const activeCombatSkill =
     unlockedCombatSkills.find((s) => s.id === battle.activeCombatSkillId) || unlockedCombatSkills[0] || null;
@@ -176,21 +181,22 @@ export function renderBattleView(container, app, actions) {
     ? getUnitById(battle, app.inspectedBattleUnitId)
     : null;
 
+  const activePlayerPrefix = isHotseat && active ? (active.team === 'ally' ? 'Игрок 1 · ' : 'Игрок 2 · ') : '';
   const hintText = !isPlayerTurn
     ? 'Ход соперника…'
     : animLocked
       ? 'Анимация хода…'
       : battle.modeAction === 'skill'
-        ? `Выберите подсвеченную цель для навыка «${(isHeroActive ? activeCombatSkill?.name : active.skillName) || 'Навык'}»`
+        ? `${activePlayerPrefix}Выберите подсвеченную цель для навыка «${(isHeroActive ? activeCombatSkill?.name : active.skillName) || 'Навык'}»`
         : battle.modeAction === 'ranged'
-          ? `Наведите на врага для предпросмотра зоны (${selectedRanged?.name || 'Выстрел'}) и кликните`
+          ? `${activePlayerPrefix}Наведите на врага для предпросмотра зоны (${selectedRanged?.name || 'Выстрел'}) и кликните`
           : battle.modeAction === 'magic'
-            ? `Выберите цель для заклинания «${selectedSpell?.name || 'Магия'}»`
+            ? `${activePlayerPrefix}Выберите цель для заклинания «${selectedSpell?.name || 'Магия'}»`
             : battle.modeAction === 'consumable'
-              ? 'Кликните по любому врагу для применения свитка огня'
+              ? `${activePlayerPrefix}Кликните по любому врагу для применения свитка огня`
               : stance === 'ranged' && activeCanRanged
-                ? 'Дальний бой: выберите врага (штраф от дистанции и укрытий) · ПКМ — осмотр юнита'
-                : 'Ближний бой: ведите курсор вокруг врага, чтобы выбрать гекс удара · ПКМ — осмотр';
+                ? `${activePlayerPrefix}Дальний бой: выберите врага (штраф от дистанции и укрытий) · ПКМ — осмотр юнита`
+                : `${activePlayerPrefix}Ближний бой: ведите курсор вокруг врага, чтобы выбрать гекс удара · ПКМ — осмотр`;
 
   const spellbookHtml =
     app.spellbookOpen && isHeroActive
@@ -288,7 +294,7 @@ export function renderBattleView(container, app, actions) {
         <aside class="battle-log-pane">
           <div class="panel-head">
             <h3 class="panel-title" style="font-size:13.5px;">Журнал боя</h3>
-            <span class="muted" style="font-size:11.5px;">${battle.mode === 'pvp' ? 'PvP-тест' : 'Вылазка'}</span>
+            <span class="muted" style="font-size:11.5px;">${battle.mode === 'pvp_hotseat' ? 'Горячий стул' : battle.mode === 'pvp' ? 'PvP-тест' : battle.mode === 'raid_duel' ? 'Вылазка-дуэль' : 'Вылазка'}</span>
           </div>
           <div class="battle-log-list scroll-y">
             ${battle.log.map((line) => `<div class="log-entry">${esc(line)}</div>`).join('')}
@@ -351,6 +357,10 @@ export function renderBattleView(container, app, actions) {
                     </button>`;
                   })
                   .join('')
+              : active && active.unitKind === 'support' && active.skillType === 'passive_aura'
+                ? `<span class="mono gold" style="font-size:11.5px;padding:4px 8px;border:1px solid rgba(223,179,80,0.45);border-radius:4px;" title="${esc(active.skillDesc || '')}">
+                     Аура знамени (R${active.auraRadius || 1})
+                   </span>`
               : active && active.unitKind === 'support' && active.skillName
                 ? `<button type="button" class="${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSupportSkill && !animLocked ? '' : 'disabled'} title="${esc(active.skillDesc || '')}">
                      ${esc(active.skillName)}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}

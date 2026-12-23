@@ -222,7 +222,13 @@ function buildEnemyGroup(powerBudget, isCastleGuard = false) {
  * S (36×36), M (72×72), L (108×108), XL (144×144) с кластерными лесами, горами,
  * озёрами, сетью дорог, замками, шахтами, жилищами, святилищами и бродячими стеками.
  */
-export function createExpedition(selectedHeroes, startingSpecUnits = [], mapSizeId = DEFAULT_MAP_SIZE_ID) {
+export function createExpedition(
+  selectedHeroes,
+  startingSpecUnits = [],
+  mapSizeId = DEFAULT_MAP_SIZE_ID,
+  extraConfig = null
+) {
+  const mode = extraConfig?.mode || 'classic';
   const sizeSpec = MAP_SIZES[mapSizeId] || MAP_SIZES[DEFAULT_MAP_SIZE_ID];
   const cols = sizeSpec.cols;
   const rows = sizeSpec.rows;
@@ -343,7 +349,7 @@ export function createExpedition(selectedHeroes, startingSpecUnits = [], mapSize
     id: makeId('obj'),
     type: OBJECT_TYPES.PORTAL,
     label: 'Портал выхода',
-    desc: 'Выносит героев, опыт и предметы из 3 слотов выноса в таверну',
+    desc: 'Выносит героев, опыт и все предметы, которые они несут при себе',
   });
 
   const altarOffers = SUPPORT_TYPE_IDS.map((id) => ({
@@ -517,6 +523,7 @@ export function createExpedition(selectedHeroes, startingSpecUnits = [], mapSize
   const primarySquad = {
     id: primarySquadId,
     name: leadName,
+    owner: 'p1',
     x: start.x,
     y: start.y,
     movePoints: BASE_MOVE_POINTS,
@@ -526,15 +533,183 @@ export function createExpedition(selectedHeroes, startingSpecUnits = [], mapSize
     queuedPath: null,
   };
 
+  const squads = [primarySquad];
+  const goalType =
+    mode === 'hotseat_raid'
+      ? 'hotseat_rival'
+      : extraConfig?.goal || (mode === 'raid' ? 'rival' : 'extract');
+  let rivalObjectivePos = null;
+  let hotseatPlayer2Start = null;
+  const revealedGoalPositions = [];
+
+  const findFarSpawnPoint = (slotIdx = 0, totalSlots = 1) => {
+    const anchors = [
+      { x: Math.max(2, cols - 4), y: Math.max(2, rows - 4) },
+      { x: Math.max(2, cols - 4), y: Math.max(2, Math.floor(rows * 0.25)) },
+      { x: Math.max(2, Math.floor(cols * 0.3)), y: Math.max(2, rows - 4) },
+      { x: Math.max(2, Math.floor(cols * 0.65)), y: Math.max(2, Math.floor(rows * 0.55)) },
+    ];
+    const base = anchors[slotIdx % anchors.length];
+    let targetX = base.x;
+    let targetY = base.y;
+    if (totalSlots === 1) {
+      targetX = Math.max(2, Math.min(cols - 3, cols - 1 - start.x));
+      targetY = Math.max(2, Math.min(rows - 3, rows - 1 - start.y));
+    }
+    let best = { x: targetX, y: targetY };
+    let found = false;
+    for (let rad = 0; rad <= 12 && !found; rad++) {
+      for (let dy = -rad; dy <= rad && !found; dy++) {
+        for (let dx = -rad; dx <= rad && !found; dx++) {
+          const tx = targetX + dx;
+          const ty = targetY + dy;
+          if (tx < 1 || ty < 1 || tx >= cols - 1 || ty >= rows - 1) continue;
+          const tile = tiles[ty][tx];
+          if (!isPassable(tile)) continue;
+          if (tile.object) continue;
+          if (tx === start.x && ty === start.y) continue;
+          if (revealedGoalPositions.some((p) => Math.hypot(p.x - tx, p.y - ty) < 4)) continue;
+          best = { x: tx, y: ty };
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      tiles[best.y][best.x].type = TILE_TYPES.GRASS;
+      tiles[best.y][best.x].object = null;
+    }
+    return best;
+  };
+
+  let goalMeta = { type: 'extract', total: 0, defeated: 0, label: 'Выбраться через портал' };
+
+  if (mode === 'hotseat_raid' && Array.isArray(extraConfig?.p2Heroes) && extraConfig.p2Heroes.length > 0) {
+    const p2Pos = findFarSpawnPoint(0, 1);
+    hotseatPlayer2Start = p2Pos;
+    const p2Heroes = clone(extraConfig.p2Heroes)
+      .slice(0, MAX_EXPEDITION_UNITS)
+      .map((h) => ({ ...h, currentHpRatio: 1 }));
+    const p2Supports = clone(extraConfig.p2SupportUnits || [])
+      .filter((u) => u && u.typeId)
+      .map((u) => ({
+        ...u,
+        id: u.id || makeId('sup2'),
+        count: Math.max(1, Math.floor(Number(u.count || 1))),
+      }));
+    squads.push({
+      id: makeId('sq2'),
+      name: p2Heroes[0]?.name || 'Игрок 2',
+      owner: 'p2',
+      x: p2Pos.x,
+      y: p2Pos.y,
+      movePoints: BASE_MOVE_POINTS,
+      maxMovePoints: BASE_MOVE_POINTS,
+      heroes: p2Heroes,
+      supportUnits: p2Supports,
+      queuedPath: null,
+    });
+    carveRoad(tiles, cols, rows, start, p2Pos, 0.8);
+    goalMeta = { type: 'hotseat_rival', total: 1, defeated: 0, label: 'Победить отряд Игрока 2' };
+  } else if (goalType === 'rival') {
+    const rivalList = Array.isArray(extraConfig?.rivals) && extraConfig.rivals.length > 0
+      ? extraConfig.rivals
+      : extraConfig?.rival
+        ? [extraConfig.rival]
+        : [];
+    rivalList.forEach((rival, idx) => {
+      if (!rival) return;
+      const rPos = findFarSpawnPoint(idx, rivalList.length);
+      if (idx === 0) rivalObjectivePos = rPos;
+      revealedGoalPositions.push(rPos);
+      const rHeroes = Array.isArray(rival.heroes) ? rival.heroes : [];
+      const totalCount = Math.max(1, rHeroes.length);
+      placeObject(rPos.x, rPos.y, {
+        id: makeId('rival'),
+        type: OBJECT_TYPES.ENEMY,
+        isRivalHeroSquad: true,
+        goalTarget: true,
+        label: `Соперник: ${rival.name}`,
+        rival: clone(rival),
+        enemy: {
+          name: rival.name,
+          units: [{ typeId: 'captain', count: Math.min(4, totalCount) }],
+          totalCount,
+          sizeLabel: getStackSizeLabel(totalCount),
+          power: rival.power || basePowerBudget,
+          statScale: 1,
+          scale: 1,
+        },
+        lootLevel: Math.max(lootLevel, Math.round((rival.power || 140) / 140)),
+        goldReward: Math.max(80, rival.rewardMetaGold || 100),
+        cleared: false,
+      });
+      if (idx === 0) carveRoad(tiles, cols, rows, start, rPos, 0.8);
+    });
+    goalMeta = {
+      type: 'rival',
+      total: rivalList.length,
+      defeated: 0,
+      label: rivalList.length === 1 ? 'Победить соперника' : `Победить соперников (${rivalList.length})`,
+    };
+  } else if (goalType === 'monsters') {
+    const rawTargets = Array.isArray(extraConfig?.monsterTargets) && extraConfig.monsterTargets.length > 0
+      ? extraConfig.monsterTargets
+      : ['elder_dragon'];
+    const targetsMeta = [];
+    rawTargets.forEach((enemyTypeId, idx) => {
+      const tpl = ENEMY_TEMPLATES[enemyTypeId] || ENEMY_TEMPLATES.elder_dragon;
+      const mPos = findFarSpawnPoint(idx, rawTargets.length);
+      revealedGoalPositions.push(mPos);
+      const objId = makeId('boss');
+      const monsterGroup = {
+        name: `${tpl.name} (ур.${tpl.tier})`,
+        units: [{ typeId: tpl.id, count: 1 }],
+        totalCount: 1,
+        sizeLabel: `ур. ${tpl.tier}`,
+        statScale: 1,
+        scale: 1,
+        isBossMonster: true,
+      };
+      monsterGroup.power = calcEnemyGroupPower(monsterGroup);
+      placeObject(mPos.x, mPos.y, {
+        id: objId,
+        type: OBJECT_TYPES.ENEMY,
+        isMonsterTarget: true,
+        goalTarget: true,
+        monsterTier: tpl.tier,
+        monsterTypeId: tpl.id,
+        label: `${tpl.name} (ур.${tpl.tier})`,
+        enemy: monsterGroup,
+        lootLevel: Math.max(lootLevel, tpl.tier),
+        goldReward: Math.round(120 + tpl.tier * 35),
+        cleared: false,
+      });
+      if (idx === 0) carveRoad(tiles, cols, rows, start, mPos, 0.8);
+      targetsMeta.push({ id: objId, name: tpl.name, tier: tpl.tier, killed: false });
+    });
+    goalMeta = {
+      type: 'monsters',
+      total: targetsMeta.length,
+      defeated: 0,
+      targets: targetsMeta,
+      label: 'Убийство чудищ (7+ ур.)',
+    };
+  }
+
   const expedition = {
     id: makeId('exp'),
+    mode,
+    hotseat: mode === 'hotseat_raid',
+    hotseatTurn: mode === 'hotseat_raid' ? 'p1' : null,
+    goal: goalMeta,
+    rivalObjectivePos,
     sizeId: sizeSpec.id,
     sizeLabel: sizeSpec.label,
     turn: 1,
     cols,
     rows,
     tiles,
-    squads: [primarySquad],
+    squads,
     activeSquadId: primarySquadId,
     // Синхронизируемые зеркала активного отряда для обратной совместимости
     heroes: primarySquad.heroes,
@@ -561,10 +736,22 @@ export function createExpedition(selectedHeroes, startingSpecUnits = [], mapSize
     camera: { x: start.x, y: start.y, tileSize: 48 },
     selectedTile: { x: start.x, y: start.y },
     log: [
-      `Карта ${sizeSpec.label}. Нед. 1, День 1. Отряд «${leadName}» готов к походу.`,
+      mode === 'hotseat_raid'
+        ? `Вылазка «Горячий стул» (${sizeSpec.label}). Ход Игрока 1 — цель: победить отряд Игрока 2.`
+        : goalMeta.type === 'rival'
+          ? `Вылазка (${sizeSpec.label}). Цель: победить отряды соперников (${goalMeta.total}).`
+          : goalMeta.type === 'monsters'
+            ? `Вылазка (${sizeSpec.label}). Цель: убить чудищ 7+ ур. (${goalMeta.total}).`
+            : `Карта ${sizeSpec.label}. Нед. 1, День 1. Цель: выбраться через портал.`,
     ],
   };
 
   revealTilesAround(expedition, start.x, start.y, 7);
+  if (hotseatPlayer2Start) {
+    revealTilesAround(expedition, hotseatPlayer2Start.x, hotseatPlayer2Start.y, 7);
+  }
+  for (const pos of revealedGoalPositions) {
+    revealTilesAround(expedition, pos.x, pos.y, 3);
+  }
   return expedition;
 }

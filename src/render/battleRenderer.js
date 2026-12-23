@@ -50,141 +50,178 @@ function traceHex(ctx, cx, cy, radius, yScale) {
 
 function drawBoulder(ctx, cx, cy, rx, ry, rng) {
   // Ground cast shadow SE
-  ctx.fillStyle = 'rgba(12, 16, 10, 0.42)';
+  ctx.fillStyle = 'rgba(10, 12, 8, 0.48)';
   ctx.beginPath();
-  ctx.ellipse(cx + rx * 0.34, cy + ry * 0.42, rx * 1.15, ry * 0.48, 0.14, 0, Math.PI * 2);
+  ctx.ellipse(cx + rx * 0.28, cy + ry * 0.44, rx * 1.12, ry * 0.42, 0.12, 0, Math.PI * 2);
   ctx.fill();
 
   const pts = [];
-  const count = 9;
+  const count = 8;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2;
-    const jitter = 0.86 + rng() * 0.24;
+    const jitter = 0.84 + rng() * 0.26;
     pts.push({
       x: cx + Math.cos(a) * rx * jitter,
       y: cy + Math.sin(a) * ry * jitter,
     });
   }
 
-  const g = ctx.createRadialGradient(cx - rx * 0.35, cy - ry * 0.42, rx * 0.08, cx, cy, rx * 1.15);
-  g.addColorStop(0, '#9ea092');
-  g.addColorStop(0.38, '#6e7266');
-  g.addColorStop(0.76, '#474a42');
-  g.addColorStop(1, '#2a2d28');
-
   ctx.beginPath();
   pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
   ctx.closePath();
+
+  // Base rock tone
+  const g = ctx.createLinearGradient(cx - rx * 0.7, cy - ry * 0.8, cx + rx * 0.7, cy + ry * 0.8);
+  g.addColorStop(0, '#968f7c');
+  g.addColorStop(0.42, '#696456');
+  g.addColorStop(0.8, '#413e36');
+  g.addColorStop(1, '#292722');
   ctx.fillStyle = g;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(22, 24, 18, 0.6)';
-  ctx.lineWidth = 1.4;
+
+  // Hard cel-shaded lit top-left facet
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(198, 188, 158, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(cx - rx * 1.1, cy - ry * 1.0);
+  ctx.lineTo(cx + rx * 0.22, cy - ry * 0.95);
+  ctx.lineTo(cx - rx * 0.08, cy + ry * 0.08);
+  ctx.lineTo(cx - rx * 1.1, cy + ry * 0.25);
+  ctx.closePath();
+  ctx.fill();
+
+  // Shaded SE facet
+  ctx.fillStyle = 'rgba(18, 17, 13, 0.36)';
+  ctx.beginPath();
+  ctx.moveTo(cx + rx * 0.12, cy - ry * 0.35);
+  ctx.lineTo(cx + rx * 1.15, cy - ry * 0.1);
+  ctx.lineTo(cx + rx * 1.1, cy + ry * 1.1);
+  ctx.lineTo(cx - rx * 0.25, cy + ry * 1.1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Ink fracture line
+  ctx.strokeStyle = 'rgba(22, 18, 13, 0.62)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(cx - rx * 0.12, cy - ry * 0.62);
+  ctx.lineTo(cx + rx * 0.04, cy - ry * 0.05);
+  ctx.lineTo(cx - rx * 0.18, cy + ry * 0.42);
   ctx.stroke();
 
-  // Moss cap on top-left lit face
-  ctx.fillStyle = 'rgba(84, 128, 58, 0.62)';
+  // Olive moss cap
+  ctx.fillStyle = '#4e6c34';
   ctx.beginPath();
-  ctx.ellipse(cx - rx * 0.22, cy - ry * 0.48, rx * 0.62, ry * 0.32, -0.22, 0, Math.PI * 2);
+  ctx.ellipse(cx - rx * 0.22, cy - ry * 0.56, rx * 0.56, ry * 0.26, -0.22, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(132, 172, 82, 0.45)';
+  ctx.fillStyle = 'rgba(136, 166, 86, 0.55)';
   ctx.beginPath();
-  ctx.ellipse(cx - rx * 0.3, cy - ry * 0.56, rx * 0.38, ry * 0.18, -0.25, 0, Math.PI * 2);
+  ctx.ellipse(cx - rx * 0.3, cy - ry * 0.64, rx * 0.34, ry * 0.14, -0.25, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+
+  // Bold charcoal ink outline matching unit sprites
+  ctx.beginPath();
+  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.strokeStyle = '#1b1712';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
 }
 
 function drawFernCluster(ctx, cx, cy, size, rng) {
-  const fronds = 5 + Math.floor(rng() * 4);
+  ctx.fillStyle = 'rgba(10, 12, 8, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(cx + size * 0.08, cy + 2, size * 0.62, size * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const fronds = 5 + Math.floor(rng() * 3);
   for (let i = 0; i < fronds; i++) {
-    const angle = -Math.PI + 0.3 + (i / (fronds - 1)) * (Math.PI - 0.6) + (rng() - 0.5) * 0.25;
-    const len = size * (0.75 + rng() * 0.45);
+    const angle = -Math.PI + 0.28 + (i / (fronds - 1)) * (Math.PI - 0.56) + (rng() - 0.5) * 0.22;
+    const len = size * (0.68 + rng() * 0.42);
     const ex = cx + Math.cos(angle) * len;
-    const ey = cy + Math.sin(angle) * len * 0.65;
+    const ey = cy + Math.sin(angle) * len * 0.62;
     const mx = (cx + ex) * 0.5;
-    const my = (cy + ey) * 0.5 - len * 0.28;
+    const my = (cy + ey) * 0.5 - len * 0.26;
 
-    const g = ctx.createLinearGradient(cx, cy, ex, ey);
-    g.addColorStop(0, '#203b1d');
-    g.addColorStop(0.55, i % 2 === 0 ? '#3f7332' : '#4f853a');
-    g.addColorStop(1, '#79ab50');
-
-    ctx.strokeStyle = g;
-    ctx.lineWidth = 3.2;
+    // Dark ink under-stroke
+    ctx.strokeStyle = '#161b10';
+    ctx.lineWidth = 3.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.quadraticCurveTo(mx, my, ex, ey);
     ctx.stroke();
 
-    // Small frond leaflets
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(92, 146, 62, 0.72)' : 'rgba(66, 114, 48, 0.72)';
-    for (let s = 0.28; s <= 0.85; s += 0.2) {
-      const inv = 1 - s;
-      const lx = inv * inv * cx + 2 * inv * s * mx + s * s * ex;
-      const ly = inv * inv * cy + 2 * inv * s * my + s * s * ey;
-      ctx.beginPath();
-      ctx.ellipse(lx, ly, size * 0.14 * (1.1 - s * 0.5), size * 0.06, angle + 0.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    const g = ctx.createLinearGradient(cx, cy, ex, ey);
+    g.addColorStop(0, '#273d1e');
+    g.addColorStop(0.55, i % 2 === 0 ? '#48682f' : '#587836');
+    g.addColorStop(1, '#8ca052');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
   }
 }
 
 function drawTreeTrunkAndRoots(ctx, x, baseY, width, height, side, rng) {
-  // Cast shadow on ground SE
-  ctx.fillStyle = 'rgba(10, 16, 10, 0.38)';
+  ctx.fillStyle = 'rgba(10, 12, 8, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(x + 28, baseY + 12, width * 1.9, width * 0.45, 0.18, 0, Math.PI * 2);
+  ctx.ellipse(x + side * 14, baseY + 10, width * 1.65, width * 0.42, 0.14, 0, Math.PI * 2);
   ctx.fill();
 
   const g = ctx.createLinearGradient(x - width / 2, baseY, x + width / 2, baseY);
-  g.addColorStop(0, '#6e523a');
-  g.addColorStop(0.28, '#4a3525');
-  g.addColorStop(0.75, '#2b1e16');
-  g.addColorStop(1, '#1a120d');
+  g.addColorStop(0, '#6a4d34');
+  g.addColorStop(0.35, '#463120');
+  g.addColorStop(0.78, '#261a11');
+  g.addColorStop(1, '#160f0a');
 
-  // Flaring roots
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.moveTo(x - width * 0.42, baseY - height);
   ctx.lineTo(x + width * 0.42, baseY - height);
-  ctx.bezierCurveTo(x + width * 0.45, baseY - 26, x + width * 0.9, baseY + 6, x + width * 1.45, baseY + 14);
-  ctx.quadraticCurveTo(x + width * 0.4, baseY + 6, x + width * 0.15, baseY + 18);
-  ctx.quadraticCurveTo(x - width * 0.25, baseY + 6, x - width * 1.25, baseY + 16);
-  ctx.bezierCurveTo(x - width * 0.72, baseY, x - width * 0.45, baseY - 28, x - width * 0.42, baseY - height);
+  ctx.bezierCurveTo(x + width * 0.45, baseY - 26, x + width * 0.9, baseY + 6, x + width * 1.4, baseY + 14);
+  ctx.quadraticCurveTo(x + width * 0.4, baseY + 6, x + width * 0.15, baseY + 16);
+  ctx.quadraticCurveTo(x - width * 0.25, baseY + 6, x - width * 1.2, baseY + 15);
+  ctx.bezierCurveTo(x - width * 0.7, baseY, x - width * 0.45, baseY - 28, x - width * 0.42, baseY - height);
   ctx.closePath();
   ctx.fill();
+  ctx.strokeStyle = '#17110c';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
-  // Bark furrows
-  ctx.strokeStyle = 'rgba(18, 12, 8, 0.55)';
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 6; i++) {
-    const bx = x - width * 0.34 + (i / 5) * width * 0.68;
+  // Ink bark grooves
+  ctx.strokeStyle = 'rgba(18, 12, 8, 0.65)';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 5; i++) {
+    const bx = x - width * 0.3 + (i / 4) * width * 0.6;
     ctx.beginPath();
-    ctx.moveTo(bx, baseY - height + 10);
-    ctx.quadraticCurveTo(bx + (rng() - 0.5) * 6, baseY - height * 0.45, bx + (rng() - 0.5) * 10, baseY - 4);
+    ctx.moveTo(bx, baseY - height + 14);
+    ctx.quadraticCurveTo(bx + (rng() - 0.5) * 6, baseY - height * 0.45, bx + (rng() - 0.5) * 8, baseY - 6);
     ctx.stroke();
   }
 
-  // Moss patches on left lit bark
-  ctx.fillStyle = 'rgba(82, 124, 52, 0.44)';
-  ctx.beginPath();
-  ctx.ellipse(x - width * 0.22, baseY - height * 0.25, width * 0.22, 22, -0.1, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Overhanging upper foliage clusters framing top corners
+  // Painted overhanging canopy
   const canopyX = x + side * width * 0.65;
-  const canopyY = baseY - height + 24;
-  for (let i = 0; i < 7; i++) {
-    const ox = canopyX + (rng() - 0.35) * 130;
-    const oy = canopyY + (rng() - 0.45) * 65;
-    const r = 34 + rng() * 32;
+  const canopyY = baseY - height + 26;
+  for (let i = 0; i < 6; i++) {
+    const ox = canopyX + (rng() - 0.35) * 115;
+    const oy = canopyY + (rng() - 0.45) * 48;
+    const r = 28 + rng() * 26;
     const cg = ctx.createRadialGradient(ox - r * 0.28, oy - r * 0.3, r * 0.1, ox, oy, r);
-    cg.addColorStop(0, '#5a8a3e');
-    cg.addColorStop(0.55, '#2d5228');
-    cg.addColorStop(1, '#142614');
+    cg.addColorStop(0, '#5a7836');
+    cg.addColorStop(0.55, '#2e4522');
+    cg.addColorStop(1, '#142012');
     ctx.fillStyle = cg;
     ctx.beginPath();
     ctx.arc(ox, oy, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(18, 22, 14, 0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
   }
 }
 
@@ -193,63 +230,131 @@ function drawRuinedCastleSilhouette(ctx, cx, horizonY, scale) {
   ctx.translate(cx, horizonY);
   ctx.scale(scale, scale);
 
-  // Subtle misty stone gradient blending into distant sky
-  const g = ctx.createLinearGradient(0, -108, 0, 12);
-  g.addColorStop(0, 'rgba(72, 86, 84, 0.85)');
-  g.addColorStop(0.65, 'rgba(54, 68, 62, 0.9)');
-  g.addColorStop(1, 'rgba(42, 56, 46, 0.96)');
+  const g = ctx.createLinearGradient(0, -108, 0, 8);
+  g.addColorStop(0, '#626c67');
+  g.addColorStop(0.45, '#46504b');
+  g.addColorStop(1, '#2b332d');
   ctx.fillStyle = g;
 
   ctx.beginPath();
-  ctx.moveTo(-120, 10);
-  ctx.lineTo(-110, -48);
-  ctx.lineTo(-96, -48);
-  ctx.lineTo(-96, -62);
-  ctx.lineTo(-84, -62);
-  ctx.lineTo(-84, -44);
-  ctx.lineTo(-56, -44);
-  ctx.lineTo(-56, -86);
-  ctx.lineTo(-42, -98);
-  ctx.lineTo(-32, -88);
-  ctx.lineTo(-28, -56);
-  ctx.lineTo(-10, -56);
-  ctx.lineTo(-8, -104); // ruined tall central keep
-  ctx.lineTo(12, -96);
-  ctx.lineTo(22, -102);
-  ctx.lineTo(26, -54);
-  ctx.lineTo(54, -52);
-  ctx.lineTo(62, -74);
+  ctx.moveTo(-124, 6);
+  ctx.lineTo(-114, -42);
+  ctx.lineTo(-102, -42);
+  ctx.lineTo(-102, -56);
+  ctx.lineTo(-92, -56);
+  ctx.lineTo(-92, -42);
+  ctx.lineTo(-82, -42);
+  ctx.lineTo(-82, -54);
+  ctx.lineTo(-68, -54);
+  ctx.lineTo(-68, -40);
+  ctx.lineTo(-56, -40);
+  ctx.lineTo(-56, -84);
+  ctx.lineTo(-48, -94);
+  ctx.lineTo(-34, -84);
+  ctx.lineTo(-30, -52);
+  ctx.lineTo(-14, -52);
+  ctx.lineTo(-12, -98);
+  ctx.lineTo(-4, -98);
+  ctx.lineTo(-4, -90);
+  ctx.lineTo(6, -90);
+  ctx.lineTo(6, -102);
+  ctx.lineTo(18, -94);
+  ctx.lineTo(24, -50);
+  ctx.lineTo(52, -48);
+  ctx.lineTo(58, -72);
+  ctx.lineTo(68, -78);
   ctx.lineTo(78, -68);
-  ctx.lineTo(84, -36);
-  ctx.lineTo(116, -24);
-  ctx.lineTo(128, 10);
+  ctx.lineTo(84, -34);
+  ctx.lineTo(114, -22);
+  ctx.lineTo(126, 6);
   ctx.closePath();
   ctx.fill();
 
-  // Warm rim kiss on left tower edges from top-left sun
-  ctx.strokeStyle = 'rgba(232, 206, 152, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-56, -44);
-  ctx.lineTo(-56, -86);
-  ctx.lineTo(-42, -98);
-  ctx.moveTo(-10, -56);
-  ctx.lineTo(-8, -104);
+  ctx.strokeStyle = 'rgba(22, 24, 20, 0.72)';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Tiny warm lit arch/slit hints
-  ctx.fillStyle = 'rgba(236, 192, 118, 0.28)';
-  ctx.fillRect(-46, -74, 4, 9);
-  ctx.fillRect(4, -84, 5, 11);
+  // Warm sunlit western edge
+  ctx.strokeStyle = 'rgba(232, 204, 148, 0.34)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-56, -40);
+  ctx.lineTo(-56, -84);
+  ctx.lineTo(-48, -94);
+  ctx.moveTo(-12, -52);
+  ctx.lineTo(-12, -98);
+  ctx.moveTo(58, -48);
+  ctx.lineTo(58, -72);
+  ctx.stroke();
+
+  // Horizontal masonry hints
+  ctx.strokeStyle = 'rgba(22, 26, 22, 0.38)';
+  ctx.lineWidth = 1;
+  for (let y = -18; y >= -76; y -= 14) {
+    ctx.beginPath();
+    ctx.moveTo(-48, y);
+    ctx.lineTo(44, y);
+    ctx.stroke();
+  }
+
+  // Lit torchlight slits & gate arch
+  ctx.fillStyle = 'rgba(246, 198, 112, 0.52)';
+  ctx.fillRect(-46, -74, 3.5, 9);
+  ctx.fillRect(6, -80, 4, 10);
+  ctx.fillRect(65, -62, 3, 8);
+  ctx.fillStyle = 'rgba(20, 18, 14, 0.72)';
+  ctx.beginPath();
+  ctx.arc(0, 6, 12, Math.PI, 0);
+  ctx.fill();
 
   ctx.restore();
+}
+
+function drawHorizonStoneWall(ctx, rw, pad, horizonY, rng) {
+  const wallTop = horizonY - 3;
+  const wallBottom = horizonY + 12;
+
+  // Base earth embankment behind hex row 0
+  const bankG = ctx.createLinearGradient(0, wallTop, 0, wallBottom + 10);
+  bankG.addColorStop(0, '#494235');
+  bankG.addColorStop(0.65, '#333a25');
+  bankG.addColorStop(1, 'rgba(34, 44, 24, 0)');
+  ctx.fillStyle = bankG;
+  ctx.fillRect(-pad, wallTop, rw + pad * 2, wallBottom - wallTop + 10);
+
+  // Low weathered mossy stone parapet blocks along horizon edge
+  let x = -pad;
+  while (x < rw + pad + 24) {
+    const bw = 20 + rng() * 24;
+    const bh = 8 + rng() * 5;
+    const by = wallTop + 1 + (rng() - 0.5) * 1.6;
+    const bg = ctx.createLinearGradient(x, by, x, by + bh);
+    bg.addColorStop(0, '#857d69');
+    bg.addColorStop(0.55, '#595346');
+    bg.addColorStop(1, '#312d25');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(x, by, bw - 2, bh, 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 16, 12, 0.7)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    if (rng() < 0.45) {
+      ctx.fillStyle = 'rgba(84, 114, 52, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(x + bw * 0.38, by + 1, bw * 0.28, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    x += bw;
+  }
 }
 
 function getArenaBackdrop(width, height) {
   const rw = Math.max(320, Math.round(width));
   const rh = Math.max(240, Math.round(height));
   const pad = 16; // bleed margin for camera shake
-  const key = `${rw}x${rh}`;
+  const key = `v2:${rw}x${rh}`;
   if (backdropCache.has(key)) return backdropCache.get(key);
 
   const c = document.createElement('canvas');
@@ -261,182 +366,219 @@ function getArenaBackdrop(width, height) {
   ctx.translate(pad, pad);
 
   const rng = mulberry32(rw * 73856093 ^ rh * 19349663 ^ 0x5f3759df);
-  const horizonY = rh * 0.24;
 
-  // 1) Multi-layered atmospheric sky (late-afternoon golden light from upper-left)
-  const sky = ctx.createLinearGradient(0, -pad, 0, horizonY + 18);
-  sky.addColorStop(0, '#364954');
-  sky.addColorStop(0.36, '#587073');
-  sky.addColorStop(0.72, '#9c9678');
-  sky.addColorStop(1, '#d1b782');
+  // Anchor horizon STRICTLY to the top edge of hex row 0 so the grid NEVER floats in the sky!
+  const m = computeHexMetrics(rw, rh);
+  const gridTopY = m.originY - m.hexH * 0.5;
+  const gridBottomY = m.originY + (HEX_ROWS - 1) * m.rowStep + m.hexH * 0.5;
+  const gridLeft = m.originX - m.hexW * 0.5;
+  const gridRight = m.originX + (HEX_COLS - 0.5) * m.hexW;
+  const horizonY = Math.max(46, Math.floor(gridTopY - Math.max(10, m.radius * 0.2)));
+
+  // 1) Rich late-afternoon HoMM3 atmospheric sky (strictly above horizonY)
+  const sky = ctx.createLinearGradient(0, -pad, 0, horizonY + 10);
+  sky.addColorStop(0, '#273440');
+  sky.addColorStop(0.38, '#46585c');
+  sky.addColorStop(0.76, '#877d62');
+  sky.addColorStop(1, '#c9ab74');
   ctx.fillStyle = sky;
-  ctx.fillRect(-pad, -pad, rw + pad * 2, horizonY + pad + 24);
+  ctx.fillRect(-pad, -pad, rw + pad * 2, horizonY + pad + 12);
 
-  // Soft sunlit glow upper-left matching sprite light direction
-  const sunGlow = ctx.createRadialGradient(rw * 0.14, rh * 0.05, 8, rw * 0.14, rh * 0.05, rw * 0.42);
-  sunGlow.addColorStop(0, 'rgba(255, 236, 182, 0.42)');
-  sunGlow.addColorStop(0.42, 'rgba(242, 208, 138, 0.16)');
-  sunGlow.addColorStop(1, 'rgba(242, 208, 138, 0)');
+  // Warm upper-left sun break matching unit sprite lighting
+  const sunGlow = ctx.createRadialGradient(rw * 0.16, horizonY * 0.34, 6, rw * 0.16, horizonY * 0.34, rw * 0.44);
+  sunGlow.addColorStop(0, 'rgba(255, 232, 174, 0.48)');
+  sunGlow.addColorStop(0.35, 'rgba(232, 194, 124, 0.2)');
+  sunGlow.addColorStop(1, 'rgba(232, 194, 124, 0)');
   ctx.fillStyle = sunGlow;
-  ctx.fillRect(-pad, -pad, rw + pad * 2, horizonY + pad + 40);
+  ctx.fillRect(-pad, -pad, rw + pad * 2, horizonY + pad + 18);
 
-  // Wispy painterly clouds
-  for (let i = 0; i < 8; i++) {
+  // Layered painterly storm/dusk clouds
+  for (let i = 0; i < 9; i++) {
     const cx = rng() * rw;
-    const cy = rh * (0.03 + rng() * 0.13);
-    const cw = 70 + rng() * 140;
-    const ch = 12 + rng() * 18;
-    const cg = ctx.createRadialGradient(cx - cw * 0.15, cy - ch * 0.2, 4, cx, cy, cw * 0.65);
-    cg.addColorStop(0, 'rgba(252, 238, 202, 0.22)');
-    cg.addColorStop(0.6, 'rgba(182, 176, 152, 0.1)');
-    cg.addColorStop(1, 'rgba(182, 176, 152, 0)');
+    const cy = Math.max(12, horizonY * (0.14 + rng() * 0.58));
+    const cw = 68 + rng() * 145;
+    const ch = 9 + rng() * 16;
+    const cg = ctx.createRadialGradient(cx - cw * 0.18, cy - ch * 0.24, 2, cx, cy, cw * 0.62);
+    cg.addColorStop(0, 'rgba(248, 232, 192, 0.2)');
+    cg.addColorStop(0.55, 'rgba(130, 128, 114, 0.16)');
+    cg.addColorStop(1, 'rgba(92, 98, 92, 0)');
     ctx.fillStyle = cg;
     ctx.beginPath();
     ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2) Far misty ridges & ruined castle silhouette
-  ctx.fillStyle = 'rgba(72, 86, 78, 0.72)';
+  // 2) Far misty mountain range
+  ctx.fillStyle = '#53615d';
   ctx.beginPath();
-  ctx.moveTo(-pad, horizonY + 12);
-  for (let x = -pad; x <= rw + pad + 40; x += 36) {
-    const ridge = Math.sin(x * 0.0065) * 26 + Math.cos(x * 0.017) * 11;
-    ctx.lineTo(x, horizonY - 26 + ridge);
+  ctx.moveTo(-pad, horizonY + 4);
+  for (let x = -pad; x <= rw + pad + 32; x += 28) {
+    const peak = Math.abs(Math.sin(x * 0.0052 + 0.6)) * 38 + Math.cos(x * 0.015) * 10;
+    ctx.lineTo(x, horizonY - 14 - peak * Math.min(1, horizonY / 115));
   }
-  ctx.lineTo(rw + pad + 40, horizonY + 20);
+  ctx.lineTo(rw + pad + 32, horizonY + 6);
   ctx.closePath();
   ctx.fill();
 
-  drawRuinedCastleSilhouette(ctx, rw * 0.62, horizonY - 4, Math.min(1.15, Math.max(0.7, rw / 980)));
-
-  // Midground hazy pine forest belt along horizon
-  ctx.fillStyle = '#334832';
+  // Midground forested hills
+  const hillG = ctx.createLinearGradient(0, horizonY - 36, 0, horizonY + 8);
+  hillG.addColorStop(0, '#44543d');
+  hillG.addColorStop(1, '#2a3726');
+  ctx.fillStyle = hillG;
   ctx.beginPath();
-  ctx.moveTo(-pad, horizonY + 18);
-  for (let x = -pad; x <= rw + pad + 20; x += 14) {
-    const treeH = 14 + Math.sin(x * 0.055) * 8 + rng() * 14;
-    ctx.lineTo(x, horizonY - treeH * 0.65);
-    ctx.lineTo(x + 7, horizonY + 2);
+  ctx.moveTo(-pad, horizonY + 6);
+  for (let x = -pad; x <= rw + pad + 32; x += 26) {
+    const hill = Math.sin(x * 0.0085 + 1.2) * 14 + Math.cos(x * 0.021) * 6;
+    ctx.lineTo(x, horizonY - 12 + hill);
   }
-  ctx.lineTo(rw + pad + 20, horizonY + 22);
+  ctx.lineTo(rw + pad + 32, horizonY + 8);
   ctx.closePath();
   ctx.fill();
 
-  // Warm atmospheric ground mist separating horizon from clearing
-  const mist = ctx.createLinearGradient(0, horizonY - 18, 0, horizonY + 34);
-  mist.addColorStop(0, 'rgba(218, 198, 152, 0.28)');
-  mist.addColorStop(1, 'rgba(218, 198, 152, 0)');
+  // Detailed ruined castle sitting squarely on the horizon ridge
+  const castleScale = Math.min(1.05, Math.max(0.55, horizonY / 118));
+  drawRuinedCastleSilhouette(ctx, rw * 0.62, horizonY - 2, castleScale);
+
+  // Organic broadleaf & pine treeline silhouette
+  ctx.fillStyle = '#243120';
+  ctx.beginPath();
+  ctx.moveTo(-pad, horizonY + 6);
+  for (let x = -pad; x <= rw + pad + 18; x += 12) {
+    const crown = 8 + Math.sin(x * 0.06) * 5 + rng() * 11;
+    ctx.lineTo(x, horizonY - crown * 0.55);
+    ctx.arc(x + 6, horizonY - crown * 0.45, 7 + rng() * 4, Math.PI, 0);
+  }
+  ctx.lineTo(rw + pad + 18, horizonY + 8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm atmospheric valley haze along treeline foot
+  const mist = ctx.createLinearGradient(0, horizonY - 18, 0, horizonY + 12);
+  mist.addColorStop(0, 'rgba(214, 192, 142, 0.28)');
+  mist.addColorStop(1, 'rgba(214, 192, 142, 0)');
   ctx.fillStyle = mist;
-  ctx.fillRect(-pad, horizonY - 18, rw + pad * 2, 52);
+  ctx.fillRect(-pad, horizonY - 18, rw + pad * 2, 30);
 
-  // 3) Ground clearing base (warm olive meadow -> rich shaded foreground)
-  const ground = ctx.createLinearGradient(0, horizonY - 2, 0, rh + pad);
-  ground.addColorStop(0, '#627644');
-  ground.addColorStop(0.28, '#536838');
-  ground.addColorStop(0.72, '#3d522b');
-  ground.addColorStop(1, '#26361c');
+  // 3) Ground clearing base (100% under the hex grid, warm HoMM3 olive-earth palette)
+  const ground = ctx.createLinearGradient(0, horizonY, 0, rh + pad);
+  ground.addColorStop(0, '#5a6338');
+  ground.addColorStop(0.18, '#545d34');
+  ground.addColorStop(0.55, '#464d2b');
+  ground.addColorStop(1, '#29301b');
   ctx.fillStyle = ground;
-  ctx.fillRect(-pad, horizonY - 2, rw + pad * 2, rh - horizonY + pad + 4);
+  ctx.fillRect(-pad, horizonY, rw + pad * 2, rh - horizonY + pad + 4);
 
-  // Organic sunlit clearing glow & trampled dirt battle lane across center
-  const centerDirt = ctx.createRadialGradient(rw * 0.5, rh * 0.57, rw * 0.08, rw * 0.5, rh * 0.57, rw * 0.48);
-  centerDirt.addColorStop(0, 'rgba(156, 128, 84, 0.52)');
-  centerDirt.addColorStop(0.55, 'rgba(116, 98, 62, 0.28)');
-  centerDirt.addColorStop(1, 'rgba(80, 92, 52, 0)');
-  ctx.fillStyle = centerDirt;
+  // Low weathered mossy stone wall separating horizon from playable clearing
+  drawHorizonStoneWall(ctx, rw, pad, horizonY, rng);
+
+  // Curved trampled battle lane / dirt road spanning across the hex grid
+  const laneMidY = (gridTopY + gridBottomY) * 0.5;
+  const laneG = ctx.createLinearGradient(0, laneMidY - m.radius * 3.8, 0, laneMidY + m.radius * 3.8);
+  laneG.addColorStop(0, 'rgba(132, 110, 72, 0)');
+  laneG.addColorStop(0.32, 'rgba(142, 116, 74, 0.34)');
+  laneG.addColorStop(0.52, 'rgba(156, 126, 78, 0.46)');
+  laneG.addColorStop(0.75, 'rgba(116, 94, 60, 0.24)');
+  laneG.addColorStop(1, 'rgba(84, 72, 46, 0)');
+  ctx.fillStyle = laneG;
   ctx.beginPath();
-  ctx.ellipse(rw * 0.5, rh * 0.57, rw * 0.48, rh * 0.34, -0.02, 0, Math.PI * 2);
+  ctx.ellipse(rw * 0.5, laneMidY + m.radius * 0.2, Math.max(rw * 0.46, (gridRight - gridLeft) * 0.58), Math.max(70, (gridBottomY - gridTopY) * 0.48), -0.015, 0, Math.PI * 2);
   ctx.fill();
 
-  // Procedural soil mottling, moss patches & worn earth blotches
-  for (let i = 0; i < 160; i++) {
+  // Soft painterly turf & dirt mottling strictly below horizonY
+  for (let i = 0; i < 180; i++) {
     const gx = rng() * (rw + pad * 2) - pad;
-    const gy = horizonY + rng() * (rh - horizonY + pad);
-    const grx = 14 + rng() * 48;
-    const gry = 7 + rng() * 18;
+    const gy = horizonY + 8 + rng() * Math.max(40, rh - horizonY + pad);
+    const grx = 12 + rng() * 44;
+    const gry = 5 + rng() * 14;
     const roll = rng();
     ctx.fillStyle =
-      roll < 0.34
-        ? `rgba(42, 58, 28, ${0.12 + rng() * 0.14})` // dark moss
-        : roll < 0.68
-          ? `rgba(132, 108, 68, ${0.09 + rng() * 0.14})` // warm earth
-          : `rgba(114, 140, 68, ${0.09 + rng() * 0.12})`; // sunlit turf
+      roll < 0.36
+        ? `rgba(36, 46, 22, ${0.12 + rng() * 0.14})`
+        : roll < 0.72
+          ? `rgba(128, 102, 62, ${0.09 + rng() * 0.13})`
+          : `rgba(122, 134, 68, ${0.08 + rng() * 0.1})`;
     ctx.beginPath();
-    ctx.ellipse(gx, gy, grx, gry, (rng() - 0.5) * 0.3, 0, Math.PI * 2);
+    ctx.ellipse(gx, gy, grx, gry, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Fine soil grain speckles & pebbles
+  // Subtle carved hex-cell ground shading right inside the grid footprint
+  for (let r = 0; r < HEX_ROWS; r++) {
+    for (let q = 0; q < HEX_COLS; q++) {
+      const p = hexToPixel(q, r, m);
+      const cellRng = mulberry32((r * 131 + q * 31) ^ 0x9e3779b9);
+      traceHex(ctx, p.x, p.y, m.radius * 0.96, m.yScale);
+      const v = cellRng();
+      ctx.fillStyle =
+        v < 0.33
+          ? 'rgba(26, 28, 16, 0.08)'
+          : v < 0.66
+            ? 'rgba(182, 158, 104, 0.05)'
+            : 'rgba(116, 132, 64, 0.04)';
+      ctx.fill();
+    }
+  }
+
+  // Crisp soil pebbles & worn grass stalks
   for (let i = 0; i < 420; i++) {
     const sx = rng() * rw;
-    const sy = horizonY + 8 + rng() * (rh - horizonY);
-    const sr = 0.8 + rng() * 2.1;
-    ctx.fillStyle = rng() < 0.5 ? 'rgba(26, 28, 18, 0.24)' : 'rgba(186, 168, 126, 0.22)';
+    const sy = horizonY + 12 + rng() * Math.max(40, rh - horizonY - 12);
+    const sr = 0.7 + rng() * 1.9;
+    ctx.fillStyle = rng() < 0.55 ? 'rgba(24, 22, 16, 0.3)' : 'rgba(186, 166, 120, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(sx, sy, sr * 1.4, sr * 0.85, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy, sr * 1.3, sr * 0.78, rng() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Delicate scattered grass blades & dry stalks
-  ctx.lineWidth = 1.15;
+  ctx.lineWidth = 1.1;
   ctx.lineCap = 'round';
-  for (let i = 0; i < 190; i++) {
+  for (let i = 0; i < 200; i++) {
     const tx = rng() * rw;
-    const ty = horizonY + 10 + rng() * (rh - horizonY - 12);
-    const bladeH = 4 + rng() * 7;
+    const ty = horizonY + 12 + rng() * Math.max(40, rh - horizonY - 14);
+    const bladeH = 4 + rng() * 6;
     const lean = (rng() - 0.5) * 4;
     ctx.strokeStyle =
       rng() < 0.35
-        ? 'rgba(168, 152, 92, 0.38)'
+        ? 'rgba(164, 146, 88, 0.36)'
         : rng() < 0.7
-          ? 'rgba(108, 146, 68, 0.42)'
-          : 'rgba(46, 74, 34, 0.48)';
+          ? 'rgba(98, 126, 58, 0.42)'
+          : 'rgba(34, 48, 22, 0.52)';
     ctx.beginPath();
     ctx.moveTo(tx, ty);
     ctx.quadraticCurveTo(tx + lean * 0.6, ty - bladeH * 0.6, tx + lean, ty - bladeH);
     ctx.stroke();
   }
 
-  // 4) Framing perimeter props (outside hex combat lane!)
-  const m = computeHexMetrics(rw, rh);
-  const gridLeft = m.originX - m.hexW * 0.5;
-  const gridRight = m.originX + HEX_COLS * m.hexW;
-  const leftEdge = Math.max(24, gridLeft - 12);
-  const rightEdge = Math.min(rw - 24, gridRight + 12);
+  // Subtle dark perimeter frame just outside the hex arena bounds
+  const leftMargin = Math.max(0, gridLeft - 10);
+  const rightMargin = Math.max(0, rw - (gridRight + 10));
 
-  // Horizon shrubs & rocks behind the battlefield
-  for (let i = 0; i < 8; i++) {
-    const bx = (rw / 7) * i + (rng() - 0.5) * 40;
-    const by = horizonY + 4 + rng() * 14;
-    if (rng() < 0.5) drawBoulder(ctx, bx, by, 18 + rng() * 18, 10 + rng() * 8, rng);
-    else drawFernCluster(ctx, bx, by + 6, 18 + rng() * 12, rng);
+  if (leftMargin > 28) {
+    drawBoulder(ctx, leftMargin * 0.48, Math.max(horizonY + 26, laneMidY - m.radius * 2.2), 20, 12, rng);
+    drawFernCluster(ctx, leftMargin * 0.62, Math.max(horizonY + 42, laneMidY - m.radius * 1.4), 19, rng);
+    drawBoulder(ctx, leftMargin * 0.42, Math.min(rh - 22, laneMidY + m.radius * 2.3), 24, 14, rng);
+    drawFernCluster(ctx, leftMargin * 0.64, Math.min(rh - 14, laneMidY + m.radius * 3.0), 22, rng);
+  }
+  if (rightMargin > 28) {
+    drawBoulder(ctx, rw - rightMargin * 0.5, Math.max(horizonY + 28, laneMidY - m.radius * 2.0), 21, 13, rng);
+    drawFernCluster(ctx, rw - rightMargin * 0.64, Math.max(horizonY + 44, laneMidY - m.radius * 1.2), 20, rng);
+    drawBoulder(ctx, rw - rightMargin * 0.42, Math.min(rh - 22, laneMidY + m.radius * 2.4), 25, 15, rng);
+    drawFernCluster(ctx, rw - rightMargin * 0.66, Math.min(rh - 14, laneMidY + m.radius * 3.0), 22, rng);
   }
 
-  // Left and right flanking mossy boulders, ferns & ancient trunks
-  drawBoulder(ctx, leftEdge * 0.45, rh * 0.36, 26, 16, rng);
-  drawFernCluster(ctx, leftEdge * 0.65, rh * 0.44, 24, rng);
-  drawBoulder(ctx, leftEdge * 0.35, rh * 0.74, 30, 18, rng);
-  drawFernCluster(ctx, leftEdge * 0.62, rh * 0.84, 28, rng);
-
-  drawBoulder(ctx, rw - (rw - rightEdge) * 0.48, rh * 0.38, 28, 16, rng);
-  drawFernCluster(ctx, rw - (rw - rightEdge) * 0.65, rh * 0.46, 25, rng);
-  drawBoulder(ctx, rw - (rw - rightEdge) * 0.38, rh * 0.78, 32, 19, rng);
-  drawFernCluster(ctx, rw - (rw - rightEdge) * 0.68, rh * 0.86, 26, rng);
-
   // Bottom border foliage framing foreground
-  for (const fx of [rw * 0.14, rw * 0.32, rw * 0.68, rw * 0.86]) {
-    drawFernCluster(ctx, fx, rh - 6, 22 + rng() * 10, rng);
+  for (const fx of [rw * 0.14, rw * 0.34, rw * 0.66, rw * 0.86]) {
+    drawFernCluster(ctx, fx, rh - 4, 18 + rng() * 8, rng);
   }
 
   // Framing ancient tree trunks at far left and far right
-  drawTreeTrunkAndRoots(ctx, -4, rh * 0.64, 38, rh * 0.66, 1, rng);
-  drawTreeTrunkAndRoots(ctx, rw + 4, rh * 0.68, 42, rh * 0.7, -1, rng);
+  drawTreeTrunkAndRoots(ctx, -6, Math.min(rh - 18, horizonY + (rh - horizonY) * 0.72), 34, Math.min(rh * 0.62, (rh - horizonY) * 0.82), 1, rng);
+  drawTreeTrunkAndRoots(ctx, rw + 6, Math.min(rh - 14, horizonY + (rh - horizonY) * 0.76), 38, Math.min(rh * 0.66, (rh - horizonY) * 0.86), -1, rng);
 
-  // Subtle dark-olive warm vignette tying composition together
-  const vig = ctx.createRadialGradient(rw * 0.5, rh * 0.52, rw * 0.28, rw * 0.5, rh * 0.52, rw * 0.68);
+  // Subtle dark-sepia vignette tying composition together
+  const vig = ctx.createRadialGradient(rw * 0.5, laneMidY, rw * 0.28, rw * 0.5, laneMidY, rw * 0.68);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(14, 18, 12, 0.38)');
+  vig.addColorStop(1, 'rgba(14, 14, 10, 0.42)');
   ctx.fillStyle = vig;
   ctx.fillRect(-pad, -pad, rw + pad * 2, rh + pad * 2);
 
@@ -753,48 +895,62 @@ function collectEffectDrawables(anim, m, battle = null, spriteDrawSize = 0, adap
 function drawBattleObstacle(ctx, cx, cy, r, yScale, kind, isBlockedCover = false) {
   ctx.save();
   // Тень на земле
-  ctx.fillStyle = 'rgba(10, 14, 8, 0.45)';
+  ctx.fillStyle = 'rgba(10, 12, 8, 0.48)';
   ctx.beginPath();
-  ctx.ellipse(cx + r * 0.14, cy + r * 0.16, r * 0.68, r * 0.3 * yScale, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(cx + r * 0.14, cy + r * 0.14, r * 0.68, r * 0.28 * yScale, 0.08, 0, Math.PI * 2);
   ctx.fill();
 
   if (kind === 'log') {
-    ctx.translate(cx, cy - r * 0.04);
-    ctx.rotate(-0.18);
+    ctx.translate(cx, cy - r * 0.02);
+    ctx.rotate(-0.14);
     const w = r * 1.12;
-    const h = r * 0.36;
+    const h = r * 0.34;
     const g = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
-    g.addColorStop(0, '#8d6e4e');
-    g.addColorStop(0.55, '#5d442c');
-    g.addColorStop(1, '#362617');
+    g.addColorStop(0, '#8d6c47');
+    g.addColorStop(0.5, '#594028');
+    g.addColorStop(1, '#2b1e12');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.42);
     ctx.fill();
-    ctx.strokeStyle = '#251a10';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#1b130c';
+    ctx.lineWidth = 2;
     ctx.stroke();
-    // Спилы бревна
-    ctx.fillStyle = '#a88966';
+    // Борозды коры
+    ctx.strokeStyle = 'rgba(22, 14, 8, 0.58)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.ellipse(w * 0.48, 0, h * 0.24, h * 0.46, 0, 0, Math.PI * 2);
+    ctx.moveTo(-w * 0.34, -h * 0.12);
+    ctx.lineTo(w * 0.2, -h * 0.06);
+    ctx.moveTo(-w * 0.28, h * 0.16);
+    ctx.lineTo(w * 0.26, h * 0.22);
+    ctx.stroke();
+    // Спил бревна
+    ctx.fillStyle = '#ad8c62';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.47, 0, h * 0.25, h * 0.46, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#3b2b1a';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = '#1b130c';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(66, 44, 24, 0.6)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(w * 0.47, 0, h * 0.12, h * 0.22, 0, 0, Math.PI * 2);
     ctx.stroke();
     // Мох сверху
-    ctx.fillStyle = 'rgba(98, 128, 66, 0.72)';
+    ctx.fillStyle = '#536e34';
     ctx.beginPath();
-    ctx.ellipse(-w * 0.14, -h * 0.36, w * 0.24, h * 0.22, -0.08, 0, Math.PI * 2);
+    ctx.ellipse(-w * 0.14, -h * 0.34, w * 0.26, h * 0.2, -0.06, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'ruin') {
     const baseY = cy + r * 0.1;
-    const w = r * 0.62;
+    const w = r * 0.66;
     const h = r * 0.82;
     const g = ctx.createLinearGradient(cx - w * 0.5, baseY - h, cx + w * 0.5, baseY);
-    g.addColorStop(0, '#9c9e92');
-    g.addColorStop(0.55, '#6d7066');
-    g.addColorStop(1, '#444640');
+    g.addColorStop(0, '#9d9580');
+    g.addColorStop(0.55, '#6a6556');
+    g.addColorStop(1, '#39362e');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(cx - w * 0.52, baseY);
@@ -805,46 +961,71 @@ function drawBattleObstacle(ctx, cx, cy, r, yScale, kind, isBlockedCover = false
     ctx.lineTo(cx + w * 0.54, baseY);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#252622';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#1b1712';
+    ctx.lineWidth = 2;
     ctx.stroke();
-    // Трещина и мох
-    ctx.strokeStyle = 'rgba(28, 30, 26, 0.65)';
+    ctx.strokeStyle = 'rgba(22, 18, 13, 0.72)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(cx - w * 0.08, baseY - h * 0.85);
     ctx.lineTo(cx + w * 0.04, baseY - h * 0.44);
     ctx.lineTo(cx - w * 0.12, baseY - h * 0.18);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(86, 118, 60, 0.65)';
+    ctx.fillStyle = '#536e34';
     ctx.beginPath();
-    ctx.ellipse(cx - w * 0.22, baseY - h * 0.82, w * 0.22, h * 0.12, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(cx - w * 0.22, baseY - h * 0.82, w * 0.24, h * 0.12, -0.2, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Камень-валун
-    const g = ctx.createRadialGradient(cx - r * 0.18, cy - r * 0.24, r * 0.06, cx, cy - r * 0.04, r * 0.68);
-    g.addColorStop(0, '#9a988b');
-    g.addColorStop(0.55, '#6a685e');
-    g.addColorStop(1, '#3e3d37');
+    // Камень-валун с гранёной цел-светотенью и чернильным контуром
+    const boulderPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.56, cy + r * 0.08);
+      ctx.lineTo(cx - r * 0.46, cy - r * 0.28);
+      ctx.lineTo(cx - r * 0.12, cy - r * 0.46);
+      ctx.lineTo(cx + r * 0.28, cy - r * 0.34);
+      ctx.lineTo(cx + r * 0.56, cy - r * 0.04);
+      ctx.lineTo(cx + r * 0.46, cy + r * 0.16);
+      ctx.lineTo(cx - r * 0.16, cy + r * 0.2);
+      ctx.closePath();
+    };
+    boulderPath();
+    const g = ctx.createLinearGradient(cx - r * 0.4, cy - r * 0.45, cx + r * 0.45, cy + r * 0.2);
+    g.addColorStop(0, '#968f7c');
+    g.addColorStop(0.48, '#666153');
+    g.addColorStop(1, '#36332c');
     ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    // Светлая грань слева сверху
+    ctx.fillStyle = 'rgba(218, 206, 174, 0.26)';
     ctx.beginPath();
-    ctx.moveTo(cx - r * 0.56, cy + r * 0.08);
-    ctx.lineTo(cx - r * 0.46, cy - r * 0.28);
-    ctx.lineTo(cx - r * 0.12, cy - r * 0.48);
-    ctx.lineTo(cx + r * 0.28, cy - r * 0.36);
-    ctx.lineTo(cx + r * 0.56, cy - r * 0.06);
-    ctx.lineTo(cx + r * 0.46, cy + r * 0.16);
-    ctx.lineTo(cx - r * 0.16, cy + r * 0.2);
+    ctx.moveTo(cx - r * 0.6, cy - r * 0.5);
+    ctx.lineTo(cx + r * 0.12, cy - r * 0.5);
+    ctx.lineTo(cx - r * 0.04, cy - r * 0.02);
+    ctx.lineTo(cx - r * 0.6, cy + r * 0.12);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#25241f';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    // Блик сверху
-    ctx.fillStyle = 'rgba(232, 224, 202, 0.24)';
+    // Мох сверху
+    ctx.fillStyle = '#4e6c34';
     ctx.beginPath();
-    ctx.ellipse(cx - r * 0.14, cy - r * 0.26, r * 0.24, r * 0.11, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(cx - r * 0.16, cy - r * 0.36, r * 0.28, r * 0.11, -0.2, 0, Math.PI * 2);
     ctx.fill();
+    // Трещина
+    ctx.strokeStyle = 'rgba(22, 18, 13, 0.65)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.02, cy - r * 0.38);
+    ctx.lineTo(cx + r * 0.12, cy - r * 0.08);
+    ctx.lineTo(cx - r * 0.02, cy + r * 0.14);
+    ctx.stroke();
+    ctx.restore();
+
+    boulderPath();
+    ctx.strokeStyle = '#1b1712';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }
 
   if (isBlockedCover) {
@@ -882,7 +1063,7 @@ export function renderBattleCanvas(
   const adapter = visualAdapter || defaultVisualAdapter;
   const m = computeHexMetrics(width, height);
   const active = getActiveUnit(battle);
-  const isPlayerTurn = Boolean(active && active.team === 'ally' && !battle.finished && !locked);
+  const isPlayerTurn = Boolean(active && !battle.finished && !locked && (battle.hotseat || active.team === 'ally'));
   const stance = battle.attackStance || 'melee';
 
   const reachable = isPlayerTurn && battle.modeAction === 'move_attack' ? getReachableForActive(battle) : new Map();
@@ -963,7 +1144,7 @@ export function renderBattleCanvas(
         rangedLineTarget = hoveredEnemy;
         const rMode = battle.activeRangedMode || active.perks?.ranged?.mode || 'line';
         const rRank = active.perks?.rangedSkills?.[rMode] || active.perks?.ranged?.rank || 1;
-        for (const hx of getRangedAffectedHexes(active, hoveredEnemy, { mode: rMode, rank: rRank })) {
+        for (const hx of getRangedAffectedHexes(active, hoveredEnemy, { id: rMode, mode: rMode, rank: rRank })) {
           rangedPreviewSet.add(hexKey(hx.q, hx.r));
         }
       }
@@ -1105,8 +1286,11 @@ export function renderBattleCanvas(
         ctx.lineWidth = 1.2;
         ctx.stroke();
       } else if (showGrid) {
-        ctx.strokeStyle = 'rgba(172, 154, 104, 0.42)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(24, 20, 14, 0.34)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(186, 162, 108, 0.24)';
+        ctx.lineWidth = 0.85;
         ctx.stroke();
       }
     }
@@ -1167,12 +1351,28 @@ export function renderBattleCanvas(
     });
 
     if (u.unitKind === 'support') {
-      const auraColor = u.skillType === 'debuff_enemy' ? 'rgba(196, 122, 245, 0.45)' : 'rgba(242, 202, 107, 0.45)';
-      ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.ellipse(x, footY, m.radius * 0.52, m.radius * 0.2, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if (u.skillType === 'passive_aura') {
+        const rad = u.auraRadius || 1;
+        const rx = m.radius * (rad * 1.72 + 0.55);
+        const ry = rx * m.yScale * 0.88;
+        ctx.save();
+        ctx.strokeStyle = '#f2ca6b';
+        ctx.globalAlpha = 0.5;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.ellipse(x, y + m.radius * 0.14, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      } else {
+        const auraColor = u.skillType === 'debuff_enemy' ? 'rgba(196, 122, 245, 0.45)' : 'rgba(242, 202, 107, 0.45)';
+        ctx.strokeStyle = auraColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(x, footY, m.radius * 0.52, m.radius * 0.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     } else if (u.buffs.length > 0) {
       ctx.strokeStyle = 'rgba(122, 188, 255, 0.65)';
       ctx.lineWidth = 1.8;

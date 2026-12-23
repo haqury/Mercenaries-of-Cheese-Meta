@@ -1,4 +1,4 @@
-import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, SUPPORT_UNIT_TYPES } from './constants.js';
+import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, INVESTABLE_STATS, SUPPORT_UNIT_TYPES } from './constants.js';
 import { countSpentPerks } from '../perks.js';
 import { getHeroVisualStatBonus } from '../state.js';
 
@@ -21,15 +21,17 @@ export function getHeroBaseStats(hero) {
   };
 }
 
+const INVEST_PER_POINT = Object.fromEntries(INVESTABLE_STATS.map((s) => [s.id, s.perPoint]));
+
 export function getHeroInvestedBonusStats(hero) {
   const b = hero?.bonusStats || {};
   return {
-    hp: Math.max(0, Math.floor(Number(b.hp || 0))) * 12,
-    atk: Math.max(0, Math.floor(Number(b.atk || 0))) * 3,
-    def: Math.max(0, Math.floor(Number(b.def || 0))) * 2,
-    ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * 3,
-    mag: Math.max(0, Math.floor(Number(b.mag || 0))) * 3,
-    mp: Math.max(0, Math.floor(Number(b.mp || 0))) * 10,
+    hp: Math.max(0, Math.floor(Number(b.hp || 0))) * (INVEST_PER_POINT.hp || 25),
+    atk: Math.max(0, Math.floor(Number(b.atk || 0))) * (INVEST_PER_POINT.atk || 2),
+    def: Math.max(0, Math.floor(Number(b.def || 0))) * (INVEST_PER_POINT.def || 2),
+    ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * (INVEST_PER_POINT.ranged || 2),
+    mag: Math.max(0, Math.floor(Number(b.mag || 0))) * (INVEST_PER_POINT.mag || 2),
+    mp: Math.max(0, Math.floor(Number(b.mp || 0))) * (INVEST_PER_POINT.mp || 12),
   };
 }
 
@@ -46,9 +48,8 @@ export function getHeroGearStats(hero) {
   return bonus;
 }
 
-export function getHeroPerkStatBonus(hero) {
-  const std = hero?.perks?.standard || 0;
-  return { atk: std * 2, def: std * 2 };
+export function getHeroPerkStatBonus() {
+  return { atk: 0, def: 0 };
 }
 
 export function getHeroTotalStats(hero) {
@@ -167,7 +168,7 @@ export function calcDamage(attackerAtk, defenderDef, skillMultiplier = 1.0, vari
   const jitter = 1 + (Math.random() * 2 - 1) * variance;
   const raw = Math.max(4, Math.round(rawBase * jitter));
 
-  const mitigationRatio = Math.min(0.75, Math.max(0, defenderDef / (defenderDef + 32)));
+  const mitigationRatio = Math.min(0.78, Math.max(0, defenderDef / (defenderDef + 50)));
   const absorbed = Math.round(raw * mitigationRatio);
   const final = Math.max(2, raw - absorbed);
 

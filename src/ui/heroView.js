@@ -27,6 +27,8 @@ import {
   SPELL_IDS,
   getAbilityRequirement,
   getAuraRadius,
+  getRangedAreaSize,
+  getRangedModeBase,
   getSpellTierName,
   normalizeHeroPerks,
 } from '../perks.js';
@@ -240,7 +242,6 @@ export function renderHeroView(container, app, actions) {
 
   const p = hero.perks;
   const meleeRanksSum =
-    (p.standard || 0) +
     (p.combatSkills?.taunt_strike || 0) +
     Object.values(p.meleeSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
   const rangedRanksSum =
@@ -254,13 +255,6 @@ export function renderHeroView(container, app, actions) {
   const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
   const meleeBody = [
-    renderPerkRow({
-      branchId: 'standard',
-      title: 'Стандартный бой',
-      desc: 'Каждый уровень: +2 Силы и +2 Защиты (без потолка)',
-      rank: p.standard || 0,
-      tierRank: 1,
-    }),
     ...meleeCombatSkills.map((sk) =>
       renderPerkRow({
         branchId: `combat:${sk.id}`,
@@ -296,14 +290,15 @@ export function renderHeroView(container, app, actions) {
     ),
     ...Object.values(RANGED_MODES).map((m) => {
       const lv = p.rangedSkills?.[m.id] || 0;
+      const sz = getRangedAreaSize(m);
       const areaNote =
-        m.id === 'line'
-          ? `Сейчас: ${lv > 0 ? `${lv} гекс.` : '1 гекс на ур. 1'} · след. ур.: ${lv + 1} гекс.`
-          : `Радиус: ${lv > 0 ? `${lv} гекс.` : '1 гекс на ур. 1'} · след. ур.: ${lv + 1} гекс.`;
+        getRangedModeBase(m) === 'line'
+          ? `Длина: ${sz} гекс. (фикс. для ранга ${m.tierRank || 1})`
+          : `Радиус: ${sz} гекс. (фикс. для ранга ${m.tierRank || 1})`;
       return renderPerkRow({
         branchId: `ranged:${m.id}`,
         title: m.name,
-        desc: `${m.desc} (${areaNote})`,
+        desc: `${m.desc} · ${areaNote}`,
         rank: lv,
         tierRank: m.tierRank || 1,
       });
@@ -329,12 +324,12 @@ export function renderHeroView(container, app, actions) {
   const aurasBody = AURA_IDS.map((id) => {
     const au = AURA_CATALOG[id];
     const lv = p.auras?.[au.id] || 0;
-    const rad = lv > 0 ? getAuraRadius({ rank: lv }) : 0;
-    const radNote = lv > 0 ? `Радиус: ${rad} гекс. · след.: ${lv + 1} гекс.` : 'На ур. 1: радиус 1 гекс';
+    const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
+    const radNote = `Фикс. радиус: ${rad} гекс. (ранг ${au.tierRank || 1})`;
     return renderPerkRow({
       branchId: `aura:${au.id}`,
       title: au.name,
-      desc: `${au.desc} (${radNote})`,
+      desc: `${au.desc} · ${radNote}`,
       rank: lv,
       accentColor: au.color,
       tierRank: au.tierRank || 1,
@@ -345,10 +340,15 @@ export function renderHeroView(container, app, actions) {
     const meta = getCreatureSpecMeta(id);
     if (!meta) return '';
     const lv = p.creatureSpecs?.[id] || 0;
+    const hLv = Math.max(1, Number(hero.level || 1));
+    const curStatPct = Math.round(lv * (6 + hLv * 2));
+    const nextStatPct = Math.round((lv + 1) * (6 + hLv * 2));
+    const curOutPct = Math.round(lv * (6 + hLv * 1));
+    const curInPct = Math.min(60, Math.round(lv * (4 + hLv * 0.8)));
     const desc =
       meta.kind === 'enemy'
-        ? `Бродячее существо · ур. существа ${meta.creatureLevel} (нужен ур. героя ≥ ${meta.requiredHeroLevel}). +10% урон и -8% получ. против вида за ур.`
-        : `${meta.desc}. +1 к лимиту этого вида в отряде за уровень.`;
+        ? `Бродячее (ур. ${meta.creatureLevel}, нужен герой ≥ ${meta.requiredHeroLevel}) · за ур. героя: +${lv > 0 ? curOutPct : 6 + hLv}% урон, -${lv > 0 ? curInPct : Math.round(4 + hLv * 0.8)}% получ. (не стакается, макс. в отряде)`
+        : `${meta.desc}. Сейчас: ${lv > 0 ? `+${curStatPct}% статов` : `+${nextStatPct}% на ур. 1`} (+2%/ур. героя за ранг, не стакается, макс. в отряде).`;
     return renderPerkRow({
       branchId: `spec:${id}`,
       title: meta.name,

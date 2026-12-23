@@ -20,6 +20,11 @@ export const SPRITE_PATHS = {
   buffer: 'assets/sprites/buffer.png',
   support_buff: 'assets/sprites/support_buff.png',
   support_debuff: 'assets/sprites/support_debuff.png',
+  servant_banner_guard: 'src/assets/images/servant_banner_guard_1797945378963.jpg',
+  servant_hex_acolyte: 'src/assets/images/servant_hex_acolyte_1797945379978.jpg',
+  servant_archer: 'src/assets/images/servant_archer_1797945382654.jpg',
+  servant_iron_squire: 'src/assets/images/servant_iron_squire_1797945384216.jpg',
+  servant_war_bard: 'src/assets/images/servant_war_bard_1797945381806.jpg',
   enemy_wolf: 'assets/sprites/enemy_wolf.png',
   enemy_bandit: 'assets/sprites/enemy_bandit.png',
   enemy_guard: 'assets/sprites/enemy_guard.png',
@@ -37,10 +42,11 @@ export const UNIT_SPRITE_ID_MAP = {
   archer: 'archer',
   buffer: 'buffer',
   // Юниты поддержки (SUPPORT_UNIT_TYPES)
-  banner_guard: 'support_buff',
-  war_bard: 'support_buff',
-  iron_squire: 'support_buff',
-  hex_acolyte: 'support_debuff',
+  banner_guard: 'servant_banner_guard',
+  war_bard: 'servant_war_bard',
+  iron_squire: 'servant_iron_squire',
+  hex_acolyte: 'servant_hex_acolyte',
+  archer_servant: 'servant_archer',
   // Враги (ENEMY_TEMPLATES)
   wolf: 'enemy_wolf',
   bandit: 'enemy_bandit',
@@ -50,18 +56,26 @@ export const UNIT_SPRITE_ID_MAP = {
   dark_knight: 'enemy_guard',
   captain: 'enemy_guard',
   cultist: 'enemy_cultist',
+  elder_dragon: 'enemy_guard',
+  lich_archon: 'enemy_cultist',
+  void_behemoth: 'enemy_guard',
 };
 
 /**
- * Целевая высота PNG-спрайта относительно drawSize (герои крупнее, поддержка компактнее).
+ * Целевая высота PNG-спрайта относительно drawSize (слуги одного роста с героями).
  */
 export const SPRITE_TARGET_HEIGHT_SCALE = {
   warrior: 1.08,
   healer: 1.04,
   archer: 1.06,
   buffer: 1.12,
-  support_buff: 0.82,
-  support_debuff: 0.8,
+  support_buff: 1.06,
+  support_debuff: 1.06,
+  servant_banner_guard: 1.08,
+  servant_hex_acolyte: 1.06,
+  servant_archer: 1.06,
+  servant_iron_squire: 1.06,
+  servant_war_bard: 1.06,
   enemy_wolf: 0.78,
   enemy_bandit: 0.98,
   enemy_guard: 1.12,
@@ -2700,7 +2714,8 @@ function runFlushPendingPortraits() {
     }
     if (flushAll || keys.has(entry.spriteKey)) {
       pendingPortraits.delete(canvas);
-      drawHeroPortraitSprite(canvas, entry.hero);
+      if (typeof entry.redraw === 'function') entry.redraw();
+      else drawHeroPortraitSprite(canvas, entry.hero);
     }
   }
 }
@@ -3009,7 +3024,7 @@ export function getForestClusterSprite() {
 function getUnitDrawDims(unit, bundle, drawSize) {
   const { sprite } = bundle;
   if (bundle.isExternal) {
-    const defaultScale = unit?.unitKind === 'support' ? 0.8 : 1.04;
+    const defaultScale = 1.04;
     const heightScale = SPRITE_TARGET_HEIGHT_SCALE[bundle.spriteKey] ?? defaultScale;
     const h = drawSize * heightScale;
     const w = h * (sprite.width / sprite.height);
@@ -3021,9 +3036,7 @@ function getUnitDrawDims(unit, bundle, drawSize) {
     };
   }
 
-  const isSupport = unit?.unitKind === 'support';
-  const scaleMod = isSupport ? 0.74 : 1.0;
-  const w = drawSize * scaleMod;
+  const w = drawSize;
   const h = w * (sprite.height / sprite.width);
   return {
     w,
@@ -3038,9 +3051,8 @@ function getUnitDrawDims(unit, bundle, drawSize) {
  */
 export function drawUnitShadow(ctx, unit, footX, footY, drawSize, opts = {}) {
   const alpha = opts.alpha ?? 1;
-  const isSupport = unit?.unitKind === 'support';
-  const rx = drawSize * (isSupport ? 0.28 : 0.34);
-  const ry = drawSize * (isSupport ? 0.095 : 0.115);
+  const rx = drawSize * 0.34;
+  const ry = drawSize * 0.115;
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.44));
@@ -3136,4 +3148,58 @@ export function drawHeroPortraitSprite(canvas, hero) {
   ctx.strokeStyle = 'rgba(226, 184, 88, 0.52)';
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, w - 2, h - 2);
+}
+
+/**
+ * Карточка портрета слуги/существа с авто-перерисовкой после загрузки спрайта.
+ */
+export function drawSupportPortraitSprite(canvas, typeId, accentColor = '#6ec495') {
+  if (!canvas || !typeId) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const grad = ctx.createRadialGradient(w * 0.4, h * 0.25, 2, w * 0.5, h * 0.55, w * 0.8);
+  grad.addColorStop(0, '#3a2d20');
+  grad.addColorStop(1, '#16110c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(0, h - 6, w, 6);
+
+  const drawSize = Math.min(w, h) * 0.9;
+  const fakeUnit = {
+    id: `sup_port_${typeId}`,
+    unitKind: 'support',
+    supportTypeId: typeId,
+    role: 'support',
+    team: 'ally',
+    color: accentColor,
+  };
+  drawUnitSprite(ctx, fakeUnit, w / 2, h - Math.max(3, h * 0.04), drawSize, 0, {
+    anchorFeet: true,
+    skipShadow: true,
+    facing: 1,
+  });
+
+  const spriteKey = resolveUnitSpriteKey(fakeUnit);
+  const url = SPRITE_PATHS[spriteKey];
+  const entry = url ? urlSpriteCache.get(url) : null;
+  if (entry && entry.status === 'loading') {
+    pendingPortraits.set(canvas, {
+      spriteKey,
+      redraw: () => drawSupportPortraitSprite(canvas, typeId, accentColor),
+    });
+  } else {
+    pendingPortraits.delete(canvas);
+  }
+
+  ctx.strokeStyle = 'rgba(208, 168, 86, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
 }

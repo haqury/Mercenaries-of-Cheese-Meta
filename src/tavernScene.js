@@ -42,7 +42,7 @@ export const TAVERN_ZONES = [
   { id: 'counter', label: 'Стойка трактирщика', hint: 'Состав отряда и найм', x: 0.34, y: 0.28, w: 0.24, h: 0.27 },
   { id: 'merchant', label: 'Лавка торговца', hint: 'Оружие, броня, зелья', x: 0.77, y: 0.24, w: 0.22, h: 0.43 },
   { id: 'table', label: 'Тактический стол', hint: 'Начать вылазку', x: 0.38, y: 0.56, w: 0.34, h: 0.29 },
-  { id: 'recruiter', label: 'Вербовщик слуг', hint: 'Существа по перкам', x: 0.01, y: 0.58, w: 0.36, h: 0.40 },
+  { id: 'recruiter', label: 'Вербовщик слуг', hint: 'Найм и статы всех юнитов', x: 0.01, y: 0.58, w: 0.36, h: 0.40 },
   { id: 'chest', label: 'Сундук таверны', hint: 'Склад и пост в замке', x: 0.79, y: 0.73, w: 0.19, h: 0.25 },
 ];
 
@@ -204,8 +204,8 @@ export function getHeroPlacement(entryOrHero, index, activeIds, width, height) {
   const off = isActive ? SQUAD_TABLE_OFFSET[safeIdx] : { dx: 0, dy: 0 };
   const pt = mapPoint(anchor.x + off.dx, anchor.y + off.dy, tf);
   const baseSize = Math.max(60, Math.min(96, Math.min(width, height) * 0.15));
-  const drawSize = kind === 'servant' ? Math.round(baseSize * 0.92) : baseSize;
-  const spriteTopHeight = kind === 'servant' ? drawSize * 0.9 : drawSize * 1.12;
+  const drawSize = baseSize;
+  const spriteTopHeight = drawSize * 1.12;
   return {
     kind,
     id: isWrapped ? entryOrHero.id : hero?.id,

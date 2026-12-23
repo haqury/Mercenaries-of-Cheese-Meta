@@ -35,8 +35,8 @@ export const SHOP_REFRESH_PRICE = 35;
 export const STORAGE_KEY = 'citadel_extraction_tactics_v1';
 
 // Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
-export const BASE_HERO_STATS = { hp: 108, atk: 14, def: 10, ranged: 12, mag: 12, mp: 32, spd: 10, healBonus: 0 };
-export const BASE_HERO_GROWTH = { hp: 16, atk: 2.6, def: 2.2, ranged: 2.2, mag: 2.4, mp: 6, spd: 0.4, healBonus: 0 };
+export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10, healBonus: 0 };
+export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 1.8, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2, healBonus: 0 };
 
 // Образы героев — ТОЛЬКО внешность (имя/цвет/силуэт). Никаких встроенных способностей, заклинаний или бонусов статов!
 export const ROLES = {
@@ -136,12 +136,12 @@ export const STAT_LABELS = {
 };
 
 export const INVESTABLE_STATS = [
-  { id: 'hp', name: 'HP', desc: '+12 к здоровью', perPoint: 12 },
-  { id: 'atk', name: 'Сила', desc: '+3 к урону в ближнем бою', perPoint: 3 },
+  { id: 'hp', name: 'HP', desc: '+25 к здоровью', perPoint: 25 },
+  { id: 'atk', name: 'Сила', desc: '+2 к урону в ближнем бою', perPoint: 2 },
   { id: 'def', name: 'Защита', desc: '+2 к снижению входящего урона', perPoint: 2 },
-  { id: 'ranged', name: 'Стрельба', desc: '+3 к урону лука', perPoint: 3 },
-  { id: 'mag', name: 'Сила магии', desc: '+3 к заклинаниям и лечению', perPoint: 3 },
-  { id: 'mp', name: 'MP', desc: '+10 к запасу маны для магии и аур', perPoint: 10 },
+  { id: 'ranged', name: 'Стрельба', desc: '+2 к урону лука', perPoint: 2 },
+  { id: 'mag', name: 'Сила магии', desc: '+2 к заклинаниям и лечению', perPoint: 2 },
+  { id: 'mp', name: 'MP', desc: '+12 к запасу маны для магии и аур', perPoint: 12 },
 ];
 
 export const CONSUMABLE_TEMPLATES = {
@@ -215,22 +215,22 @@ export const CONSUMABLE_IDS = Object.keys(CONSUMABLE_TEMPLATES);
 export const SUPPORT_UNIT_TYPES = {
   banner_guard: {
     id: 'banner_guard',
-    name: 'Знаменосец бафов',
-    role: 'Аура атаки и защиты',
+    name: 'Знаменосец',
+    role: 'Пассивная аура (1 гекс)',
     cost: 65,
     color: '#c9a64a',
-    hp: 64,
-    atk: 6,
-    def: 7,
+    hp: 58,
+    atk: 8,
+    def: 8,
     spd: 11,
     range: 1,
     moveRange: 4,
-    skillType: 'buff_ally',
-    skillName: 'Стяг строя',
-    skillDesc: '+20% атаки и +15% защиты союзнику на 2 хода',
-    buffAtkPct: 0.2,
-    buffDefPct: 0.15,
-    buffTurns: 2,
+    skillType: 'passive_aura',
+    skillName: 'Аура знамени',
+    skillDesc: 'Пассивно даёт союзникам в радиусе 1 гекса +15% атаки и +12% защиты (не тратит ход).',
+    auraRadius: 1,
+    auraAtkPct: 0.15,
+    auraDefPct: 0.12,
   },
   hex_acolyte: {
     id: 'hex_acolyte',
@@ -238,8 +238,8 @@ export const SUPPORT_UNIT_TYPES = {
     role: 'Ослабление брони и замедление',
     cost: 75,
     color: '#9e70c4',
-    hp: 52,
-    atk: 5,
+    hp: 46,
+    atk: 6,
     def: 5,
     spd: 12,
     range: 1,
@@ -257,9 +257,9 @@ export const SUPPORT_UNIT_TYPES = {
     role: 'Дальний обстрел врагов',
     cost: 70,
     color: '#d99642',
-    hp: 54,
-    atk: 13,
-    def: 5,
+    hp: 44,
+    atk: 12,
+    def: 4,
     spd: 12,
     range: 6,
     moveRange: 4,
@@ -273,9 +273,9 @@ export const SUPPORT_UNIT_TYPES = {
     role: 'Щитовая аура строя',
     cost: 60,
     color: '#889990',
-    hp: 82,
+    hp: 76,
     atk: 7,
-    def: 11,
+    def: 12,
     spd: 9,
     range: 1,
     moveRange: 3,
@@ -291,8 +291,8 @@ export const SUPPORT_UNIT_TYPES = {
     role: 'Ускорение и бодрость',
     cost: 70,
     color: '#6ca8cf',
-    hp: 54,
-    atk: 5,
+    hp: 48,
+    atk: 7,
     def: 6,
     spd: 13,
     range: 1,
@@ -306,7 +306,7 @@ export const SUPPORT_UNIT_TYPES = {
   },
 };
 
-export const SUPPORT_TYPE_IDS = ['banner_guard', 'hex_acolyte', 'archer_servant', 'iron_squire'];
+export const SUPPORT_TYPE_IDS = ['banner_guard', 'hex_acolyte', 'archer_servant', 'iron_squire', 'war_bard'];
 export const ALL_SUPPORT_TYPE_IDS = Object.keys(SUPPORT_UNIT_TYPES);
 
 export const HERO_STAT_PRESETS = [
@@ -382,9 +382,9 @@ export const STARTING_ABILITY_CHOICES = [
   { id: 'spell:war_cry', group: 'Заклинание', name: 'Ободрение', desc: 'Баф +АТК и +ЗАЩ союзнику (12 MP, 25% XP).' },
   { id: 'spell:weakness_curse', group: 'Заклинание', name: 'Сглаз', desc: 'Дебаф врагу: -ЗАЩ, -АТК, -СКР (12 MP).' },
   { id: 'melee:armor_crack', group: 'Ближний бой', name: 'Раскол брони', desc: 'Ближний удар снижает защиту цели.' },
-  { id: 'ranged:line', group: 'Дальний бой', name: 'Пробивающий выстрел', desc: 'Пробивает линию: N гексов на N-м уровне.' },
-  { id: 'aura:valor', group: 'Аура', name: 'Аура доблести', desc: 'Пассивный баф союзников (радиус = уровень).' },
-  { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец бафов', desc: 'Открывает найм знаменосца и +1 к лимиту в отряде.' },
+  { id: 'ranged:line', group: 'Дальний бой', name: 'Пробивающий выстрел I', desc: 'Пробивает по прямой: 1 гекс. Уровень увеличивает только урон (II с ур. 10, III с ур. 20).' },
+  { id: 'aura:valor', group: 'Аура', name: 'Аура доблести I', desc: 'Пассивный баф союзников в радиусе 1 гекса. Уровень усиливает эффект (II с ур. 10, III с ур. 20).' },
+  { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец', desc: 'Открывает найм знаменосца (пассивная аура в радиусе 1 гекса) и +1 к лимиту в отряде.' },
   { id: 'spec:archer_servant', group: 'Специализация', name: 'Слуга-стрелок', desc: 'Открывает найм стрелка и +1 к лимиту в отряде.' },
 ];
 
@@ -479,15 +479,20 @@ export const ENEMY_GROUPS = [
 ];
 
 export const ENEMY_TEMPLATES = {
-  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, isCreature: true, hp: 18, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
-  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, isCreature: true, hp: 22, atk: 6, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 18 },
-  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, isCreature: true, hp: 24, atk: 5, def: 6, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 17 },
-  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, isCreature: true, hp: 32, atk: 7, def: 5, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 25 },
-  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, isCreature: true, hp: 46, atk: 10, def: 8, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 36 },
-  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, isCreature: true, hp: 26, atk: 7, def: 4, mag: 8, spd: 10, moveRange: 4, range: 6, powerWeight: 27 },
-  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, isCreature: true, hp: 64, atk: 13, def: 11, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 54 },
-  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, isCreature: true, hp: 82, atk: 15, def: 12, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 68 },
+  goblin: { id: 'goblin', name: 'Гоблин', short: 'ГОБ', color: '#6b9445', tier: 1, isCreature: true, hp: 20, atk: 5, def: 3, mag: 0, spd: 11, moveRange: 5, range: 1, powerWeight: 14 },
+  wolf: { id: 'wolf', name: 'Лютоволк', short: 'ВЛК', color: '#8f7d6a', tier: 1, isCreature: true, hp: 26, atk: 7, def: 4, mag: 0, spd: 13, moveRange: 6, range: 1, powerWeight: 19 },
+  skeleton: { id: 'skeleton', name: 'Скелет', short: 'СКЛ', color: '#b8b29f', tier: 1, isCreature: true, hp: 28, atk: 6, def: 7, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 19 },
+  bandit: { id: 'bandit', name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
+  orc: { id: 'orc', name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
+  cultist: { id: 'cultist', name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
+  dark_knight: { id: 'dark_knight', name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
+  captain: { id: 'captain', name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
+  elder_dragon: { id: 'elder_dragon', name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
+  lich_archon: { id: 'lich_archon', name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
+  void_behemoth: { id: 'void_behemoth', name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },
 };
+
+export const MONSTER_TARGET_IDS = ['elder_dragon', 'lich_archon', 'void_behemoth'];
 
 // Единый реестр специализаций: все слуги таверны (с 1 ур.) + ВСЕ бродячие существа (нужен ур. героя = ур. существа × 10)
 export function getCreatureSpecKeyForEnemy(enemyId) {

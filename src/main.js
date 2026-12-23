@@ -68,6 +68,7 @@ import {
   allocateHeroPerk,
   buyReserveCreature,
   clampActiveServants,
+  createDefaultRaidRegistrationState,
   createDefaultTournamentState,
   createEmptyCreatureReserve,
   equipItemOnDoll,
@@ -120,12 +121,18 @@ const app = {
     specs: true,
   },
   tavernZoneModal: null, // 'table' | 'counter' | 'recruiter' | 'merchant' | 'board' | 'chest' | null
+  hotseatDraft: null, // { kind: 'tournament' | 'raid', p1HeroIds: [], p2HeroIds: [] } | null
   innkeeperTab: 'heroes', // 'heroes' | 'units'
   inspectedTavernServant: null,
   expandedPerkHeroId: null,
   mapPerkHeroId: null,
   garrisonPickHeroId: null,
   selectedMapSizeId: DEFAULT_MAP_SIZE_ID,
+  expeditionGoal: {
+    type: 'extract', // 'extract' | 'rival' | 'monsters'
+    rivalCount: 1,
+    monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
+  },
   squadModalSquadId: null,
   lootModal: null, // { title, items: [], selected: { kind, id } } | null
   inventoryFilter: 'all',
@@ -201,17 +208,52 @@ function flushBattleEvents() {
 
 function finalizeBattleNow() {
   if (!app.battle || !app.battle.finished) return;
-  const isPvp = app.battle.mode === 'pvp';
-  const targetHeroes = isPvp
-    ? app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id))
-    : app.expedition.heroes;
+  const isHotseat = Boolean(app.battle.hotseat || app.battle.mode === 'pvp_hotseat');
+  const isRaidDuel = app.battle.mode === 'raid_duel';
+  const isPvp = app.battle.mode === 'pvp' || app.battle.mode === 'pvp_hotseat';
+  const targetHeroes = isHotseat
+    ? []
+    : isPvp
+      ? app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id))
+      : app.expedition?.heroes || [];
 
   const summary = buildBattleSummary(app.battle, targetHeroes);
-  if (summary.victory) {
+  if (isHotseat) {
+    sfx.victory();
+    if (app.expedition?.hotseat) {
+      const attackerIsP1 = (app.expedition.hotseatTurn || 'p1') === 'p1';
+      const p1Won = summary.winnerTeam === 'ally' ? attackerIsP1 : !attackerIsP1;
+      summary.winnerTeam = p1Won ? 'ally' : 'enemy';
+      summary.title = `${p1Won ? 'Победа Игрока 1' : 'Победа Игрока 2'} в вылазке!`;
+    }
+  } else if (summary.victory) {
     sfx.victory();
     if (isPvp) {
       app.save.metaGold += summary.goldReward;
       app.save.pvpWins = (app.save.pvpWins || 0) + 1;
+      saveProgress();
+    } else if (isRaidDuel && app.expedition) {
+      app.save.metaGold += summary.goldReward;
+      app.save.pvpWins = (app.save.pvpWins || 0) + 1;
+      app.expedition.battlesWon += 1;
+      if (summary.mapTilePos) {
+        const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
+        if (obj && !obj.cleared) {
+          obj.cleared = true;
+          if (app.expedition.goal?.type === 'rival') {
+            app.expedition.goal.defeated = (app.expedition.goal.defeated || 0) + 1;
+          }
+        }
+      }
+      const g = app.expedition.goal;
+      const allCleared = !g || g.type !== 'rival' || g.defeated >= g.total;
+      summary.expeditionComplete = allCleared;
+      if (allCleared) {
+        summary.title = `Все соперники повержены: ${app.battle.title}`;
+      } else {
+        summary.title = `Соперник повержен (${g.defeated}/${g.total}): ${app.battle.title}`;
+        app.expedition.log.unshift(`Соперник побеждён! Осталось: ${g.total - g.defeated}.`);
+      }
       saveProgress();
     } else if (app.expedition) {
       app.expedition.localGold += summary.goldReward;
@@ -220,7 +262,25 @@ function finalizeBattleNow() {
         const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
         if (obj && obj.type === OBJECT_TYPES.ENEMY) {
           obj.cleared = true;
-          app.expedition.log.unshift(`Отряд «${obj.label}» побеждён (+${summary.goldReward} зол.).`);
+          if (obj.isMonsterTarget && app.expedition.goal?.type === 'monsters') {
+            app.expedition.goal.defeated = (app.expedition.goal.defeated || 0) + 1;
+            const tMeta = app.expedition.goal.targets?.find((t) => t.id === obj.id);
+            if (tMeta) tMeta.killed = true;
+            const g = app.expedition.goal;
+            if (g.defeated >= g.total) {
+              const metaBonus = Math.round(g.total * 90 + app.expedition.localGold * 0.25);
+              app.save.metaGold += metaBonus;
+              app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
+              summary.expeditionComplete = true;
+              summary.title = `Охота завершена! Все чудища 7+ ур. повержены`;
+              summary.goldReward += metaBonus;
+              saveProgress();
+            } else {
+              app.expedition.log.unshift(`Чудище «${obj.label}» повержено! Осталось: ${g.total - g.defeated}.`);
+            }
+          } else {
+            app.expedition.log.unshift(`Отряд «${obj.label}» побеждён (+${summary.goldReward} зол.).`);
+          }
         } else if (obj && obj.type === OBJECT_TYPES.CASTLE) {
           obj.captured = true;
           app.expedition.castlesCaptured += 1;
@@ -231,7 +291,7 @@ function finalizeBattleNow() {
     }
   } else {
     sfx.defeat();
-    if (isPvp) saveProgress();
+    if (isPvp || isRaidDuel) saveProgress();
   }
 
   app.spellbookOpen = false;
@@ -269,7 +329,7 @@ function scheduleAiIfNeeded() {
     clearTimeout(app.aiTimer);
     app.aiTimer = null;
   }
-  if (app.screen !== 'BATTLE' || !app.battle || app.battle.finished) return;
+  if (app.screen !== 'BATTLE' || !app.battle || app.battle.finished || app.battle.hotseat) return;
   const active = getActiveUnit(app.battle);
   if (active && active.team === 'enemy') {
     const animRemain = Math.max(0, app.combatAnimator.lockUntil - performance.now());
@@ -331,7 +391,50 @@ function renderTopBar() {
   `;
 }
 
+let lastRenderedScreen = null;
+const SCROLL_PRESERVE_SELECTORS = [
+  '.hero-doll-panel',
+  '.hero-right-panel .panel-body',
+  '.homm-skills-list',
+  '.homm-squad-left',
+  '.homm-squad-right',
+  '.map-sidebar .sidebar-section.scroll-y',
+  '.battle-log-list',
+  '.spellbook-grid',
+  '.tavern-zone-body',
+  '.prog-accordion-list',
+  '.scroll-y',
+];
+
+function captureScrollSnapshot() {
+  const snap = [];
+  if (lastRenderedScreen !== app.screen) return snap;
+  for (const sel of SCROLL_PRESERVE_SELECTORS) {
+    const els = rootEl.querySelectorAll(sel);
+    els.forEach((el, idx) => {
+      if (el.scrollTop > 0 || el.scrollLeft > 0) {
+        snap.push({ sel, idx, top: el.scrollTop, left: el.scrollLeft });
+      }
+    });
+  }
+  return snap;
+}
+
+function restoreScrollSnapshot(snap) {
+  if (!snap || !snap.length) return;
+  for (const entry of snap) {
+    const el = rootEl.querySelectorAll(entry.sel)[entry.idx];
+    if (el) {
+      el.scrollTop = entry.top;
+      el.scrollLeft = entry.left;
+    }
+  }
+}
+
 function render() {
+  const scrollSnap = captureScrollSnapshot();
+  lastRenderedScreen = app.screen;
+
   if (app.cleanupView) {
     app.cleanupView();
     app.cleanupView = null;
@@ -382,6 +485,8 @@ function render() {
   } else if (app.screen === 'SUMMARY') {
     app.cleanupView = renderSummaryView(viewRoot, app, actions) || null;
   }
+
+  restoreScrollSnapshot(scrollSnap);
 }
 
 function resolveTileArrival(exp, step) {
@@ -392,10 +497,25 @@ function resolveTileArrival(exp, step) {
   if (obj.type === OBJECT_TYPES.CHEST && !obj.opened) {
     obj.opened = true;
     exp.localGold += obj.gold;
-    exp.fieldLoot.push(obj.item);
     exp.chestsOpened += 1;
     exp.log.unshift(`Сундук открыт: +${obj.gold} зол. и «${obj.item.name}».`);
     sfx.coin();
+    const activeSq = getActiveSquad(exp);
+    const firstHero = activeSq?.heroes?.[0] || null;
+    const firstSup = activeSq?.supportUnits?.[0] || null;
+    if (app.lootModal && Array.isArray(app.lootModal.items)) {
+      app.lootModal.items.push(obj.item);
+    } else {
+      app.lootModal = {
+        title: 'Добыча из сундука',
+        items: [obj.item],
+        selected: firstHero
+          ? { kind: 'hero', id: firstHero.id }
+          : firstSup
+            ? { kind: 'support', id: firstSup.id }
+            : null,
+      };
+    }
     showToast(`Найдено: ${obj.item.name} (+${obj.gold} зол. карты)`);
     return true;
   }
@@ -404,20 +524,37 @@ function resolveTileArrival(exp, step) {
     sfx.click();
     const battleSq = getActiveSquad(exp);
     app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
-    app.battle = createBattleState({
-      mode: 'map_enemy',
-      title: obj.label,
-      playerHeroes: battleSq.heroes,
-      supportUnits: battleSq.supportUnits,
-      slotOrder: battleSq.slotOrder,
-      enemyGroup: obj.enemy,
-      castleAtkPct: exp.capturedCastleBonusAtk,
-      castleDefPct: exp.capturedCastleBonusDef,
-      castleRegenPct: exp.capturedCastleRegenPct || 0,
-      lootLevel: obj.lootLevel,
-      goldReward: obj.goldReward,
-      mapTilePos: { x: step.x, y: step.y },
-    });
+    if (obj.isRivalHeroSquad && obj.rival) {
+      app.battle = createBattleState({
+        mode: 'raid_duel',
+        title: obj.label,
+        playerHeroes: battleSq.heroes,
+        supportUnits: battleSq.supportUnits,
+        slotOrder: battleSq.slotOrder,
+        rival: obj.rival,
+        castleAtkPct: exp.capturedCastleBonusAtk,
+        castleDefPct: exp.capturedCastleBonusDef,
+        castleRegenPct: exp.capturedCastleRegenPct || 0,
+        lootLevel: obj.lootLevel,
+        goldReward: obj.goldReward,
+        mapTilePos: { x: step.x, y: step.y },
+      });
+    } else {
+      app.battle = createBattleState({
+        mode: 'map_enemy',
+        title: obj.label,
+        playerHeroes: battleSq.heroes,
+        supportUnits: battleSq.supportUnits,
+        slotOrder: battleSq.slotOrder,
+        enemyGroup: obj.enemy,
+        castleAtkPct: exp.capturedCastleBonusAtk,
+        castleDefPct: exp.capturedCastleBonusDef,
+        castleRegenPct: exp.capturedCastleRegenPct || 0,
+        lootLevel: obj.lootLevel,
+        goldReward: obj.goldReward,
+        mapTilePos: { x: step.x, y: step.y },
+      });
+    }
     app.screen = 'BATTLE';
     return 'battle';
   }
@@ -684,7 +821,9 @@ const actions = {
   inspectTavernServant(typeId) {
     sfx.click();
     app.inspectedTavernServant = typeId || null;
-    if (typeId) app.tavernZoneModal = null;
+    if (typeId && app.tavernZoneModal !== 'recruiter' && app.tavernZoneModal !== 'counter') {
+      app.tavernZoneModal = null;
+    }
     render();
   },
 
@@ -756,6 +895,7 @@ const actions = {
   openTavernZone(zoneId) {
     sfx.click();
     app.tavernZoneModal = zoneId || null;
+    if (zoneId !== 'board') app.hotseatDraft = null;
     if (zoneId) app.inspectedTavernServant = null;
     render();
   },
@@ -1059,6 +1199,228 @@ const actions = {
     app.screen = 'BATTLE';
     render();
     scheduleAiIfNeeded();
+  },
+
+  registerRaid() {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного героя в отряд.');
+      return;
+    }
+    const power = calcSquadPower(activeHeroes).total;
+    app.save.raidRegistration = {
+      registered: true,
+      heroIds: activeHeroes.map((h) => h.id),
+      power,
+      registeredAt: Date.now(),
+    };
+    sfx.buff();
+    showToast(`Отряд зарегистрирован на вылазку-матч (рейтинг ${power}).`);
+    saveProgress();
+    render();
+  },
+
+  unregisterRaid() {
+    app.save.raidRegistration = createDefaultRaidRegistrationState();
+    sfx.click();
+    showToast('Заявка на вылазку-матч снята.');
+    saveProgress();
+    render();
+  },
+
+  startRaidTestMatch() {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного героя.');
+      return;
+    }
+    const power = calcSquadPower(activeHeroes).total;
+    const count = Math.max(1, Math.min(4, Number(app.expeditionGoal?.rivalCount || 1)));
+    const pool = matchRivals(app.save.pvpRivals, power, 65);
+    const freshPool = generatePvpRivals(Math.floor(Math.random() * 10000));
+    const combined = [...pool, ...freshPool];
+    const rivals = [];
+    for (let i = 0; i < count; i++) {
+      const r = combined[i % combined.length];
+      if (r) rivals.push(r);
+    }
+    if (!rivals.length) return;
+    if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
+    clampActiveServants(app.save);
+    const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+    const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
+    app.tavernZoneModal = null;
+    app.hotseatDraft = null;
+    sfx.click();
+    app.expedition = createExpedition(activeHeroes, servantStacks, sizeId, {
+      mode: 'raid',
+      goal: 'rival',
+      rivals,
+    });
+    app.mapPerkHeroId = null;
+    app.garrisonPickHeroId = null;
+    app.squadModalSquadId = null;
+    const sq = getActiveSquad(app.expedition);
+    app.mapTravel = {
+      active: false,
+      renderX: sq.x,
+      renderY: sq.y,
+      hopLift: 0,
+      facing: 1,
+    };
+    showToast(`Вылазка-матч началась! Победите соперников (${rivals.length}).`);
+    app.screen = 'MAP';
+    render();
+  },
+
+  setExpeditionGoalType(goalType) {
+    const valid = ['extract', 'rival', 'monsters'].includes(goalType) ? goalType : 'extract';
+    app.expeditionGoal = {
+      ...(app.expeditionGoal || { rivalCount: 1, monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 } }),
+      type: valid,
+    };
+    sfx.click();
+    render();
+  },
+
+  setExpeditionRivalCount(n) {
+    const clamped = Math.max(1, Math.min(4, Math.floor(Number(n || 1))));
+    app.expeditionGoal = {
+      ...(app.expeditionGoal || { type: 'rival', monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 } }),
+      type: 'rival',
+      rivalCount: clamped,
+    };
+    sfx.click();
+    render();
+  },
+
+  adjustExpeditionMonsterCount(enemyId, delta) {
+    const prev = app.expeditionGoal || {
+      type: 'monsters',
+      rivalCount: 1,
+      monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
+    };
+    const counts = { ...(prev.monsterCounts || {}) };
+    const totalNow = Object.values(counts).reduce((a, b) => a + Math.max(0, Number(b || 0)), 0);
+    const cur = Math.max(0, Number(counts[enemyId] || 0));
+    const next = Math.max(0, cur + Number(delta || 0));
+    if (delta > 0 && totalNow >= 4) return;
+    counts[enemyId] = next;
+    app.expeditionGoal = { ...prev, type: 'monsters', monsterCounts: counts };
+    sfx.click();
+    render();
+  },
+
+  openHotseatDraft(kind = 'tournament') {
+    if ((app.save.heroes?.length || 0) < 2) {
+      showToast('Для режима «Горячий стул» нужно минимум 2 героя на аккаунте.');
+      return;
+    }
+    const allIds = app.save.heroes.map((h) => h.id);
+    const activeIds = app.save.activeHeroIds.filter((id) => allIds.includes(id));
+    const p1HeroIds = [];
+    const p2HeroIds = [];
+    // Автоматически раскладываем стартовый выбор поровну между Игроком 1 и Игроком 2
+    if (activeIds.length >= 2) {
+      const half = Math.ceil(activeIds.length / 2);
+      p1HeroIds.push(...activeIds.slice(0, half));
+      p2HeroIds.push(...activeIds.slice(half));
+    } else {
+      p1HeroIds.push(allIds[0]);
+      p2HeroIds.push(allIds[1]);
+    }
+    app.hotseatDraft = {
+      kind: kind === 'raid' ? 'raid' : 'tournament',
+      p1HeroIds,
+      p2HeroIds,
+    };
+    sfx.click();
+    render();
+  },
+
+  closeHotseatDraft() {
+    app.hotseatDraft = null;
+    sfx.click();
+    render();
+  },
+
+  toggleHotseatHero(playerKey, heroId) {
+    const draft = app.hotseatDraft;
+    if (!draft) return;
+    const key = playerKey === 'p2' ? 'p2HeroIds' : 'p1HeroIds';
+    const otherKey = playerKey === 'p2' ? 'p1HeroIds' : 'p2HeroIds';
+    if (draft[otherKey].includes(heroId)) return;
+    const idx = draft[key].indexOf(heroId);
+    if (idx !== -1) {
+      draft[key].splice(idx, 1);
+    } else if (draft[key].length < MAX_ACTIVE_SQUAD) {
+      draft[key].push(heroId);
+    }
+    sfx.click();
+    render();
+  },
+
+  launchHotseatMatch() {
+    const draft = app.hotseatDraft;
+    if (!draft) return;
+    const p1Heroes = draft.p1HeroIds
+      .map((id) => app.save.heroes.find((h) => h.id === id))
+      .filter(Boolean)
+      .map((h) => clone(h));
+    const p2Heroes = draft.p2HeroIds
+      .map((id) => app.save.heroes.find((h) => h.id === id))
+      .filter(Boolean)
+      .map((h) => clone(h));
+    if (!p1Heroes.length || !p2Heroes.length) {
+      showToast('Оба игрока должны выбрать хотя бы по одному герою.');
+      return;
+    }
+
+    app.hotseatDraft = null;
+    app.tavernZoneModal = null;
+    sfx.click();
+
+    if (draft.kind === 'raid') {
+      const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
+      app.expedition = createExpedition(p1Heroes, [], sizeId, {
+        mode: 'hotseat_raid',
+        p2Heroes,
+        p2SupportUnits: [],
+      });
+      app.mapPerkHeroId = null;
+      app.garrisonPickHeroId = null;
+      app.squadModalSquadId = null;
+      const sq = getActiveSquad(app.expedition);
+      app.mapTravel = {
+        active: false,
+        renderX: sq.x,
+        renderY: sq.y,
+        hopLift: 0,
+        facing: 1,
+      };
+      showToast('Вылазка «Горячий стул» началась! Ход Игрока 1.');
+      app.screen = 'MAP';
+      render();
+      return;
+    }
+
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+    app.battle = createBattleState({
+      mode: 'pvp_hotseat',
+      hotseat: true,
+      title: 'Турнир «Горячий стул»',
+      playerHeroes: p1Heroes,
+      supportUnits: [],
+      rival: {
+        name: 'Игрок 2',
+        heroes: p2Heroes,
+        supportUnits: [],
+      },
+      lootLevel: 1,
+      goldReward: 0,
+    });
+    app.screen = 'BATTLE';
+    render();
   },
 
   hireHero(config = null) {
@@ -1395,14 +1757,39 @@ const actions = {
     clampActiveServants(app.save);
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
-    if (servantStacks.length > 0) {
+    const goalCfg = app.expeditionGoal || { type: 'extract', rivalCount: 1, monsterCounts: { elder_dragon: 1 } };
+    const extraConfig = { goal: goalCfg.type || 'extract' };
+
+    if (extraConfig.goal === 'rival') {
+      const power = calcSquadPower(activeHeroes).total;
+      const count = Math.max(1, Math.min(4, Number(goalCfg.rivalCount || 1)));
+      const pool = matchRivals(app.save.pvpRivals, power, 65);
+      const freshPool = generatePvpRivals(Math.floor(Math.random() * 10000));
+      const combined = [...pool, ...freshPool];
+      extraConfig.mode = 'raid';
+      extraConfig.rivals = Array.from({ length: count }, (_, i) => combined[i % combined.length]).filter(Boolean);
+      showToast(`Вылазка (${MAP_SIZES[sizeId].label}): победите соперников (${extraConfig.rivals.length}).`);
+    } else if (extraConfig.goal === 'monsters') {
+      const targets = [];
+      for (const [mid, cnt] of Object.entries(goalCfg.monsterCounts || {})) {
+        const n = Math.max(0, Math.floor(Number(cnt || 0)));
+        for (let i = 0; i < n; i++) targets.push(mid);
+      }
+      if (targets.length === 0) {
+        showToast('Выберите хотя бы одно чудище 7+ уровня.');
+        return;
+      }
+      extraConfig.monsterTargets = targets;
+      showToast(`Вылазка (${MAP_SIZES[sizeId].label}): убийство чудищ 7+ ур. (${targets.length}).`);
+    } else if (servantStacks.length > 0) {
       const totalServants = servantStacks.reduce((a, s) => a + s.count, 0);
       showToast(`Карта ${MAP_SIZES[sizeId].label}. С отрядом выходят слуги: ${totalServants} (${servantStacks.length} стек.).`);
     } else {
       showToast(`Начата вылазка на карте ${MAP_SIZES[sizeId].label}.`);
     }
+
     sfx.click();
-    app.expedition = createExpedition(activeHeroes, servantStacks, sizeId);
+    app.expedition = createExpedition(activeHeroes, servantStacks, sizeId, extraConfig);
     app.mapPerkHeroId = null;
     app.garrisonPickHeroId = null;
     app.squadModalSquadId = null;
@@ -1424,9 +1811,78 @@ const actions = {
     const activeSquad = getActiveSquad(exp);
     if (!activeSquad) return;
 
-    // Клик по другому дружественному отряду выбирает его (как в HoMM3!)
+    // Клик по другому отряду: дружественный выбираем, вражеский (в горячем стуле) атакуем!
     const clickedSquad = getSquadAt(exp, x, y);
     if (clickedSquad && clickedSquad.id !== activeSquad.id) {
+      if (exp.hotseat && (clickedSquad.owner || 'p1') !== (activeSquad.owner || 'p1')) {
+        const dist = Math.max(Math.abs(clickedSquad.x - activeSquad.x), Math.abs(clickedSquad.y - activeSquad.y));
+        if (dist <= 1) {
+          sfx.click();
+          app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+          app.battle = createBattleState({
+            mode: 'pvp_hotseat',
+            hotseat: true,
+            title: `Схватка в вылазке: ${activeSquad.name} vs ${clickedSquad.name}`,
+            playerHeroes: activeSquad.heroes,
+            supportUnits: activeSquad.supportUnits,
+            slotOrder: activeSquad.slotOrder,
+            rival: {
+              name: clickedSquad.name,
+              heroes: clickedSquad.heroes,
+              supportUnits: clickedSquad.supportUnits,
+            },
+            castleAtkPct: exp.capturedCastleBonusAtk,
+            castleDefPct: exp.capturedCastleBonusDef,
+            castleRegenPct: exp.capturedCastleRegenPct || 0,
+            lootLevel: exp.lootLevel || 1,
+            goldReward: 0,
+          });
+          app.screen = 'BATTLE';
+          render();
+          return;
+        }
+        // Идём к ближайшей соседней свободной клетке возле отряда соперника
+        let bestPath = null;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = clickedSquad.x + dx;
+            const ny = clickedSquad.y + dy;
+            const cand = findMapPath(exp, nx, ny, activeSquad);
+            if (cand && (!bestPath || cand.cost < bestPath.cost)) bestPath = cand;
+          }
+        }
+        if (!bestPath) {
+          showToast('Невозможно подойти к отряду соперника.');
+          return;
+        }
+        const affordableSteps = [];
+        const remainingSteps = [];
+        let remain = activeSquad.movePoints;
+        let prevX = activeSquad.x;
+        let prevY = activeSquad.y;
+        let outOfMp = false;
+        for (const step of bestPath.path) {
+          const cost = getStepCost(exp, prevX, prevY, step.x, step.y);
+          if (!outOfMp && cost <= remain + 0.001) {
+            remain -= cost;
+            affordableSteps.push(step);
+            prevX = step.x;
+            prevY = step.y;
+          } else {
+            outOfMp = true;
+            remainingSteps.push(step);
+          }
+        }
+        if (affordableSteps.length === 0) {
+          activeSquad.queuedPath = bestPath.path;
+          showToast('Недостаточно ОД — подойдите ближе на следующем ходу.');
+          render();
+          return;
+        }
+        animateMapTravel(exp, affordableSteps, remainingSteps);
+        return;
+      }
       actions.selectMapSquad(clickedSquad.id);
       return;
     }
@@ -1477,8 +1933,10 @@ const actions = {
   endMapTurn() {
     if (!app.expedition || app.mapTravel.active) return;
     sfx.click();
-    const { income, newWeek, date } = endExpeditionTurn(app.expedition);
-    if (newWeek) {
+    const { income, newWeek, date, hotseatNextPlayer } = endExpeditionTurn(app.expedition);
+    if (hotseatNextPlayer) {
+      showToast(`Неделя ${date.week}, День ${date.day} — Ход ${hotseatNextPlayer === 'p2' ? 'Игрока 2' : 'Игрока 1'}.`);
+    } else if (newWeek) {
       showToast(`Неделя ${date.week}, День ${date.day}: прирост существ в жилищах!${income > 0 ? ` (+${income} зол.)` : ''}`);
     } else if (income > 0) {
       showToast(`День ${date.day}. Доход с замков и шахт: +${income} зол. карты.`);
@@ -1722,7 +2180,7 @@ const actions = {
         lootItems.push(leftover);
         return;
       }
-      app.expedition.fieldLoot.push(leftover);
+      showToast('Рюкзак героя заполнен — освободите место для предмета.');
     };
 
     // Извлекаем исходный предмет (с возможностью вернуть обратно при отказе)
@@ -1969,11 +2427,25 @@ const actions = {
         realHero.mount = clone(expHero.mount);
         realHero.belt = clone(expHero.belt);
         realHero.backpack = clone(expHero.backpack);
+        if (Array.isArray(expHero.quickSpells)) {
+          realHero.quickSpells = clone(expHero.quickSpells);
+        }
       }
     }
 
-    const extractedItems = [...exp.extractSlots];
-    app.save.inventory.push(...extractedItems);
+    const carriedItems = [];
+    for (const h of allExpeditionHeroes) {
+      for (const slot of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'mount']) {
+        if (h[slot]) carriedItems.push({ ...clone(h[slot]), ownerName: h.name });
+      }
+      for (const it of h.belt || []) {
+        if (it) carriedItems.push({ ...clone(it), ownerName: `${h.name} (пояс)` });
+      }
+      for (const it of h.backpack || []) {
+        if (it) carriedItems.push({ ...clone(it), ownerName: `${h.name} (рюкзак)` });
+      }
+    }
+    const extractedItems = carriedItems;
 
     const castlePostBonus = calcTavernCastlePostYield(app.save.heroes);
     if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
@@ -2087,29 +2559,28 @@ const actions = {
 
   assignQuickSpell(heroId, slotIdx, spellId) {
     if (slotIdx < 0 || slotIdx >= QUICK_SPELL_SLOTS || !spellId) return;
+    const applyPin = (arrOwner) => {
+      if (!arrOwner) return;
+      if (!Array.isArray(arrOwner.quickSpells)) {
+        arrOwner.quickSpells = Array(QUICK_SPELL_SLOTS).fill(null);
+      }
+      for (let i = 0; i < QUICK_SPELL_SLOTS; i++) {
+        if (i !== slotIdx && arrOwner.quickSpells[i] === spellId) arrOwner.quickSpells[i] = null;
+      }
+      arrOwner.quickSpells[slotIdx] = spellId;
+    };
     const realHero = app.save.heroes.find((h) => h.id === heroId);
     if (realHero) {
-      if (!Array.isArray(realHero.quickSpells)) {
-        realHero.quickSpells = Array(QUICK_SPELL_SLOTS).fill(null);
-      }
-      // Убираем дубликат из других слотов, чтобы иконка была в одном месте
-      for (let i = 0; i < QUICK_SPELL_SLOTS; i++) {
-        if (i !== slotIdx && realHero.quickSpells[i] === spellId) realHero.quickSpells[i] = null;
-      }
-      realHero.quickSpells[slotIdx] = spellId;
+      applyPin(realHero);
       saveProgress();
+    }
+    if (app.expedition) {
+      const expHero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+      applyPin(expHero);
     }
     if (app.battle) {
       const unit = app.battle.units.find((u) => u.sourceHeroId === heroId);
-      if (unit) {
-        if (!Array.isArray(unit.quickSpells)) {
-          unit.quickSpells = Array(QUICK_SPELL_SLOTS).fill(null);
-        }
-        for (let i = 0; i < QUICK_SPELL_SLOTS; i++) {
-          if (i !== slotIdx && unit.quickSpells[i] === spellId) unit.quickSpells[i] = null;
-        }
-        unit.quickSpells[slotIdx] = spellId;
-      }
+      applyPin(unit);
     }
     sfx.click();
     render();
@@ -2121,6 +2592,12 @@ const actions = {
     if (realHero && Array.isArray(realHero.quickSpells)) {
       realHero.quickSpells[slotIdx] = null;
       saveProgress();
+    }
+    if (app.expedition) {
+      const expHero = getAllExpeditionHeroes(app.expedition).find((h) => h.id === heroId);
+      if (expHero && Array.isArray(expHero.quickSpells)) {
+        expHero.quickSpells[slotIdx] = null;
+      }
     }
     if (app.battle) {
       const unit = app.battle.units.find((u) => u.sourceHeroId === heroId);
@@ -2251,14 +2728,19 @@ const actions = {
       render();
       return;
     }
-    if (!app.expedition || app.expedition.extractSlots.length >= MAX_EXTRACT_SLOTS) {
-      showToast('Все 3 слота выноса заняты.');
-      return;
+    if (app.expedition) {
+      const sq = getActiveSquad(app.expedition);
+      const hero = (sq?.heroes || []).find((h) => Array.isArray(h.backpack) && h.backpack.some((x) => !x));
+      if (hero) {
+        const freeIdx = hero.backpack.findIndex((x) => !x);
+        hero.backpack[freeIdx] = entry.item;
+        entry.decision = 'extract';
+        sfx.click();
+        render();
+        return;
+      }
+      showToast('Рюкзаки героев заполнены.');
     }
-    app.expedition.extractSlots.push(entry.item);
-    entry.decision = 'extract';
-    sfx.click();
-    render();
   },
 
   summarySellLoot(idx) {
@@ -2291,7 +2773,7 @@ const actions = {
       saveProgress();
     }
 
-    if (sum.type === 'battle' && sum.victory && app.expedition) {
+    if ((sum.type === 'battle' || sum.mode === 'raid_duel') && !sum.expeditionComplete && !sum.hotseat && sum.victory && app.expedition) {
       const pendingItems = (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
       app.battle = null;
       app.summary = null;

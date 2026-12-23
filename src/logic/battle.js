@@ -23,6 +23,7 @@ import { findHexPath, findHexStepToward, getHexLine, getHexNeighbors, getReachab
 import { generateItem } from './items.js';
 import {
   COMBAT_SKILL_CATALOG,
+  RANGED_MODES,
   SPELL_CATALOG,
   getAuraRadius,
   getHeroActiveAuras,
@@ -32,7 +33,9 @@ import {
   getMeleeDebuffSpec,
   getRangedAffectedHexes,
   getRangedDamageMult,
+  getRangedModeBase,
   getSpellTierName,
+  getSquadBestCreatureSpec,
   normalizeHeroPerks,
 } from '../perks.js';
 import {
@@ -123,9 +126,13 @@ export function getAliveStackCount(unit) {
   return 1;
 }
 
-function createSupportUnit(sup, q, r) {
+function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   const tpl = SUPPORT_UNIT_TYPES[sup.typeId];
-  const specMult = 1 + (sup.specRank || 0) * 0.1;
+  const bestSpec = getSquadBestCreatureSpec(squadHeroes, sup.typeId);
+  const specRank = bestSpec.rank > 0 ? bestSpec.rank : 0;
+  const specStatPct = bestSpec.rank > 0 ? bestSpec.statPct : 0;
+  const specSkillBonus = bestSpec.rank > 0 ? bestSpec.skillPct : 0;
+  const specMult = 1 + specStatPct;
   const count = Math.max(1, Math.floor(Number(sup.count || 1)));
   const unitHp = Math.round(tpl.hp * specMult);
   const maxHp = unitHp * count;
@@ -133,7 +140,11 @@ function createSupportUnit(sup, q, r) {
     id: makeId('u'),
     sourceHeroId: null,
     supportTypeId: tpl.id,
-    specRank: sup.specRank || 0,
+    specRank,
+    specStatPct,
+    specSkillBonus,
+    specHeroName: bestSpec.heroName || '',
+    specHeroLevel: bestSpec.heroLevel || 0,
     unitHp,
     stackCount: count,
     initialStackCount: count,
@@ -142,9 +153,9 @@ function createSupportUnit(sup, q, r) {
     role: 'support',
     roleName: 'Слуга',
     unitKind: 'support',
-    team: 'ally',
+    team,
     color: tpl.color,
-    level: 1 + (sup.specRank || 0),
+    level: 1 + specRank,
     perks: null,
     q,
     r,
@@ -162,7 +173,10 @@ function createSupportUnit(sup, q, r) {
     skillType: tpl.skillType,
     skillName: tpl.skillName,
     skillDesc: tpl.skillDesc,
-    skillCooldown: 1,
+    auraRadius: tpl.auraRadius || 0,
+    auraAtkPct: tpl.auraAtkPct || 0,
+    auraDefPct: tpl.auraDefPct || 0,
+    skillCooldown: tpl.skillType === 'passive_aura' ? 0 : 1,
     cooldown: 0,
     magicCooldown: 0,
     buffs: [],
@@ -230,7 +244,7 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
 
 /**
  * Рассчитывает итоговые боевые характеристики бойца с учётом бафов, дебафов,
- * обороны и пассивных аур (радиус 1–2 гекса) от героев на поле боя.
+ * обороны и пассивных аур (фиксированный радиус по рангу ауры) от героев на поле боя.
  */
 export function getEffectiveStats(unit, battle = null) {
   let atkMult = 1;
@@ -251,6 +265,15 @@ export function getEffectiveStats(unit, battle = null) {
   if (battle) {
     for (const source of battle.units) {
       if (!source.alive || source.auraSuspended) continue;
+      if (source.unitKind === 'support' && source.skillType === 'passive_aura') {
+        const rad = source.auraRadius || 1;
+        if (source.team === unit.team && hexDistance(source, unit) <= rad) {
+          const specMult = 1 + (source.specSkillBonus || 0);
+          atkMult += (source.auraAtkPct || 0.15) * specMult;
+          defMult += (source.auraDefPct || 0.12) * specMult;
+        }
+        continue;
+      }
       const auras = getHeroActiveAuras(source);
       if (!auras.length) continue;
       for (const aura of auras) {
@@ -375,7 +398,7 @@ export function createBattleState(config) {
     const preferredCols = isRanged ? [0, 1, 2] : [1, 0, 2];
     const targetRow = SLOT_TO_HEX_ROW[Math.max(0, Math.min(SLOT_TO_HEX_ROW.length - 1, slotIdx))];
     const pos = pickSpawnHex(preferredCols, makeRowFallbackOrder(targetRow), [0, 1, 2, 3]);
-    const u = createSupportUnit(s, pos.q, pos.r);
+    const u = createSupportUnit(s, pos.q, pos.r, heroList);
     u.slotIdx = slotIdx;
     units.push(u);
   };
@@ -440,9 +463,13 @@ export function createBattleState(config) {
     spawnAllySupport(s, takeFreeSlot());
   });
 
-  if (config.mode === 'pvp' && config.rival) {
+  const isHeroVsHeroMode =
+    config.mode === 'pvp' || config.mode === 'pvp_hotseat' || config.mode === 'raid_duel';
+
+  if (isHeroVsHeroMode && config.rival) {
     const enemyRows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
-    config.rival.heroes.slice(0, MAX_EXPEDITION_UNITS).forEach((h, i) => {
+    const rivalHeroes = (config.rival.heroes || []).slice(0, MAX_EXPEDITION_UNITS);
+    rivalHeroes.forEach((h, i) => {
       const preferredCols =
         getHeroWeaponAttackMode(h) === 'melee'
           ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 1]
@@ -450,6 +477,18 @@ export function createBattleState(config) {
       const rowOrder = [enemyRows[i % enemyRows.length], ...enemyRows];
       const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
       units.push(createHeroUnit(h, 'enemy', pos.q, pos.r, 0, 0));
+    });
+    const rivalSupports = Array.isArray(config.rival.supportUnits) ? config.rival.supportUnits : [];
+    rivalSupports.slice(0, Math.max(0, MAX_EXPEDITION_UNITS - rivalHeroes.length)).forEach((s, i) => {
+      if (!s || !SUPPORT_UNIT_TYPES[s.typeId]) return;
+      const tpl = SUPPORT_UNIT_TYPES[s.typeId];
+      const isRanged = tpl?.skillType === 'ranged_volley' || (tpl?.range || 1) > 1;
+      const preferredCols = isRanged
+        ? [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]
+        : [HEX_COLS - 2, HEX_COLS - 1, HEX_COLS - 3];
+      const rowOrder = [enemyRows[(rivalHeroes.length + i) % enemyRows.length], ...enemyRows];
+      const pos = pickSpawnHex(preferredCols, rowOrder, [HEX_COLS - 1, HEX_COLS - 2, HEX_COLS - 3]);
+      units.push(createSupportUnit(s, pos.q, pos.r, rivalHeroes, 'enemy'));
     });
   } else if (config.enemyGroup) {
     const rows = [5, 3, 7, 1, 9, 2, 8, 4, 6, 0, 10];
@@ -477,6 +516,7 @@ export function createBattleState(config) {
   const battle = {
     id: makeId('btl'),
     mode: config.mode,
+    hotseat: Boolean(config.hotseat || config.mode === 'pvp_hotseat'),
     title: config.title || 'Тактический бой',
     round: 1,
     units,
@@ -629,13 +669,15 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = isRanged && !useMagic ? getRangedPenalty(battle, attacker, target) : null;
   let specMult = 1.0;
-  if (attacker.unitKind === 'hero' && target.enemyTypeId && attacker.perks?.creatureSpecs) {
-    const r = Number(attacker.perks.creatureSpecs[getCreatureSpecKeyForEnemy(target.enemyTypeId)] || 0);
-    if (r > 0) specMult *= 1 + r * 0.1;
+  if (target.enemyTypeId && attacker.team !== target.team) {
+    const teamHeroes = (battle?.units || []).filter((u) => u.team === attacker.team && u.unitKind === 'hero');
+    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
+    if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
-  if (target.unitKind === 'hero' && attacker.enemyTypeId && target.perks?.creatureSpecs) {
-    const r = Number(target.perks.creatureSpecs[getCreatureSpecKeyForEnemy(attacker.enemyTypeId)] || 0);
-    if (r > 0) specMult *= Math.max(0.4, 1 - r * 0.08);
+  if (attacker.enemyTypeId && target.team !== attacker.team) {
+    const teamHeroes = (battle?.units || []).filter((u) => u.team === target.team && u.unitKind === 'hero');
+    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [target], getCreatureSpecKeyForEnemy(attacker.enemyTypeId));
+    if (best.rank > 0) specMult *= Math.max(0.4, 1 - best.dmgInReducePct);
   }
   const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, mult);
@@ -751,7 +793,11 @@ function applyAuraTicksOnTurnStart(battle, unit) {
 
 export function checkBattleEnd(battle) {
   const alliesAlive = battle.units.some((u) => u.alive && u.team === 'ally' && u.unitKind === 'hero');
-  const enemiesAlive = battle.units.some((u) => u.alive && u.team === 'enemy');
+  const requireEnemyHero =
+    battle.mode === 'pvp' || battle.mode === 'pvp_hotseat' || battle.mode === 'raid_duel';
+  const enemiesAlive = battle.units.some(
+    (u) => u.alive && u.team === 'enemy' && (!requireEnemyHero || u.unitKind === 'hero')
+  );
 
   if (!enemiesAlive) {
     battle.finished = true;
@@ -811,9 +857,7 @@ export function advanceToNextTurn(battle, initial = false) {
 
     battle.activeUnitId = next.id;
     battle.modeAction = 'move_attack';
-    battle.attackStance = canUnitUseRanged(next) && (next.mainHand?.weaponType === 'bow' || next.supportTypeId === 'archer_servant' || next.mainHand?.weaponType === 'staff')
-      ? 'ranged'
-      : 'melee';
+    battle.attackStance = canUnitUseRanged(next) ? 'ranged' : 'melee';
     battle.hoverApproach = null;
     break;
   }
@@ -855,15 +899,16 @@ export function getValidAttackTargets(battle, unit, stance = null) {
 function resolveRangedSelection(battle, unit, forcedMode = null) {
   if (!unit?.perks) return null;
   const mode = forcedMode || battle?.activeRangedMode || unit.perks.ranged?.mode || 'line';
-  if (mode !== 'line' && mode !== 'splash') return null;
+  if (!RANGED_MODES[mode]) return null;
   const rank = unit.perks.rangedSkills
     ? Number(unit.perks.rangedSkills[mode] || 0)
     : unit.perks.ranged?.mode === mode
       ? Number(unit.perks.ranged.rank || 0)
       : 0;
-  if (rank > 0) return { mode, rank };
-  if (unit.perks.ranged?.rank > 0 && (unit.perks.ranged.mode === 'line' || unit.perks.ranged.mode === 'splash')) {
-    return { mode: unit.perks.ranged.mode, rank: unit.perks.ranged.rank };
+  if (rank > 0) return { ...RANGED_MODES[mode], mode, rank };
+  const legacyMode = unit.perks.ranged?.mode;
+  if (unit.perks.ranged?.rank > 0 && legacyMode && RANGED_MODES[legacyMode]) {
+    return { ...RANGED_MODES[legacyMode], mode: legacyMode, rank: unit.perks.ranged.rank };
   }
   return null;
 }
@@ -962,6 +1007,7 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
     );
   }
   if (unit.unitKind === 'support') {
+    if (unit.skillType === 'passive_aura') return [];
     if (unit.skillType === 'ranged_volley') {
       return battle.units.filter(
         (u) => u.alive && u.team !== unit.team && hexDistance(unit, u) <= (unit.range || 6)
@@ -1019,13 +1065,15 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = opts.isRanged && !opts.useMagic ? getRangedPenalty(battle, attacker, target) : null;
   let specMult = 1.0;
-  if (attacker.unitKind === 'hero' && target.enemyTypeId && attacker.perks?.creatureSpecs) {
-    const r = Number(attacker.perks.creatureSpecs[getCreatureSpecKeyForEnemy(target.enemyTypeId)] || 0);
-    if (r > 0) specMult *= 1 + r * 0.1;
+  if (target.enemyTypeId && attacker.team !== target.team) {
+    const teamHeroes = (battle?.units || []).filter((u) => u.team === attacker.team && u.unitKind === 'hero');
+    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
+    if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
-  if (target.unitKind === 'hero' && attacker.enemyTypeId && target.perks?.creatureSpecs) {
-    const r = Number(target.perks.creatureSpecs[getCreatureSpecKeyForEnemy(attacker.enemyTypeId)] || 0);
-    if (r > 0) specMult *= Math.max(0.4, 1 - r * 0.08);
+  if (attacker.enemyTypeId && target.team !== attacker.team) {
+    const teamHeroes = (battle?.units || []).filter((u) => u.team === target.team && u.unitKind === 'hero');
+    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [target], getCreatureSpecKeyForEnemy(attacker.enemyTypeId));
+    if (best.rank > 0) specMult *= Math.max(0.4, 1 - best.dmgInReducePct);
   }
   const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, effectiveMult);
@@ -1208,8 +1256,13 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
   const target = getUnitById(battle, targetId);
   if (!unit || !target || !target.alive || target.team === unit.team) return false;
 
-  const stance = unit.id === battle.activeUnitId ? battle.attackStance : null;
-  const wantRanged = stance ? stance === 'ranged' && canUnitUseRanged(unit) : unit.range > 1 && hexDistance(unit, target) > 1;
+  const stance =
+    (battle.hotseat || unit.team === 'ally') && unit.id === battle.activeUnitId
+      ? battle.attackStance
+      : null;
+  const wantRanged = stance
+    ? stance === 'ranged' && canUnitUseRanged(unit)
+    : canUnitUseRanged(unit) && hexDistance(unit, target) > 1;
 
   if (wantRanged) {
     const maxR = Math.max(unit.range || 1, unit.rangedRange || 24);
@@ -1250,18 +1303,18 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
   const maxR = Math.max(12, unit.rangedRange || 24);
   if (hexDistance(unit, target) > maxR) return false;
 
-  const mode = rangedPerk.mode || 'line';
+  const baseMode = getRangedModeBase(rangedPerk);
   const mult = getRangedDamageMult(rangedPerk);
   const affectedHexes = getRangedAffectedHexes(unit, target, rangedPerk);
 
   battle.events.push({
-    type: mode === 'line' ? 'beam' : 'splash',
+    type: baseMode === 'line' ? 'beam' : 'splash',
     casterId: unit.id,
     arrow: false,
     from: { q: unit.q, r: unit.r },
     to: { q: target.q, r: target.r },
     hexes: affectedHexes,
-    color: mode === 'line' ? '#ffe078' : '#ff9e5c',
+    color: baseMode === 'line' ? '#ffe078' : '#ff9e5c',
   });
 
   const hitIds = new Set();
@@ -1274,7 +1327,7 @@ export function performRangedAttack(battle, targetId, forcedMode = null) {
       unit,
       u,
       mult,
-      mode === 'line' ? 'пробивающий выстрел' : 'выстрел сплешом',
+      baseMode === 'line' ? 'пробивающий выстрел' : 'выстрел сплешом',
       { isRanged: true, eventType: 'ranged_hit', color: '#ffe896' }
     );
   }
@@ -1470,7 +1523,7 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     battle.log.unshift(`${unit.name} применяет «${spell.name}» на ${target.name}.`);
   }
 
-  unit.magicCooldown = getMagicCooldown(perk);
+  unit.magicCooldown = typeof spell.cooldown === 'number' ? spell.cooldown : getMagicCooldown(perk);
   advanceToNextTurn(battle);
   return true;
 }
@@ -1663,7 +1716,8 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
     battle.activeCombatSkillId = null;
   } else if (unit.unitKind === 'support') {
     const tpl = SUPPORT_UNIT_TYPES[unit.supportTypeId];
-    const specBonus = (unit.specRank || 0) * 0.04;
+    if (tpl.skillType === 'passive_aura') return false;
+    const specBonus = typeof unit.specSkillBonus === 'number' ? unit.specSkillBonus : (unit.specRank || 0) * 0.04;
     if (tpl.skillType === 'ranged_volley') {
       battle.events.push({
         type: 'projectile',
@@ -1769,13 +1823,13 @@ export function runEnemyAiTurn(battle) {
     if (unit.unitKind === 'hero' && unit.cooldown === 0) {
       const skills = getHeroUnlockedCombatSkills(unit);
       if (skills.some((s) => s.id === 'taunt_strike') && hexDistance(unit, target) <= 1) {
-        return performSkill(battle, target.id, 'taunt_strike');
+        if (performSkill(battle, target.id, 'taunt_strike')) return true;
       }
       if (skills.some((s) => s.id === 'aimed_shot')) {
-        return performSkill(battle, target.id, 'aimed_shot');
+        if (performSkill(battle, target.id, 'aimed_shot')) return true;
       }
     }
-    return performBasicAttack(battle, target.id);
+    if (performBasicAttack(battle, target.id)) return true;
   }
 
   const closest = pool.sort((a, b) => hexDistance(unit, a) - hexDistance(unit, b))[0];
@@ -1844,6 +1898,9 @@ export function buildBattleSummary(battle, targetHeroes) {
       if (Array.isArray(unit.belt)) {
         h.belt = clone(unit.belt);
       }
+      if (Array.isArray(unit.quickSpells)) {
+        h.quickSpells = clone(unit.quickSpells);
+      }
     }
 
     if (!rec) continue;
@@ -1873,15 +1930,24 @@ export function buildBattleSummary(battle, targetHeroes) {
     }
   }
 
+  const isHotseat = Boolean(battle.hotseat || battle.mode === 'pvp_hotseat');
+  const title = isHotseat
+    ? `${victory ? 'Победа Игрока 1' : 'Победа Игрока 2'}: ${battle.title}`
+    : victory
+      ? `Победа: ${battle.title}`
+      : `Поражение: ${battle.title}`;
+
   return {
-    type: battle.mode === 'pvp' ? 'pvp' : 'battle',
-    title: victory ? `Победа: ${battle.title}` : `Поражение: ${battle.title}`,
+    type: battle.mode === 'pvp' || battle.mode === 'pvp_hotseat' ? 'pvp' : 'battle',
+    hotseat: isHotseat,
+    winnerTeam: battle.winner,
+    title,
     victory,
     mode: battle.mode,
     rounds: battle.round,
-    goldReward: victory ? battle.goldReward : 0,
-    rows,
-    droppedItems,
+    goldReward: isHotseat ? 0 : victory ? battle.goldReward : 0,
+    rows: isHotseat ? [] : rows,
+    droppedItems: isHotseat ? [] : droppedItems,
     mapTilePos: battle.mapTilePos,
     rival: battle.rival,
   };

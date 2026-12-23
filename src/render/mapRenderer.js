@@ -1532,7 +1532,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
 
       const obj = tile.object;
       if (!obj) continue;
-      if (tile.explored === false && obj.type !== OBJECT_TYPES.PORTAL) continue;
+      if (tile.explored === false && obj.type !== OBJECT_TYPES.PORTAL && !obj.isRivalHeroSquad && !obj.isMonsterTarget) continue;
 
       if (obj.type === OBJECT_TYPES.CASTLE) {
         drawList.push({
@@ -1586,25 +1586,36 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
               1;
             const threat = getEnemyThreatInfo(obj.enemy, expedition.entryPower);
 
-            ctx.strokeStyle = threat.color;
-            ctx.globalAlpha = 0.72;
-            ctx.lineWidth = 2;
+            const isGoalTarget = Boolean(obj.isRivalHeroSquad || obj.isMonsterTarget);
+            const ringColor = obj.isMonsterTarget ? '#f0655d' : obj.isRivalHeroSquad ? '#f59553' : threat.color;
+
+            ctx.strokeStyle = ringColor;
+            ctx.globalAlpha = isGoalTarget ? 0.92 : 0.72;
+            ctx.lineWidth = isGoalTarget ? 2.6 : 2;
             ctx.beginPath();
-            ctx.ellipse(cx, cy + m.size * 0.28, m.size * 0.36, m.size * 0.14, 0, 0, Math.PI * 2);
+            ctx.ellipse(cx, cy + m.size * 0.28, m.size * (isGoalTarget ? 0.42 : 0.36), m.size * (isGoalTarget ? 0.16 : 0.14), 0, 0, Math.PI * 2);
             ctx.stroke();
             ctx.globalAlpha = 1;
+
+            if (obj.isRivalHeroSquad) {
+              drawFlagWave(ctx, cx + m.size * 0.26, cy + m.size * 0.16, m.size, '#c9433d', '#f7d694', timeSec, 1.12);
+            }
 
             drawUnitSprite(
               ctx,
               { id: obj.id, unitKind: 'enemy', enemyTypeId: leadTpl, team: 'enemy' },
               cx,
               cy + m.size * 0.3,
-              m.size * 1.0,
+              m.size * (isGoalTarget ? 1.18 : 1.0),
               timeSec,
               { facing: -1, anchorFeet: true }
             );
 
-            const badgeText = `×${totalCount}`;
+            const badgeText = obj.isMonsterTarget
+              ? `★ ур.${obj.monsterTier || 7}`
+              : obj.isRivalHeroSquad
+                ? `⚔ ×${totalCount}`
+                : `×${totalCount}`;
             ctx.font = 'bold 10px system-ui, sans-serif';
             const bw = Math.max(22, ctx.measureText(badgeText).width + 8);
             const bx = Math.round(cx - bw / 2);
@@ -1613,10 +1624,10 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
             ctx.beginPath();
             ctx.roundRect(bx, by, bw, 13.5, 3);
             ctx.fill();
-            ctx.strokeStyle = threat.color;
+            ctx.strokeStyle = ringColor;
             ctx.lineWidth = 1.2;
             ctx.stroke();
-            ctx.fillStyle = threat.color;
+            ctx.fillStyle = ringColor;
             ctx.textAlign = 'center';
             ctx.fillText(badgeText, cx, by + 10);
           },
@@ -1641,9 +1652,16 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         const hy = m.offsetY + (drawY + 0.5) * m.size;
         const leadHero = sq.heroes?.[0] || { role: 'warrior', id: sq.id, level: 1 };
 
-        // Золотое/синее кольцо выбора
+        const isP2 = sq.owner === 'p2';
+        // Золотое/синее/алое кольцо выбора
         const pulse = isAct ? 0.8 + Math.sin(timeSec * 5) * 0.2 : 0.75;
-        ctx.strokeStyle = isAct ? `rgba(250, 214, 108, ${pulse})` : 'rgba(110, 178, 245, 0.88)';
+        ctx.strokeStyle = isAct
+          ? isP2
+            ? `rgba(244, 122, 114, ${pulse})`
+            : `rgba(250, 214, 108, ${pulse})`
+          : isP2
+            ? 'rgba(217, 83, 79, 0.88)'
+            : 'rgba(110, 178, 245, 0.88)';
         ctx.lineWidth = isAct ? 3 : 2.2;
         ctx.beginPath();
         ctx.ellipse(hx, hy + m.size * 0.28, m.size * 0.42, m.size * 0.16, 0, 0, Math.PI * 2);
@@ -1655,8 +1673,8 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
           hx - facing * m.size * 0.28,
           hy + m.size * 0.16 + hopLift,
           m.size,
-          isAct ? '#2f76d4' : '#4a90d8',
-          '#f5cd64',
+          isP2 ? '#c9433d' : isAct ? '#2f76d4' : '#4a90d8',
+          isP2 ? '#f7d694' : '#f5cd64',
           timeSec,
           1.28
         );
@@ -1664,7 +1682,7 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         // Крупный силуэт героя (читается сразу на любом масштабе!)
         drawUnitSprite(
           ctx,
-          { ...leadHero, unitKind: 'hero', team: 'ally' },
+          { ...leadHero, unitKind: 'hero', team: isP2 ? 'enemy' : 'ally' },
           hx,
           hy + m.size * 0.3,
           m.size * 1.38,

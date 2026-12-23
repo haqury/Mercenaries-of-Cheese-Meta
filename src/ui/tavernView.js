@@ -1,14 +1,18 @@
 import {
+  ALL_CREATURE_SPEC_IDS,
   ALL_SUPPORT_TYPE_IDS,
   BASE_HIRE_PRICE,
   BASE_SLOT_PRICE,
+  CREATURE_SPEC_CATALOG,
   DEFAULT_MAP_SIZE_ID,
+  ENEMY_TEMPLATES,
   ITEM_SLOTS,
   MAP_SIZES,
   MAP_SIZE_IDS,
   MAX_ACTIVE_SQUAD,
   MAX_TAVERN_SLOTS,
   MAX_TOTAL_HEROES,
+  MONSTER_TARGET_IDS,
   ROLES,
   SHOP_REFRESH_PRICE,
   SUPPORT_UNIT_TYPES,
@@ -57,6 +61,22 @@ function renderZoneModalContent(zoneId, app) {
   if (zoneId === 'table') {
     const selectedSizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     const selectedSize = MAP_SIZES[selectedSizeId];
+    const goalCfg = app.expeditionGoal || {
+      type: 'extract',
+      rivalCount: 1,
+      monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
+    };
+    const goalType = goalCfg.type || 'extract';
+    const rivalCount = Math.max(1, Math.min(4, Number(goalCfg.rivalCount || 1)));
+    const monsterCounts = goalCfg.monsterCounts || {};
+    const totalMonsters = MONSTER_TARGET_IDS.reduce((acc, id) => acc + Math.max(0, Number(monsterCounts[id] || 0)), 0);
+    const canLaunch = activeHeroes.length >= 1 && (goalType !== 'monsters' || totalMonsters > 0);
+    const goalBtnText =
+      goalType === 'rival'
+        ? `Соперники: ${rivalCount}`
+        : goalType === 'monsters'
+          ? `Чудища 7+: ${totalMonsters}`
+          : 'Выбраться';
     const deploySummary =
       servantStacks.length > 0
         ? servantStacks.map((s) => `${SUPPORT_UNIT_TYPES[s.typeId]?.name || s.typeId} ×${s.count}`).join(', ')
@@ -88,6 +108,61 @@ function renderZoneModalContent(zoneId, app) {
             Замков: ${selectedSize.castles} · Шахт: ${selectedSize.mines} · Жилищ: ${selectedSize.dwellings} · Отрядов врагов: ${selectedSize.enemies}
           </div>
         </div>
+        <div class="map-size-picker">
+          <div class="map-size-label">Цель вылазки: <strong class="gold">${esc(goalBtnText)}</strong></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm ${goalType === 'extract' ? 'btn-active' : 'btn-ghost'}" data-exp-goal="extract">
+              Выбраться
+            </button>
+            <button type="button" class="btn-sm ${goalType === 'rival' ? 'btn-active' : 'btn-ghost'}" data-exp-goal="rival">
+              Победить соперников
+            </button>
+            <button type="button" class="btn-sm ${goalType === 'monsters' ? 'btn-active' : 'btn-ghost'}" data-exp-goal="monsters">
+              Убийство чудищ (7+ ур.)
+            </button>
+          </div>
+          ${
+            goalType === 'rival'
+              ? `
+                <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                  <span class="soft" style="font-size:12px;">Количество соперников:</span>
+                  ${[1, 2, 3, 4]
+                    .map(
+                      (n) => `
+                        <button type="button" class="btn-xs ${rivalCount === n ? 'btn-active' : 'btn-ghost'}" data-exp-rival-count="${n}">
+                          ${n}
+                        </button>
+                      `
+                    )
+                    .join('')}
+                </div>
+              `
+              : goalType === 'monsters'
+                ? `
+                  <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px;">
+                    ${MONSTER_TARGET_IDS.map((mid) => {
+                      const tpl = ENEMY_TEMPLATES[mid];
+                      const cnt = Math.max(0, Number(monsterCounts[mid] || 0));
+                      return `
+                        <div style="display:flex;justify-content:space-between;align-items:center;background:rgba(16,19,16,0.55);border:1px solid rgba(212,184,122,0.18);border-radius:4px;padding:5px 8px;">
+                          <div>
+                            <strong style="color:${esc(tpl.color)};font-size:12px;">${esc(tpl.name)}</strong>
+                            <span class="muted tabular" style="font-size:11px;"> · ур. ${tpl.tier} · ОЗ ${tpl.hp}</span>
+                          </div>
+                          <div class="qty-stepper tabular">
+                            <button type="button" class="btn-xs" data-exp-monster-adj="${esc(mid)}:-1" ${cnt > 0 ? '' : 'disabled'}>−</button>
+                            <strong class="${cnt > 0 ? 'emerald' : 'muted'}">${cnt}</strong>
+                            <button type="button" class="btn-xs" data-exp-monster-adj="${esc(mid)}:1" ${totalMonsters < 4 ? '' : 'disabled'}>+</button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                    ${totalMonsters === 0 ? `<div class="crimson" style="font-size:11px;">Выберите хотя бы одно чудище 7+ уровня.</div>` : ''}
+                  </div>
+                `
+                : `<div class="muted" style="font-size:11.5px;margin-top:4px;">Классическая вылазка: исследуйте карту, собирайте добычу и выйдите через портал.</div>`
+          }
+        </div>
         <div class="soft" style="font-size:12.5px;">
           ${
             activeHeroes.length > 0
@@ -100,8 +175,8 @@ function renderZoneModalContent(zoneId, app) {
         </div>
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
-          <button type="button" class="btn-primary" data-action="start-expedition" ${activeHeroes.length >= 1 ? '' : 'disabled'}>
-            Начать вылазку · ${esc(selectedSize.id)} (${activeHeroes.length} гер.${totalServantCount > 0 ? ` + ${totalServantCount} слуг` : ''})
+          <button type="button" class="btn-primary" data-action="start-expedition" ${canLaunch ? '' : 'disabled'}>
+            Начать вылазку · ${esc(selectedSize.id)} · ${esc(goalBtnText)}
           </button>
         </div>
       `,
@@ -232,9 +307,9 @@ function renderZoneModalContent(zoneId, app) {
               const canAddNew = chosen > 0 ? chosen < maxTake : (hasSquadRoom && maxTake > 0);
               const sources = specSlots.unlockedBy[typeId] || [];
               return `
-                <div class="inn-list-row ${cap === 0 && owned === 0 ? 'locked' : ''}">
-                  <canvas class="inn-slot-canvas" width="42" height="50" data-inn-servant-canvas="${esc(typeId)}"></canvas>
-                  <div class="inn-slot-info">
+                <div class="inn-list-row">
+                  <canvas class="inn-slot-canvas" width="42" height="50" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;"></canvas>
+                  <div class="inn-slot-info" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;">
                     <div class="inn-slot-top">
                       <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
                       <span class="muted tabular" style="font-size:11px;">рез. ${owned} · лим. ${cap}</span>
@@ -243,7 +318,7 @@ function renderZoneModalContent(zoneId, app) {
                       ${
                         sources.length > 0
                           ? sources.map((s) => `${esc(s.name)} (+${s.rank})`).join(', ')
-                          : 'Нужна специализация в отряде'
+                          : 'Лимит задаётся специализацией отряда'
                       }
                     </div>
                   </div>
@@ -298,45 +373,118 @@ function renderZoneModalContent(zoneId, app) {
   }
 
   if (zoneId === 'recruiter') {
+    const wanderingSpecs = ALL_CREATURE_SPEC_IDS
+      .map((id) => CREATURE_SPEC_CATALOG[id])
+      .filter((m) => m && m.kind === 'wandering')
+      .sort((a, b) => a.creatureLevel - b.creatureLevel || a.name.localeCompare(b.name, 'ru'));
+
+    const specSourcesAll = {};
+    for (const h of save.heroes || []) {
+      const specs = h.perks?.creatureSpecs || {};
+      for (const [sid, rawRank] of Object.entries(specs)) {
+        const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
+        if (rank > 0) {
+          if (!specSourcesAll[sid]) specSourcesAll[sid] = [];
+          specSourcesAll[sid].push({ name: h.name, rank });
+        }
+      }
+    }
+
+    const supportRowsHtml = ALL_SUPPORT_TYPE_IDS.map((typeId) => {
+      const tpl = SUPPORT_UNIT_TYPES[typeId];
+      const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
+      const unlocked = unlockedList.length > 0;
+      const totalSlots = specSlots.byType[typeId] || 0;
+      const owned = save.creatureReserve?.[typeId] || 0;
+      const price = Math.round(tpl.cost * 1.15);
+      const canBuy = unlocked && save.metaGold >= price;
+      return `
+        <div class="zone-item-row ${unlocked ? '' : 'locked'}">
+          <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
+              <span class="muted" style="font-size:11px;">${esc(tpl.role)}</span>
+              <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит отряда: ${totalSlots}</span>
+            </div>
+            <div class="soft tabular" style="font-size:11px;margin-top:2px;">
+              ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
+            </div>
+            <div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>
+            <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
+              ${
+                unlocked
+                  ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
+                  : 'Закрыто: прокачайте «Специализацию по существам» на этот вид'
+              }
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
+            <button type="button" class="btn-sm" data-inspect-servant="${esc(typeId)}">Статы</button>
+            <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
+              Нанять (${price} зол.)
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const wanderingRowsHtml = wanderingSpecs.map((meta) => {
+      const tpl = ENEMY_TEMPLATES[meta.enemyTypeId];
+      if (!tpl) return '';
+      const specList = specSourcesAll[meta.id] || [];
+      const hasSpec = specList.length > 0;
+      const roleNote = tpl.isBossMonster ? 'Чудище 7+ ур.' : meta.role;
+      return `
+        <div class="zone-item-row ${hasSpec ? '' : 'locked'}">
+          <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(meta.id)}" data-inspect-servant="${esc(meta.id)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
+              <span class="gold tabular" style="font-size:11px;">Ур. ${tpl.tier}</span>
+              <span class="muted" style="font-size:11px;">${esc(roleNote)}</span>
+            </div>
+            <div class="soft tabular" style="font-size:11px;margin-top:2px;">
+              ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def}${tpl.mag > 0 ? ` · МАГ ${tpl.mag}` : ''} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
+            </div>
+            <div style="font-size:11px;margin-top:2px;" class="${hasSpec ? 'soft' : 'crimson'}">
+              ${
+                hasSpec
+                  ? `Специализация: ${specList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')} · найм в таверне пока недоступен`
+                  : `Закрыто: нужна специализация (доступна с ${meta.requiredHeroLevel} ур. героя)`
+              }
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
+            <button type="button" class="btn-sm" data-inspect-servant="${esc(meta.id)}">Статы</button>
+            <button type="button" class="btn-sm" disabled>
+              ${hasSpec ? 'Недоступно' : `Нужен ур. ${meta.requiredHeroLevel}+`}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
     return {
-      title: 'Вербовщик слуг (резерв таверны)',
+      title: 'Вербовщик слуг (справочник и резерв)',
       body: `
         <div class="muted" style="font-size:12px;">
-          Покупка существ открывается навыком <strong>«Специализация по существам»</strong>. Выбранные у трактирщика слуги выходят в бой как стеки HoMM3 (до суммы уровней специализации героев отряда).
+          Покупка открывается только для существ с изученным перком <strong>«Специализация по существам»</strong>. Посмотреть характеристики можно у всех существующих юнитов, включая существ высоких уровней.
         </div>
         <div class="zone-list scroll-y">
-          ${ALL_SUPPORT_TYPE_IDS.map((typeId) => {
-            const tpl = SUPPORT_UNIT_TYPES[typeId];
-            const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
-            const unlocked = unlockedList.length > 0;
-            const totalSlots = specSlots.byType[typeId] || 0;
-            const owned = save.creatureReserve?.[typeId] || 0;
-            const price = Math.round(tpl.cost * 1.15);
-            const canBuy = unlocked && save.metaGold >= price;
-            return `
-              <div class="zone-item-row ${unlocked ? '' : 'locked'}">
-                <div style="min-width:0;flex:1;">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
-                    <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит отряда: ${totalSlots}</span>
-                  </div>
-                  <div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>
-                  <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
-                    ${
-                      unlocked
-                        ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
-                        : 'Закрыто: прокачайте «Специализацию по существам» на этот вид'
-                    }
-                  </div>
-                </div>
-                <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
-                  Нанять (${price} зол.)
-                </button>
-              </div>
-            `;
-          }).join('')}
+          <div class="zone-subhead" style="margin-top:2px;">
+            <strong>Слуги таверны</strong>
+            <span class="muted tabular" style="font-size:11px;">специализация с 1 ур. героя</span>
+          </div>
+          ${supportRowsHtml}
+          <div class="zone-subhead" style="margin-top:10px;">
+            <strong>Существа и чудища высоких уровней</strong>
+            <span class="muted tabular" style="font-size:11px;">специализация с ур. существа × 10</span>
+          </div>
+          ${wanderingRowsHtml}
         </div>
-        <div class="modal-actions">
+        <div class="modal-actions" style="justify-content:space-between;align-items:center;">
+          <span class="tabular soft" style="font-size:12px;">Золото: <strong class="gold">${save.metaGold}</strong></span>
           <button type="button" data-action="close-zone">Закрыть</button>
         </div>
       `,
@@ -391,29 +539,92 @@ function renderZoneModalContent(zoneId, app) {
 
   if (zoneId === 'board') {
     const t = save.tournament || { registered: false, heroIds: [], power: 0 };
+    const r = save.raidRegistration || { registered: false, heroIds: [], power: 0 };
     const regNames = (t.heroIds || [])
       .map((id) => save.heroes.find((h) => h.id === id)?.name)
       .filter(Boolean);
-    return {
-      title: 'Доска объявлений (Турнир)',
-      body: `
-        <div class="zone-stats-grid tabular">
-          <div class="zone-stat-box"><span>Статус</span><strong class="${t.registered ? 'emerald' : 'muted'}">${t.registered ? 'Зарегистрирован' : 'Не заявлен'}</strong></div>
-          <div class="zone-stat-box"><span>Сила заявки</span><strong class="gold">${t.registered ? t.power : squadPower.total}</strong></div>
-          <div class="zone-stat-box"><span>Текущий отряд</span><strong>${activeHeroes.length}/${MAX_ACTIVE_SQUAD}</strong></div>
+    const raidNames = (r.heroIds || [])
+      .map((id) => save.heroes.find((h) => h.id === id)?.name)
+      .filter(Boolean);
+    const draft = app.hotseatDraft;
+    const totalHeroes = save.heroes.length;
+    const canHotseat = totalHeroes >= 2;
+
+    if (draft) {
+      const p1Ids = Array.isArray(draft.p1HeroIds) ? draft.p1HeroIds : [];
+      const p2Ids = Array.isArray(draft.p2HeroIds) ? draft.p2HeroIds : [];
+      const isRaid = draft.kind === 'raid';
+      const canLaunch = p1Ids.length > 0 && p2Ids.length > 0;
+      const renderDraftColumn = (playerKey, label, color, chosenIds, otherIds) => `
+        <div style="flex:1;min-width:190px;background:rgba(16,19,16,0.62);border:1px solid ${color}55;border-radius:6px;padding:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="color:${color};font-size:12.5px;">${label}</strong>
+            <span class="mono muted" style="font-size:11px;">${chosenIds.length}/${MAX_ACTIVE_SQUAD}</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
+            ${save.heroes
+              .map((h) => {
+                const picked = chosenIds.includes(h.id);
+                const takenByOther = otherIds.includes(h.id);
+                const roleName = ROLES[h.role]?.name || h.role;
+                return `
+                  <button
+                    type="button"
+                    class="btn-sm ${picked ? 'btn-active' : 'btn-ghost'}"
+                    style="display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;${picked ? `border-color:${color};` : ''}"
+                    data-hotseat-pick="${playerKey}:${esc(h.id)}"
+                    ${takenByOther ? 'disabled title="Выбран другим игроком"' : ''}
+                  >
+                    <span><strong>${esc(h.name)}</strong> <span class="muted">(${esc(roleName)}, ур.${h.level})</span></span>
+                    <span class="mono" style="font-size:11px;">${picked ? '✓' : takenByOther ? 'занят' : '+'}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
         </div>
-        <div class="soft" style="font-size:12.5px;">
+      `;
+
+      return {
+        title: isRaid ? 'Вылазка «Горячий стул» — набор отрядов' : 'Турнир «Горячий стул» — набор армий',
+        body: `
+          <div class="soft" style="font-size:12px;">
+            Выберите героев с этого аккаунта для каждого игрока.
+            ${isRaid ? 'Оба отряда выйдут на карту вылазки — побеждает тот, кто одолеет героев соперника.' : 'Оба игрока ходят вручную по очереди за одним экраном.'}
+          </div>
+          <div class="muted" style="font-size:11px;">
+            Приглашение другого игрока по сети запланировано на будущее.
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+            ${renderDraftColumn('p1', 'Игрок 1 (синее знамя)', '#74b2fa', p1Ids, p2Ids)}
+            ${renderDraftColumn('p2', 'Игрок 2 (алое знамя)', '#f08a84', p2Ids, p1Ids)}
+          </div>
+          <div class="modal-actions" style="margin-top:8px;">
+            <button type="button" class="btn-sm" data-action="hotseat-cancel">Назад</button>
+            <button type="button" class="btn-primary" data-action="hotseat-launch" ${canLaunch ? '' : 'disabled'}>
+              ${isRaid ? 'Начать вылазку' : 'Начать бой'}
+            </button>
+          </div>
+        `,
+      };
+    }
+
+    return {
+      title: 'Доска объявлений',
+      body: `
+        <div class="zone-subhead">
+          <strong>Турнир (арена)</strong>
+          <span class="tabular ${t.registered ? 'emerald' : 'muted'}" style="font-size:11.5px;">${t.registered ? `Заявлен (${t.power})` : 'Не заявлен'}</span>
+        </div>
+        <div class="soft" style="font-size:12px;">
           ${
             t.registered
-              ? `Зарегистрирован в турнире: <strong>${esc(regNames.join(', ') || '—')}</strong> (рейтинг ${t.power}).`
+              ? `В турнире: <strong>${esc(regNames.join(', ') || '—')}</strong> (рейтинг ${t.power}).`
               : 'Зарегистрируйте текущий отряд для участия в турнире.'
           }
         </div>
-        <div class="muted" style="font-size:11.5px;">
-          Онлайн-подбор соперников пока заглушён — доступен тестовый турнирный бой против ИИ-отряда схожего рейтинга.
-        </div>
         <div class="zone-action-row" style="flex-wrap:wrap;">
-          <button type="button" class="btn-primary" data-action="tournament-register" ${activeHeroes.length > 0 ? '' : 'disabled'}>
+          <button type="button" class="btn-primary btn-sm" data-action="tournament-register" ${activeHeroes.length > 0 ? '' : 'disabled'}>
             ${t.registered ? 'Обновить заявку' : 'Зарегистрировать отряд'}
           </button>
           ${
@@ -421,9 +632,50 @@ function renderZoneModalContent(zoneId, app) {
               ? `<button type="button" class="btn-sm btn-danger" data-action="tournament-unregister">Снять заявку</button>`
               : ''
           }
-          <button type="button" class="btn-emerald" data-action="tournament-test" ${activeHeroes.length > 0 ? '' : 'disabled'}>
-            Тестовый турнирный бой
+          <button type="button" class="btn-emerald btn-sm" data-action="tournament-test" ${activeHeroes.length > 0 ? '' : 'disabled'}>
+            Тестовый турнир
           </button>
+          <button type="button" class="btn-sm" data-action="hotseat-open-tournament" ${canHotseat ? '' : 'disabled title="Нужно минимум 2 героя на аккаунте"'}>
+            Турнир «Горячий стул»
+          </button>
+        </div>
+
+        <div class="divider" style="margin:8px 0;"></div>
+
+        <div class="zone-subhead">
+          <strong>Вылазка-матч (победа над соперником)</strong>
+          <span class="tabular ${r.registered ? 'emerald' : 'muted'}" style="font-size:11.5px;">${r.registered ? `Заявлен (${r.power})` : 'Не заявлен'}</span>
+        </div>
+        <div class="soft" style="font-size:12px;">
+          ${
+            r.registered
+              ? `Заявка на вылазку: <strong>${esc(raidNames.join(', ') || '—')}</strong> (рейтинг ${r.power}).`
+              : 'Регистрирует отряд на матч-вылазку, где цель — победить героев противника на карте.'
+          }
+        </div>
+        <div class="zone-action-row" style="flex-wrap:wrap;">
+          <button type="button" class="btn-primary btn-sm" data-action="raid-register" ${activeHeroes.length > 0 ? '' : 'disabled'}>
+            ${r.registered ? 'Обновить заявку' : 'Зарегистрировать на вылазку'}
+          </button>
+          ${
+            r.registered
+              ? `<button type="button" class="btn-sm btn-danger" data-action="raid-unregister">Снять заявку</button>`
+              : ''
+          }
+          <button type="button" class="btn-emerald btn-sm" data-action="raid-test" ${activeHeroes.length > 0 ? '' : 'disabled'}>
+            Тестовая вылазка-матч
+          </button>
+          <button type="button" class="btn-sm" data-action="hotseat-open-raid" ${canHotseat ? '' : 'disabled title="Нужно минимум 2 героя на аккаунте"'}>
+            Вылазка «Горячий стул»
+          </button>
+        </div>
+
+        <div class="muted" style="font-size:11.5px;margin-top:6px;">
+          ${
+            canHotseat
+              ? 'В режиме «Горячий стул» два игрока набирают армии из героев этого аккаунта. Приглашение другого игрока по сети появится позже.'
+              : 'Для режима «Горячий стул» наймите минимум второго героя в таверне.'
+          }
         </div>
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
@@ -509,51 +761,93 @@ export function renderTavernView(container, app, actions) {
   const squadPower = calcSquadPower(activeHeroes);
   const openZone = app.tavernZoneModal || null;
   const modalMeta = openZone ? renderZoneModalContent(openZone, app) : null;
-  const inspectedServantId = !openZone ? app.inspectedTavernServant || null : null;
+  const inspectedServantId = app.inspectedTavernServant || null;
+  const inspectedMeta = inspectedServantId ? CREATURE_SPEC_CATALOG[inspectedServantId] || null : null;
+  const inspectedSupportTpl = inspectedServantId ? SUPPORT_UNIT_TYPES[inspectedServantId] || null : null;
+  const inspectedEnemyTpl =
+    inspectedMeta?.kind === 'wandering' ? ENEMY_TEMPLATES[inspectedMeta.enemyTypeId] || null : null;
   const inspectedServantEntry = inspectedServantId
     ? squadEntries.find((e) => e.kind === 'servant' && e.typeId === inspectedServantId) || null
     : null;
 
-  const servantModalHtml = inspectedServantEntry
+  const servantModalHtml = inspectedSupportTpl
     ? (() => {
-        const e = inspectedServantEntry;
-        const tpl = e.tpl;
-        const u = e.unit;
-        const maxTake = Math.min(e.owned, e.specCap);
         const specSlots = getHeroSpecSlots(activeHeroes);
-        const sources = specSlots.unlockedBy[e.typeId] || [];
+        const allSpecSlots = getHeroSpecSlots(save.heroes);
+        const typeId = inspectedSupportTpl.id;
+        const owned = inspectedServantEntry ? inspectedServantEntry.owned : (save.creatureReserve?.[typeId] || 0);
+        const specCap = inspectedServantEntry ? inspectedServantEntry.specCap : (specSlots.byType[typeId] || 0);
+        const count = inspectedServantEntry ? inspectedServantEntry.count : 0;
+        const maxTake = Math.min(owned, specCap);
+        const unitHp = inspectedServantEntry ? inspectedServantEntry.unit.unitHp : inspectedSupportTpl.hp;
+        const stackHp = inspectedServantEntry ? inspectedServantEntry.unit.hp : inspectedSupportTpl.hp;
+        const stackMaxHp = inspectedServantEntry ? inspectedServantEntry.unit.maxHp : inspectedSupportTpl.hp;
+        const unitAtk = inspectedServantEntry ? inspectedServantEntry.unit.atk : inspectedSupportTpl.atk;
+        const unitDef = inspectedServantEntry ? inspectedServantEntry.unit.def : inspectedSupportTpl.def;
+        const unitSpd = inspectedServantEntry ? inspectedServantEntry.unit.spd : inspectedSupportTpl.spd;
+        const unitMove = inspectedServantEntry ? inspectedServantEntry.unit.moveRange : inspectedSupportTpl.moveRange;
+        const unitRange = inspectedServantEntry ? inspectedServantEntry.unit.range : inspectedSupportTpl.range;
+        const price = Math.round(inspectedSupportTpl.cost * 1.15);
+        const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
+        const unlocked = unlockedList.length > 0;
+        const canBuy = unlocked && save.metaGold >= price;
+        const sources = specSlots.unlockedBy[typeId] || [];
         return `
           <div class="modal-backdrop tavern-zone-backdrop" data-action="close-servant-bg">
-            <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(tpl.name)}">
+            <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(inspectedSupportTpl.name)}">
               <div class="hire-modal-head">
-                <h3 class="modal-title" style="color:${esc(tpl.color)};">${esc(tpl.name)} <span class="gold mono">×${e.count}</span></h3>
+                <h3 class="modal-title" style="color:${esc(inspectedSupportTpl.color)};">${esc(inspectedSupportTpl.name)}${count > 0 ? ` <span class="gold mono">×${count}</span>` : ''}</h3>
                 <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
               </div>
+              <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(inspectedSupportTpl.role)} · Уровень существа: 1</div>
               <div class="servant-info-body">
-                <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(e.typeId)}"></canvas>
+                <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(typeId)}"></canvas>
                 <div class="servant-info-stats tabular">
-                  <div><span class="muted">Количество:</span> <strong class="gold">${e.count}</strong> <span class="muted">(резерв: ${e.owned}, лимит: ${e.specCap})</span></div>
-                  <div><span class="muted">ОЗ стека:</span> <strong>${u.hp}/${u.maxHp}</strong> <span class="muted">(${u.unitHp} на ед.)</span></div>
-                  <div><span class="muted">Атака стека:</span> <strong class="gold">${u.atk * e.count}</strong> <span class="muted">(${u.atk} на ед.)</span></div>
-                  <div><span class="muted">Защита:</span> <strong>${u.def}</strong> · <span class="muted">Скорость:</span> <strong>${u.spd}</strong></div>
-                  <div><span class="muted">Ход:</span> <strong>${u.moveRange} гекс.</strong> · <span class="muted">Дальность:</span> <strong>${u.range} гекс.</strong></div>
+                  <div><span class="muted">В отряде / резерве:</span> <strong class="gold">${count}</strong> <span class="muted">(резерв: ${owned}, лимит: ${specCap})</span></div>
+                  ${
+                    count > 0
+                      ? `
+                        <div><span class="muted">ОЗ стека:</span> <strong>${stackHp}/${stackMaxHp}</strong> <span class="muted">(${unitHp} на ед.)</span></div>
+                        <div><span class="muted">Атака стека:</span> <strong class="gold">${unitAtk * count}</strong> <span class="muted">(${unitAtk} на ед.)</span></div>
+                      `
+                      : `
+                        <div><span class="muted">ОЗ (база):</span> <strong>${unitHp}</strong></div>
+                        <div><span class="muted">Атака (база):</span> <strong class="gold">${unitAtk}</strong></div>
+                      `
+                  }
+                  <div><span class="muted">Защита:</span> <strong>${unitDef}</strong> · <span class="muted">Скорость:</span> <strong>${unitSpd}</strong></div>
+                  <div><span class="muted">Ход:</span> <strong>${unitMove} гекс.</strong> · <span class="muted">Дальность:</span> <strong>${unitRange} гекс.</strong></div>
+                  <div><span class="muted">Цена найма:</span> <strong class="gold">${price} зол.</strong></div>
                 </div>
               </div>
               <div class="soft" style="font-size:12px;">
-                <strong>${esc(tpl.skillName)}:</strong> ${esc(tpl.skillDesc)}
+                <strong>${esc(inspectedSupportTpl.skillName)}:</strong> ${esc(inspectedSupportTpl.skillDesc)}
               </div>
-              <div class="muted" style="font-size:11px;">
+              <div class="${unlocked ? 'muted' : 'crimson'}" style="font-size:11px;">
                 ${
                   sources.length > 0
-                    ? `Лимит дают: ${sources.map((s) => `${esc(s.name)} (+${s.rank})`).join(', ')}`
-                    : 'Специализация не найдена в отряде'
+                    ? `Лимит в отряд дают: ${sources.map((s) => `${esc(s.name)} (+${s.rank})`).join(', ')}`
+                    : unlocked
+                      ? `Специализация изучена: ${unlockedList.map((s) => `${esc(s.name)} (ур. ${s.rank})`).join(', ')}`
+                      : 'Закрыто для найма: прокачайте «Специализацию по существам» на этот вид'
                 }
               </div>
-              <div class="modal-actions" style="justify-content:space-between;align-items:center;">
-                <div class="qty-stepper tabular">
-                  <button type="button" class="btn-sm" data-servant-adj="${esc(e.typeId)}:-1">−</button>
-                  <strong class="emerald">${e.count}/${maxTake}</strong>
-                  <button type="button" class="btn-sm" data-servant-adj="${esc(e.typeId)}:1" ${e.count < maxTake ? '' : 'disabled'}>+</button>
+              <div class="modal-actions" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  ${
+                    maxTake > 0
+                      ? `
+                        <div class="qty-stepper tabular">
+                          <button type="button" class="btn-sm" data-servant-adj="${esc(typeId)}:-1" ${count > 0 ? '' : 'disabled'}>−</button>
+                          <strong class="emerald">${count}/${maxTake}</strong>
+                          <button type="button" class="btn-sm" data-servant-adj="${esc(typeId)}:1" ${count < maxTake ? '' : 'disabled'}>+</button>
+                        </div>
+                      `
+                      : ''
+                  }
+                  <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
+                    ${unlocked ? `Нанять (${price} зол.)` : 'Нужна специализация'}
+                  </button>
                 </div>
                 <button type="button" data-action="close-servant">Закрыть</button>
               </div>
@@ -561,7 +855,51 @@ export function renderTavernView(container, app, actions) {
           </div>
         `;
       })()
-    : '';
+    : inspectedEnemyTpl && inspectedMeta
+      ? (() => {
+          const specOwners = [];
+          for (const h of save.heroes || []) {
+            const rank = Math.max(0, Math.floor(Number(h.perks?.creatureSpecs?.[inspectedMeta.id] || 0)));
+            if (rank > 0) specOwners.push({ name: h.name, rank });
+          }
+          const roleLabel = inspectedEnemyTpl.isBossMonster ? 'Чудище 7+ ур. (босс вылазки)' : inspectedMeta.role;
+          return `
+            <div class="modal-backdrop tavern-zone-backdrop" data-action="close-servant-bg">
+              <div class="modal-box servant-info-modal" role="dialog" aria-modal="true" aria-label="${esc(inspectedEnemyTpl.name)}">
+                <div class="hire-modal-head">
+                  <h3 class="modal-title" style="color:${esc(inspectedEnemyTpl.color)};">${esc(inspectedEnemyTpl.name)} <span class="gold mono">Ур. ${inspectedEnemyTpl.tier}</span></h3>
+                  <button type="button" class="btn-sm btn-ghost" data-action="close-servant" aria-label="Закрыть">✕</button>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:-4px;">${esc(roleLabel)}</div>
+                <div class="servant-info-body">
+                  <canvas class="servant-info-canvas" width="96" height="106" data-inn-servant-canvas="${esc(inspectedMeta.id)}"></canvas>
+                  <div class="servant-info-stats tabular">
+                    <div><span class="muted">Уровень существа:</span> <strong class="gold">${inspectedEnemyTpl.tier}</strong></div>
+                    <div><span class="muted">ОЗ (база):</span> <strong>${inspectedEnemyTpl.hp}</strong></div>
+                    <div><span class="muted">Атака (база):</span> <strong class="gold">${inspectedEnemyTpl.atk}</strong></div>
+                    <div><span class="muted">Защита:</span> <strong>${inspectedEnemyTpl.def}</strong> · <span class="muted">Магия:</span> <strong>${inspectedEnemyTpl.mag || 0}</strong></div>
+                    <div><span class="muted">Скорость:</span> <strong>${inspectedEnemyTpl.spd}</strong> · <span class="muted">Ход:</span> <strong>${inspectedEnemyTpl.moveRange} гекс.</strong></div>
+                    <div><span class="muted">Дальность:</span> <strong>${inspectedEnemyTpl.range} гекс.</strong> · <span class="muted">Вес силы:</span> <strong>${inspectedEnemyTpl.powerWeight || 0}</strong></div>
+                  </div>
+                </div>
+                <div class="${specOwners.length > 0 ? 'soft' : 'crimson'}" style="font-size:11.5px;">
+                  ${
+                    specOwners.length > 0
+                      ? `Специализация изучена: ${specOwners.map((s) => `${esc(s.name)} (ур. ${s.rank})`).join(', ')}. Найм этого существа в таверне пока недоступен.`
+                      : `Требуется перк «Специализация по существам» (открывается с ${inspectedMeta.requiredHeroLevel} уровня героя). Покупка без специализации недоступна.`
+                  }
+                </div>
+                <div class="modal-actions" style="justify-content:space-between;align-items:center;">
+                  <button type="button" class="btn-sm" disabled>
+                    ${specOwners.length > 0 ? 'Найм недоступен' : `Нужна спец. (${inspectedMeta.requiredHeroLevel}+ ур.)`}
+                  </button>
+                  <button type="button" data-action="close-servant">Закрыть</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })()
+      : '';
 
   container.innerHTML = `
     <div class="tavern-scene-shell">
@@ -581,8 +919,9 @@ export function renderTavernView(container, app, actions) {
                 </div>
               </div>
             `
-            : servantModalHtml
+            : ''
         }
+        ${servantModalHtml}
       </div>
 
       <div class="tavern-zone-bar">
@@ -613,21 +952,39 @@ export function renderTavernView(container, app, actions) {
   });
   container.querySelectorAll('[data-inn-servant-canvas]').forEach((c) => {
     const typeId = c.getAttribute('data-inn-servant-canvas');
-    const tpl = SUPPORT_UNIT_TYPES[typeId];
-    if (!tpl) return;
     const ctxMini = c.getContext('2d');
     if (!ctxMini) return;
-    ctxMini.clearRect(0, 0, c.width, c.height);
-    const drawSize = Math.min(c.width, c.height) * 0.88;
-    drawUnitSprite(
-      ctxMini,
-      { id: `mini_${typeId}`, unitKind: 'support', supportTypeId: typeId, role: 'support', team: 'ally', color: tpl.color },
-      c.width / 2,
-      c.height - 4,
-      drawSize,
-      0,
-      { anchorFeet: true, skipShadow: true, facing: 1 }
-    );
+    const supportTpl = SUPPORT_UNIT_TYPES[typeId];
+    const meta = CREATURE_SPEC_CATALOG[typeId];
+    if (supportTpl) {
+      ctxMini.clearRect(0, 0, c.width, c.height);
+      const drawSize = Math.min(c.width, c.height) * 0.88;
+      drawUnitSprite(
+        ctxMini,
+        { id: `mini_${typeId}`, unitKind: 'support', supportTypeId: typeId, role: 'support', team: 'ally', color: supportTpl.color },
+        c.width / 2,
+        c.height - 4,
+        drawSize,
+        0,
+        { anchorFeet: true, skipShadow: true, facing: 1 }
+      );
+      return;
+    }
+    if (meta?.kind === 'wandering') {
+      const enemyTpl = ENEMY_TEMPLATES[meta.enemyTypeId];
+      if (!enemyTpl) return;
+      ctxMini.clearRect(0, 0, c.width, c.height);
+      const drawSize = Math.min(c.width, c.height) * 0.88;
+      drawUnitSprite(
+        ctxMini,
+        { id: `mini_${typeId}`, unitKind: 'enemy', enemyTypeId: meta.enemyTypeId, role: 'enemy', team: 'enemy', color: enemyTpl.color },
+        c.width / 2,
+        c.height - 4,
+        drawSize,
+        0,
+        { anchorFeet: true, skipShadow: true, facing: -1 }
+      );
+    }
   });
 
   // Привязка кнопок нижней панели и модальных окон
@@ -643,6 +1000,9 @@ export function renderTavernView(container, app, actions) {
   container.querySelector('[data-action="close-zone-bg"]')?.addEventListener('click', (e) => {
     if (e.target.getAttribute('data-action') === 'close-zone-bg') actions.openTavernZone(null);
   });
+  container.querySelectorAll('[data-inspect-servant]').forEach((el) => {
+    el.addEventListener('click', () => actions.inspectTavernServant(el.getAttribute('data-inspect-servant')));
+  });
   container.querySelectorAll('[data-action="close-servant"]').forEach((btn) => {
     btn.addEventListener('click', () => actions.inspectTavernServant(null));
   });
@@ -653,12 +1013,37 @@ export function renderTavernView(container, app, actions) {
   container.querySelectorAll('[data-map-size]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setMapSize(btn.getAttribute('data-map-size')));
   });
+  container.querySelectorAll('[data-exp-goal]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setExpeditionGoalType(btn.getAttribute('data-exp-goal')));
+  });
+  container.querySelectorAll('[data-exp-rival-count]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setExpeditionRivalCount(Number(btn.getAttribute('data-exp-rival-count'))));
+  });
+  container.querySelectorAll('[data-exp-monster-adj]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [enemyId, deltaStr] = btn.getAttribute('data-exp-monster-adj').split(':');
+      actions.adjustExpeditionMonsterCount(enemyId, Number(deltaStr));
+    });
+  });
   container.querySelector('[data-action="buy-slot"]')?.addEventListener('click', () => actions.buyTavernSlot());
   container.querySelector('[data-action="hire-hero"]')?.addEventListener('click', () => actions.hireHero());
   container.querySelector('[data-action="refresh-shop"]')?.addEventListener('click', () => actions.refreshShopStock());
   container.querySelector('[data-action="tournament-register"]')?.addEventListener('click', () => actions.registerTournament());
   container.querySelector('[data-action="tournament-unregister"]')?.addEventListener('click', () => actions.unregisterTournament());
   container.querySelector('[data-action="tournament-test"]')?.addEventListener('click', () => actions.startTournamentTestBattle());
+  container.querySelector('[data-action="raid-register"]')?.addEventListener('click', () => actions.registerRaid());
+  container.querySelector('[data-action="raid-unregister"]')?.addEventListener('click', () => actions.unregisterRaid());
+  container.querySelector('[data-action="raid-test"]')?.addEventListener('click', () => actions.startRaidTestMatch());
+  container.querySelector('[data-action="hotseat-open-tournament"]')?.addEventListener('click', () => actions.openHotseatDraft('tournament'));
+  container.querySelector('[data-action="hotseat-open-raid"]')?.addEventListener('click', () => actions.openHotseatDraft('raid'));
+  container.querySelector('[data-action="hotseat-cancel"]')?.addEventListener('click', () => actions.closeHotseatDraft());
+  container.querySelector('[data-action="hotseat-launch"]')?.addEventListener('click', () => actions.launchHotseatMatch());
+  container.querySelectorAll('[data-hotseat-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [playerKey, heroId] = btn.getAttribute('data-hotseat-pick').split(':');
+      actions.toggleHotseatHero(playerKey, heroId);
+    });
+  });
 
   container.querySelectorAll('[data-squad-toggle-hero]').forEach((btn) => {
     btn.addEventListener('click', () => actions.toggleActiveHero(btn.getAttribute('data-squad-toggle-hero')));

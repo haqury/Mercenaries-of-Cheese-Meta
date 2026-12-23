@@ -9,9 +9,12 @@ import {
   countSpentPerks,
   getAbilityRequirement,
   getAuraRadius,
+  getHeroSpecBonus,
   getMagicCooldown,
   getMeleeDebuffSpec,
+  getRangedAreaSize,
   getRangedDamageMult,
+  getRangedModeBase,
   normalizeHeroPerks,
 } from '../perks.js';
 import { esc } from './dom.js';
@@ -26,15 +29,10 @@ function renderOptions(map, selected) {
 }
 
 function getBranchRank(perks, branchId) {
-  if (branchId === 'standard') return perks.standard || 0;
   return perks[branchId]?.rank || 0;
 }
 
-function getBranchSummary(perks, branchId) {
-  if (branchId === 'standard') {
-    const r = perks.standard || 0;
-    return r > 0 ? `+${r * 2} АТК / +${r * 2} ЗАЩ` : '+2 АТК / +2 ЗАЩ за уровень';
-  }
+function getBranchSummary(perks, branchId, hero = null) {
   if (branchId === 'meleeDebuff') {
     const spec = getMeleeDebuffSpec(perks.meleeDebuff);
     if (!spec) return 'Накладывает дебаф в ближнем бою';
@@ -47,13 +45,14 @@ function getBranchSummary(perks, branchId) {
     return `${spec.label}: ${power} (${spec.turns} х.)`;
   }
   if (branchId === 'ranged') {
-    if (perks.ranged.rank <= 0) return 'Линия или всплеск по площади';
+    if (perks.ranged.rank <= 0) return 'Линия или всплеск (размер от ранга: I=1, II=2, III=3)';
     const mult = Math.round(getRangedDamageMult(perks.ranged) * 100);
+    const sz = getRangedAreaSize(perks.ranged);
     const lenNote =
-      perks.ranged.mode === 'line'
-        ? `, линия ${perks.ranged.rank} гекс.`
-        : `, радиус ${perks.ranged.rank} гекс.`;
-    return `${mult}% урона${lenNote}`;
+      getRangedModeBase(perks.ranged) === 'line'
+        ? `, линия ${sz} гекс.`
+        : `, радиус ${sz} гекс.`;
+    return `${mult}% урона${lenNote} (сила от ур.)`;
   }
   if (branchId === 'magic') {
     if (perks.magic.rank <= 0) return 'Открывает заклинание героя';
@@ -61,20 +60,24 @@ function getBranchSummary(perks, branchId) {
     return `Перезарядка: ${cd} х. · от МАГ`;
   }
   if (branchId === 'aura') {
-    if (perks.aura.rank <= 0) return 'Пассивный радиус 1–2 гекса';
+    if (perks.aura.rank <= 0) return 'Фикс. радиус по рангу: I=1, II=2, III=3 гекса';
     const rad = getAuraRadius(perks.aura);
-    return `Радиус: ${rad} гекс.`;
+    return `Фикс. радиус: ${rad} гекс. (сила от ур.)`;
   }
   if (branchId === 'creatureSpec') {
     const uid = perks.creatureSpec.unitTypeId;
     const r = perks.creatureSpecs?.[uid] ?? perks.creatureSpec.rank;
     const meta = getCreatureSpecMeta(uid);
+    const bonus = hero ? getHeroSpecBonus(hero, uid) : null;
     if (meta?.kind === 'enemy') {
-      return `Бродячее (ур. ${meta.creatureLevel}, нужен герой ур. ${meta.requiredHeroLevel}) · +10% урон / -8% получ.`;
+      const outPct = bonus && r > 0 ? Math.round(bonus.dmgOutPct * 100) : 6 + Math.max(1, hero?.level || 1);
+      const inPct = bonus && r > 0 ? Math.round(bonus.dmgInReducePct * 100) : Math.round(4 + Math.max(1, hero?.level || 1) * 0.8);
+      return `Бродячее (ур. ${meta.creatureLevel}, герой ≥ ${meta.requiredHeroLevel}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`;
     }
+    const statPct = bonus && r > 0 ? Math.round(bonus.statPct * 100) : 0;
     return r > 0
-      ? `+${r} старт. слот (${meta?.name || ''}), +${r * 10}% статов`
-      : 'Перенос резерва на карту с 1 хода';
+      ? `+${statPct}% статов (${meta?.name || ''}), +2%/ур. героя (не стак., макс. в отряде)`
+      : '+6% +2%/ур. героя к статам вида (не стак., макс. в отряде)';
   }
   return '';
 }
@@ -96,7 +99,7 @@ export function renderPerkDrawerHtml(hero, scope = 'tavern') {
       <div class="perk-grid">
         ${PERK_BRANCHES.map((branch) => {
           const rank = getBranchRank(p, branch.id);
-          const summary = getBranchSummary(p, branch.id);
+          const summary = getBranchSummary(p, branch.id, hero);
           let controls = '';
 
           if (branch.id === 'meleeDebuff') {

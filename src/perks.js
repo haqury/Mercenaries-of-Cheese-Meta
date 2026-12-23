@@ -13,8 +13,66 @@ export const MELEE_DEBUFF_MODES = {
 };
 
 export const RANGED_MODES = {
-  line: { id: 'line', name: 'Пробивающий выстрел (линия)', short: 'Линия', desc: 'Пробивает по прямой: N гексов на N-м уровне', tierRank: 1, requiredLevel: 1 },
-  splash: { id: 'splash', name: 'Всплеск (по площади)', short: 'Всплеск', desc: 'Радиус поражения: N гексов на N-м уровне', tierRank: 1, requiredLevel: 1 },
+  line: {
+    id: 'line',
+    baseMode: 'line',
+    name: 'Пробивающий выстрел I',
+    short: 'Линия (1 г.)',
+    desc: 'Пробивает по прямой: 1 гекс. Уровень увеличивает только урон.',
+    areaSize: 1,
+    tierRank: 1,
+    requiredLevel: 1,
+  },
+  line_2: {
+    id: 'line_2',
+    baseMode: 'line',
+    name: 'Пробивающий выстрел II',
+    short: 'Линия (2 г.)',
+    desc: 'Пробивает по прямой: 2 гекса. Уровень увеличивает только урон.',
+    areaSize: 2,
+    tierRank: 2,
+    requiredLevel: 10,
+  },
+  line_3: {
+    id: 'line_3',
+    baseMode: 'line',
+    name: 'Пробивающий выстрел III',
+    short: 'Линия (3 г.)',
+    desc: 'Пробивает по прямой: 3 гекса. Уровень увеличивает только урон.',
+    areaSize: 3,
+    tierRank: 3,
+    requiredLevel: 20,
+  },
+  splash: {
+    id: 'splash',
+    baseMode: 'splash',
+    name: 'Всплеск I (область 1)',
+    short: 'Всплеск (R1)',
+    desc: 'Область поражения: радиус 1 гекс. Уровень увеличивает только урон.',
+    areaSize: 1,
+    tierRank: 1,
+    requiredLevel: 1,
+  },
+  splash_2: {
+    id: 'splash_2',
+    baseMode: 'splash',
+    name: 'Всплеск II (область 2)',
+    short: 'Всплеск (R2)',
+    desc: 'Область поражения: радиус 2 гекса. Уровень увеличивает только урон.',
+    areaSize: 2,
+    tierRank: 2,
+    requiredLevel: 10,
+  },
+  splash_3: {
+    id: 'splash_3',
+    baseMode: 'splash',
+    name: 'Всплеск III (область 3)',
+    short: 'Всплеск (R3)',
+    desc: 'Область поражения: радиус 3 гекса. Уровень увеличивает только урон.',
+    areaSize: 3,
+    tierRank: 3,
+    requiredLevel: 20,
+  },
 };
 
 // Общие активные боевые способности (доступны для изучения и прокачки всем героям!)
@@ -119,9 +177,15 @@ export const AURA_MODES = {
 };
 
 export const AURA_CATALOG = {
-  valor: { id: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести', desc: 'Баф атаки и защиты союзников (радиус = уровень)', color: '#69d992', tierRank: 1, requiredLevel: 1 },
-  fear: { id: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха', desc: 'Дебаф атаки и защиты врагов (радиус = уровень)', color: '#c480f0', tierRank: 1, requiredLevel: 1 },
-  flame: { id: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени', desc: 'Огненный урон по врагам (радиус = уровень)', color: '#f0894a', tierRank: 1, requiredLevel: 1 },
+  valor: { id: 'valor', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести I', desc: 'Баф атаки и защиты союзников. Радиус: 1 гекс (уровень усиливает эффект).', color: '#69d992', radius: 1, tierRank: 1, requiredLevel: 1 },
+  valor_2: { id: 'valor_2', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести II', desc: 'Баф атаки и защиты союзников. Радиус: 2 гекса (уровень усиливает эффект).', color: '#69d992', radius: 2, tierRank: 2, requiredLevel: 10 },
+  valor_3: { id: 'valor_3', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести III', desc: 'Баф атаки и защиты союзников. Радиус: 3 гекса (уровень усиливает эффект).', color: '#69d992', radius: 3, tierRank: 3, requiredLevel: 20 },
+  fear: { id: 'fear', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха I', desc: 'Дебаф атаки и защиты врагов. Радиус: 1 гекс (уровень усиливает эффект).', color: '#c480f0', radius: 1, tierRank: 1, requiredLevel: 1 },
+  fear_2: { id: 'fear_2', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха II', desc: 'Дебаф атаки и защиты врагов. Радиус: 2 гекса (уровень усиливает эффект).', color: '#c480f0', radius: 2, tierRank: 2, requiredLevel: 10 },
+  fear_3: { id: 'fear_3', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха III', desc: 'Дебаф атаки и защиты врагов. Радиус: 3 гекса (уровень усиливает эффект).', color: '#c480f0', radius: 3, tierRank: 3, requiredLevel: 20 },
+  flame: { id: 'flame', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени I', desc: 'Огненный урон по врагам. Радиус: 1 гекс (уровень усиливает урон).', color: '#f0894a', radius: 1, tierRank: 1, requiredLevel: 1 },
+  flame_2: { id: 'flame_2', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени II', desc: 'Огненный урон по врагам. Радиус: 2 гекса (уровень усиливает урон).', color: '#f0894a', radius: 2, tierRank: 2, requiredLevel: 10 },
+  flame_3: { id: 'flame_3', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени III', desc: 'Огненный урон по врагам. Радиус: 3 гекса (уровень усиливает урон).', color: '#f0894a', radius: 3, tierRank: 3, requiredLevel: 20 },
 };
 export const AURA_IDS = Object.keys(AURA_CATALOG);
 
@@ -132,30 +196,33 @@ export const AURA_ELEMENTS = {
 };
 
 export const PERK_BRANCHES = [
-  { id: 'standard', name: 'Стандартный бой', desc: 'Каждый уровень: +2 Силы и +2 Защиты (без потолка)' },
   { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол/слабость/замедл.)' },
-  { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (N гексов на N-м уровне)' },
+  { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
   { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
-  { id: 'aura', name: 'Ауры', desc: 'Пассивная аура (радиус в гексах = уровень)' },
+  { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
   { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (бродячие юниты: ур. героя ≥ ур. существа × 10)' },
 ];
 
 export function createDefaultPerks() {
   const creatureSpecs = {};
   for (const id of ALL_CREATURE_SPEC_IDS) creatureSpecs[id] = 0;
+  const rangedSkills = {};
+  for (const id of Object.keys(RANGED_MODES)) rangedSkills[id] = 0;
+  const auras = {};
+  for (const id of AURA_IDS) auras[id] = 0;
   return {
     standard: 0,
     meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
-    rangedSkills: { line: 0, splash: 0 },
+    rangedSkills,
     combatSkills: { taunt_strike: 0, aimed_shot: 0 },
     spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
-    auras: { valor: 0, fear: 0, flame: 0 },
+    auras,
     creatureSpecs,
     // Синхронизируемые поля совместимости со старым боевым и рендер-кодом
     meleeDebuff: { rank: 0, mode: 'armor_crack' },
     ranged: { rank: 0, mode: 'line' },
     magic: { rank: 0, mode: 'strike' },
-    aura: { rank: 0, mode: 'buff', element: 'fire' },
+    aura: { rank: 0, mode: 'buff', element: 'fire', radius: 1, id: 'valor' },
     creatureSpec: { rank: 0, unitTypeId: 'banner_guard' },
   };
 }
@@ -218,7 +285,13 @@ export function syncLegacyPerkFields(perks) {
     }
   }
   const auraMeta = AURA_CATALOG[bestAuraId] || AURA_CATALOG.valor;
-  perks.aura = { rank: bestAuraRank, mode: auraMeta.mode, element: auraMeta.element };
+  perks.aura = {
+    rank: bestAuraRank,
+    mode: auraMeta.mode,
+    element: auraMeta.element,
+    radius: auraMeta.radius || auraMeta.tierRank || 1,
+    id: auraMeta.id,
+  };
 
   // creatureSpec <- лучший ранг из creatureSpecs
   let bestSpecId = perks.creatureSpec?.unitTypeId || 'banner_guard';
@@ -249,12 +322,13 @@ export function normalizeHeroPerks(hero) {
     meleeSkills[m] = Math.max(meleeSkills[m], Math.floor(Number(cur.meleeDebuff.rank || 0)));
   }
 
+  const legacyStandardRefund = Math.max(0, Math.floor(Number(cur.standard || 0)));
   const legacySingleRefund = Math.max(0, Math.floor(Number(cur.rangedSkills?.single || 0)));
-  const rangedSkills = {
-    line: Math.max(0, Number(cur.rangedSkills?.line || 0)),
-    splash: Math.max(0, Number(cur.rangedSkills?.splash || 0)),
-  };
-  let legacyRangedRefund = legacySingleRefund;
+  const rangedSkills = {};
+  for (const id of Object.keys(RANGED_MODES)) {
+    rangedSkills[id] = Math.max(0, Number(cur.rangedSkills?.[id] || 0));
+  }
+  let legacyRangedRefund = legacySingleRefund + legacyStandardRefund;
   if (!cur.rangedSkills && (cur.ranged?.rank || 0) > 0) {
     if (RANGED_MODES[cur.ranged.mode]) {
       rangedSkills[cur.ranged.mode] = Math.max(rangedSkills[cur.ranged.mode], Math.floor(Number(cur.ranged.rank || 0)));
@@ -280,11 +354,10 @@ export function normalizeHeroPerks(hero) {
     spells[sid] = Math.max(spells[sid], Math.floor(Number(cur.magic.rank || 0)));
   }
 
-  const auras = {
-    valor: Math.max(0, Number(cur.auras?.valor || 0)),
-    fear: Math.max(0, Number(cur.auras?.fear || 0)),
-    flame: Math.max(0, Number(cur.auras?.flame || 0)),
-  };
+  const auras = {};
+  for (const id of AURA_IDS) {
+    auras[id] = Math.max(0, Number(cur.auras?.[id] || 0));
+  }
   if (!cur.auras && (cur.aura?.rank || 0) > 0) {
     const aid = auraIdFromMode(cur.aura.mode);
     auras[aid] = Math.max(auras[aid], Math.floor(Number(cur.aura.rank || 0)));
@@ -308,7 +381,7 @@ export function normalizeHeroPerks(hero) {
   }
 
   hero.perks = {
-    standard: Math.max(0, Number(cur.standard || 0)),
+    standard: 0,
     meleeSkills,
     rangedSkills,
     combatSkills,
@@ -363,7 +436,6 @@ export function countSpentPerks(hero) {
   if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs) {
     const sumObj = (o) => Object.values(o || {}).reduce((a, v) => a + Math.max(0, Number(v || 0)), 0);
     return (
-      (p.standard || 0) +
       sumObj(p.meleeSkills) +
       sumObj(p.rangedSkills) +
       sumObj(p.combatSkills) +
@@ -373,7 +445,6 @@ export function countSpentPerks(hero) {
     );
   }
   return (
-    (p.standard || 0) +
     (p.meleeDebuff?.rank || 0) +
     (p.ranged?.rank || 0) +
     (p.magic?.rank || 0) +
@@ -443,7 +514,7 @@ export function investPerkPoint(hero, branchId) {
   }
 
   if (branchId === 'standard') {
-    hero.perks.standard += 1;
+    return { ok: false, reason: 'Способность «Стандартный бой» удалена.' };
   } else if (branchId.startsWith('combat:')) {
     const key = branchId.slice(7);
     if (!COMBAT_SKILL_CATALOG[key]) return { ok: false, reason: 'Неизвестная способность.' };
@@ -632,7 +703,16 @@ export function getHeroUnlockedRanged(heroOrUnit) {
 
 export function getAuraRadius(auraPerk) {
   if (!auraPerk || auraPerk.rank <= 0) return 0;
-  return Math.min(6, Math.max(1, Math.floor(auraPerk.rank)));
+  if (typeof auraPerk.radius === 'number' && auraPerk.radius > 0) {
+    return Math.min(6, Math.max(1, Math.floor(auraPerk.radius)));
+  }
+  if (auraPerk.id && AURA_CATALOG[auraPerk.id]?.radius) {
+    return AURA_CATALOG[auraPerk.id].radius;
+  }
+  if (typeof auraPerk.tierRank === 'number' && auraPerk.tierRank > 0) {
+    return Math.min(6, Math.max(1, Math.floor(auraPerk.tierRank)));
+  }
+  return 1;
 }
 
 export function getAuraColor(auraPerk) {
@@ -678,10 +758,33 @@ export function getMeleeDebuffSpec(meleePerk, forcedMode = null) {
   };
 }
 
+export function getRangedModeBase(rangedPerkOrId) {
+  const id = typeof rangedPerkOrId === 'string' ? rangedPerkOrId : rangedPerkOrId?.id || rangedPerkOrId?.mode;
+  if (typeof rangedPerkOrId === 'object' && (rangedPerkOrId?.baseMode === 'line' || rangedPerkOrId?.baseMode === 'splash')) {
+    return rangedPerkOrId.baseMode;
+  }
+  if (id && RANGED_MODES[id]?.baseMode) return RANGED_MODES[id].baseMode;
+  if (id && String(id).startsWith('splash')) return 'splash';
+  return 'line';
+}
+
+export function getRangedAreaSize(rangedPerkOrId) {
+  const id = typeof rangedPerkOrId === 'string' ? rangedPerkOrId : rangedPerkOrId?.id || rangedPerkOrId?.mode;
+  if (typeof rangedPerkOrId === 'object' && typeof rangedPerkOrId?.areaSize === 'number' && rangedPerkOrId.areaSize > 0) {
+    return Math.min(6, Math.max(1, Math.floor(rangedPerkOrId.areaSize)));
+  }
+  if (id && RANGED_MODES[id]?.areaSize) return RANGED_MODES[id].areaSize;
+  if (typeof rangedPerkOrId === 'object' && typeof rangedPerkOrId?.tierRank === 'number' && rangedPerkOrId.tierRank > 0) {
+    return Math.min(6, Math.max(1, Math.floor(rangedPerkOrId.tierRank)));
+  }
+  return 1;
+}
+
 export function getRangedDamageMult(rangedPerk) {
   const r = Math.max(1, rangedPerk?.rank || 1);
-  if (rangedPerk?.mode === 'line') return 0.62 + r * 0.09;
-  if (rangedPerk?.mode === 'splash') return 0.54 + r * 0.08;
+  const baseMode = getRangedModeBase(rangedPerk);
+  if (baseMode === 'line') return 0.62 + r * 0.09;
+  if (baseMode === 'splash') return 0.54 + r * 0.08;
   return 0.88 + r * 0.12;
 }
 
@@ -709,12 +812,12 @@ function cubeRound(fx, fy, fz) {
 }
 
 export function getRangedAffectedHexes(attacker, target, rangedPerk) {
-  const mode = rangedPerk?.mode || 'line';
-  const lv = Math.max(1, Math.floor(Number(rangedPerk?.rank || 1)));
+  const baseMode = getRangedModeBase(rangedPerk);
+  const fixedSize = getRangedAreaSize(rangedPerk);
 
-  if (mode === 'splash') {
-    // 1 уровень = радиус 1 (цель + соседи), 2 уровень = радиус 2 и т.д.
-    const radius = Math.min(5, lv);
+  if (baseMode === 'splash') {
+    // Фиксированный радиус по рангу способности (I = 1, II = 2, III = 3); уровень увеличивает только урон.
+    const radius = fixedSize;
     const out = [{ q: target.q, r: target.r }];
     const visited = new Set([`${target.q},${target.r}`]);
     let frontier = [{ q: target.q, r: target.r }];
@@ -736,8 +839,8 @@ export function getRangedAffectedHexes(attacker, target, rangedPerk) {
     return out;
   }
 
-  // Пробивающий выстрел (линия): 1 уровень = 1 гекс, 2 уровень = 2 гекса и т.д.
-  const maxLen = Math.min(10, lv);
+  // Пробивающий выстрел (линия): фиксированная длина по рангу (I = 1, II = 2, III = 3); уровень увеличивает только урон.
+  const maxLen = fixedSize;
   const ac = offsetToCube(attacker.q, attacker.r);
   const tc = offsetToCube(target.q, target.r);
   const vx = tc.x - ac.x;
@@ -786,4 +889,53 @@ export function calcTavernCastlePostYield(heroes) {
   }
 
   return { postedCount: posted.length, metaGold, creatures };
+}
+
+/**
+ * Бонус специализации по существу от ОДНОГО героя, растущий с уровнем героя.
+ * - Для слуг: +6% + 2%×ур.героя к ОЗ/АТК/ЗАЩ за ранг; +2% + 0.5%×ур.героя к силе умения за ранг.
+ * - Для бродячих врагов: +6% + 1%×ур.героя исходящего урона и -4% - 0.8%×ур.героя получаемого урона за ранг.
+ */
+export function getHeroSpecBonus(hero, unitTypeId) {
+  if (!hero || !unitTypeId) {
+    return { rank: 0, heroLevel: 0, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+  }
+  const specs = hero.perks?.creatureSpecs || {};
+  let rank = Math.max(0, Math.floor(Number(specs[unitTypeId] || 0)));
+  if (rank === 0 && hero.perks?.creatureSpec?.unitTypeId === unitTypeId && hero.perks?.creatureSpec?.rank > 0) {
+    rank = Math.max(0, Math.floor(Number(hero.perks.creatureSpec.rank || 0)));
+  }
+  const heroLevel = Math.max(1, Math.floor(Number(hero.level || 1)));
+  if (rank <= 0) {
+    return { rank: 0, heroLevel, heroId: hero.id || hero.sourceHeroId || null, heroName: hero.name || '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+  }
+  return {
+    rank,
+    heroLevel,
+    heroId: hero.id || hero.sourceHeroId || null,
+    heroName: hero.name || '',
+    statPct: Math.round(rank * (0.06 + heroLevel * 0.02) * 1000) / 1000,
+    skillPct: Math.round(rank * (0.02 + heroLevel * 0.005) * 1000) / 1000,
+    dmgOutPct: Math.round(rank * (0.06 + heroLevel * 0.01) * 1000) / 1000,
+    dmgInReducePct: Math.min(0.6, Math.round(rank * (0.04 + heroLevel * 0.008) * 1000) / 1000),
+  };
+}
+
+/**
+ * Не стакается между героями в одном отряде: берётся максимальный бонус.
+ */
+export function getSquadBestCreatureSpec(heroes, unitTypeId) {
+  let best = { rank: 0, heroLevel: 0, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+  for (const h of heroes || []) {
+    const b = getHeroSpecBonus(h, unitTypeId);
+    if (b.rank <= 0) continue;
+    if (
+      b.statPct > best.statPct ||
+      (b.statPct === best.statPct && b.rank > best.rank) ||
+      (b.statPct === best.statPct && b.rank === best.rank && b.heroLevel > best.heroLevel)
+    ) {
+      best = b;
+    }
+  }
+  return best;
 }

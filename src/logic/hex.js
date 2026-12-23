@@ -179,14 +179,15 @@ export function findHexStepToward(start, target, blockedSet, maxSteps) {
 }
 
 export function computeHexMetrics(canvasWidth, canvasHeight) {
-  const padX = Math.max(18, canvasWidth * 0.036);
-  const padY = Math.max(18, canvasHeight * 0.058);
+  const padX = Math.max(22, canvasWidth * 0.04);
+  const topReserve = Math.max(66, Math.min(138, canvasHeight * 0.2));
+  const bottomReserve = Math.max(26, canvasHeight * 0.045);
   const availW = Math.max(260, canvasWidth - padX * 2);
-  const availH = Math.max(180, canvasHeight - padY * 2);
+  const availH = Math.max(180, canvasHeight - topReserve - bottomReserve);
 
   // Для odd-r pointy-top: ширина = (HEX_COLS + 0.5) * sqrt(3) * radius
   // Высота со сжатием перспективы yScale (как вид сверху под углом в HoMM 3)
-  const yScale = 0.78;
+  const yScale = 0.72;
   const rByW = availW / ((HEX_COLS + 0.5) * Math.sqrt(3));
   const rByH = availH / ((HEX_ROWS * 1.5 + 0.5) * yScale);
   const radius = Math.max(14, Math.min(rByW, rByH));
@@ -199,7 +200,7 @@ export function computeHexMetrics(canvasWidth, canvasHeight) {
   const gridH = (HEX_ROWS - 1) * rowStep + hexH;
 
   const originX = (canvasWidth - gridW) / 2 + hexW / 2;
-  const originY = (canvasHeight - gridH) / 2 + hexH / 2 + Math.min(18, canvasHeight * 0.025);
+  const originY = topReserve + Math.max(0, (availH - gridH) / 2) + hexH / 2;
 
   return { radius, yScale, hexW, hexH, rowStep, originX, originY };
 }

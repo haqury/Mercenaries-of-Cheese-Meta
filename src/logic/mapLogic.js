@@ -93,6 +93,9 @@ export function selectSquad(expedition, squadId) {
   if (!expedition || !Array.isArray(expedition.squads)) return null;
   const target = expedition.squads.find((s) => s.id === squadId);
   if (!target) return null;
+  if (expedition.hotseat && expedition.hotseatTurn && (target.owner || 'p1') !== expedition.hotseatTurn) {
+    return null;
+  }
   expedition.activeSquadId = target.id;
   expedition.selectedTile = { x: target.x, y: target.y };
   return syncActiveSquadMirror(expedition);
@@ -669,7 +672,31 @@ export function retrieveHeroFromCastle(expedition, castleObj) {
 }
 
 export function endExpeditionTurn(expedition) {
+  if (expedition.hotseat && expedition.hotseatTurn === 'p1') {
+    expedition.hotseatTurn = 'p2';
+    const maxMove = BASE_MOVE_POINTS + Math.min(6, expedition.bonusMovePerm || 0);
+    const p2Squads = (expedition.squads || []).filter((s) => (s.owner || 'p1') === 'p2');
+    for (const sq of p2Squads) {
+      sq.maxMovePoints = maxMove;
+      sq.movePoints = maxMove;
+    }
+    if (p2Squads[0]) {
+      expedition.activeSquadId = p2Squads[0].id;
+      expedition.selectedTile = { x: p2Squads[0].x, y: p2Squads[0].y };
+      if (expedition.camera) {
+        expedition.camera.x = p2Squads[0].x;
+        expedition.camera.y = p2Squads[0].y;
+      }
+    }
+    syncActiveSquadMirror(expedition);
+    const date = getCalendarDate(expedition.turn);
+    expedition.log.unshift(`Нед. ${date.week}, День ${date.day}. Ход Игрока 2.`);
+    if (expedition.log.length > 24) expedition.log.length = 24;
+    return { income: 0, healPct: 0, newWeek: false, date, hotseatNextPlayer: 'p2' };
+  }
+
   expedition.turn += 1;
+  if (expedition.hotseat) expedition.hotseatTurn = 'p1';
   const date = getCalendarDate(expedition.turn);
   const castles = getCapturedCastles(expedition);
   const mines = getCapturedMines(expedition);
@@ -710,16 +737,28 @@ export function endExpeditionTurn(expedition) {
       }
     }
   }
+  if (expedition.hotseat) {
+    const p1Squads = (expedition.squads || []).filter((s) => (s.owner || 'p1') === 'p1');
+    if (p1Squads[0]) {
+      expedition.activeSquadId = p1Squads[0].id;
+      expedition.selectedTile = { x: p1Squads[0].x, y: p1Squads[0].y };
+      if (expedition.camera) {
+        expedition.camera.x = p1Squads[0].x;
+        expedition.camera.y = p1Squads[0].y;
+      }
+    }
+  }
   syncActiveSquadMirror(expedition);
 
   const weekNote = newWeek ? ' Новая неделя — прирост существ в жилищах!' : '';
-  const msg =
-    income > 0
+  const msg = expedition.hotseat
+    ? `Нед. ${date.week}, День ${date.day}. Ход Игрока 1.${weekNote}`
+    : income > 0
       ? `Нед. ${date.week}, День ${date.day}. Доход: +${income} зол. карты.${weekNote}`
       : `Нед. ${date.week}, День ${date.day}. Очки хода всех отрядов восстановлены.${weekNote}`;
   expedition.log.unshift(msg);
   if (expedition.log.length > 24) expedition.log.length = 24;
-  return { income, healPct, newWeek, date };
+  return { income, healPct, newWeek, date, hotseatNextPlayer: expedition.hotseat ? 'p1' : null };
 }
 
 export function sellFieldItem(expedition, itemId) {

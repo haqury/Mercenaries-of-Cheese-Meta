@@ -1,4 +1,4 @@
-import { MAX_EXTRACT_SLOTS, SUPPORT_UNIT_TYPES } from '../logic/constants.js';
+import { SUPPORT_UNIT_TYPES } from '../logic/constants.js';
 import { formatItemStats } from '../logic/items.js';
 import { esc } from './dom.js';
 
@@ -7,13 +7,11 @@ export function renderSummaryView(container, app, actions) {
   const isExpeditionBattle = sum.mode === 'map_enemy' || sum.mode === 'map_castle';
   const isExtraction = sum.type === 'extraction';
   const isPvp = sum.type === 'pvp';
-  const extractFull =
-    isExpeditionBattle && app.expedition && app.expedition.extractSlots.length >= MAX_EXTRACT_SLOTS;
 
   const pendingLoot = sum.droppedItems ? sum.droppedItems.filter((d) => !d.decision).length : 0;
   const routeToLootModal = isExpeditionBattle && sum.victory && pendingLoot > 0;
 
-  const continueLabel = isExtraction
+  const continueLabel = isExtraction || sum.expeditionComplete
     ? 'Вернуться в таверну'
     : isPvp
       ? 'Вернуться в таверну'
@@ -32,22 +30,35 @@ export function renderSummaryView(container, app, actions) {
           .join(', ')
       : '';
 
+  const isHotseat = Boolean(sum.hotseat);
+  const statusBadge = isExtraction
+    ? 'УСПЕШНЫЙ ВЫХОД'
+    : isHotseat
+      ? sum.winnerTeam === 'ally'
+        ? 'ПОБЕДА ИГРОКА 1'
+        : 'ПОБЕДА ИГРОКА 2'
+      : sum.victory
+        ? 'ПОБЕДА'
+        : 'ПОРАЖЕНИЕ';
+
   container.innerHTML = `
     <div class="summary-screen">
       <div class="summary-card">
         <div class="summary-header">
           <div>
-            <h2 class="summary-title ${sum.victory ? 'gold' : 'crimson'}">${esc(sum.title)}</h2>
+            <h2 class="summary-title ${sum.victory || isHotseat ? 'gold' : 'crimson'}">${esc(sum.title)}</h2>
             <div class="muted tabular" style="margin-top:4px;font-size:13px;">
               ${
                 isExtraction
-                  ? `Вынесено предметов: ${sum.extractedItems?.length || 0} · Мета-золото: +${sum.goldReward || 0} · Боёв: ${sum.battlesWon || 0} · Замков: ${sum.castlesCaptured || 0}`
-                  : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
+                  ? `Снаряжения при героях: ${sum.extractedItems?.length || 0} · Мета-золото: +${sum.goldReward || 0} · Боёв: ${sum.battlesWon || 0} · Замков: ${sum.castlesCaptured || 0}`
+                  : isHotseat
+                    ? `Раундов: ${sum.rounds} · Режим «Горячий стул» (без изменения сохранений)`
+                    : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
               }
             </div>
           </div>
-          <div class="mono" style="font-size:13px;color:${sum.victory ? '#77d497' : '#ef8a84'};font-weight:700;">
-            ${isExtraction ? 'УСПЕШНЫЙ ВЫХОД' : sum.victory ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'}
+          <div class="mono" style="font-size:13px;color:${sum.victory || isHotseat ? '#77d497' : '#ef8a84'};font-weight:700;">
+            ${statusBadge}
           </div>
         </div>
 
@@ -133,17 +144,17 @@ export function renderSummaryView(container, app, actions) {
                   : ''
               }
               <div>
-                <h3 class="panel-title" style="margin-bottom:8px;">Перенесено в таверну</h3>
+                <h3 class="panel-title" style="margin-bottom:8px;">Герои вернулись с вещами при себе</h3>
                 ${
-                  sum.extractedItems.length === 0
-                    ? `<div class="empty-state">Слоты выноса были пусты, но опыт и уровни героев успешно сохранены.</div>`
+                  !sum.extractedItems || sum.extractedItems.length === 0
+                    ? `<div class="empty-state">У героев не было дополнительной экипировки в слотах, но весь опыт, уровни и перки сохранены.</div>`
                     : `<div class="summary-loot-grid">
                          ${sum.extractedItems
                            .map(
                              (it) => `
                                <div class="summary-loot-card">
                                  <div class="item-name rarity-${esc(it.rarity)}">${esc(it.name)}</div>
-                                 <div class="item-meta">Ур. ${it.level} · ${esc(it.rarityName)}</div>
+                                 <div class="item-meta">Ур. ${it.level} · ${esc(it.rarityName)}${it.ownerName ? ` · ${esc(it.ownerName)}` : ''}</div>
                                  <div class="item-stats tabular">${esc(formatItemStats(it))}</div>
                                </div>
                              `
@@ -188,14 +199,12 @@ export function renderSummaryView(container, app, actions) {
                                          ? `<span class="${entry.decision === 'extract' ? 'emerald' : 'gold'}" style="font-size:12px;font-weight:600;">
                                               ${
                                                 entry.decision === 'extract'
-                                                  ? isPvp
-                                                    ? 'Отправлено на склад'
-                                                    : 'Положено в слот выноса'
+                                                  ? 'Отправлено на склад'
                                                   : `Продано (+${sellValue} зол.)`
                                               }
                                             </span>`
-                                         : `<button type="button" class="btn-sm btn-emerald" data-loot-take="${idx}" ${extractFull ? 'disabled' : ''}>
-                                              ${isPvp ? 'На склад' : 'В слот выноса'}
+                                         : `<button type="button" class="btn-sm btn-emerald" data-loot-take="${idx}">
+                                              ${isPvp ? 'На склад' : 'Забрать'}
                                             </button>
                                             <button type="button" class="btn-sm" data-loot-sell="${idx}">
                                               Продать (+${sellValue})
@@ -211,7 +220,7 @@ export function renderSummaryView(container, app, actions) {
                 </div>
               `
               : !sum.victory && isExpeditionBattle
-                ? `<div class="empty-state">Вылазка завершена поражением. Незастрахованная добыча, золото карты и опыт текущей вылазки не перенесены в таверну.</div>`
+                ? `<div class="empty-state">Вылазка завершена поражением. Добыча, золото карты и опыт текущей вылазки не перенесены в таверну.</div>`
                 : ''
         }
 
