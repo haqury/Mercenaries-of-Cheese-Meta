@@ -15,6 +15,7 @@ import {
   getStackSizeLabel,
 } from './constants.js';
 import { calcSquadPower } from './formulas.js';
+import { getSquadGlobalBonuses } from '../perks.js';
 import { generateItem } from './items.js';
 import { clone, makeId, pick, randInt } from './rng.js';
 
@@ -237,6 +238,8 @@ export function createExpedition(
     .slice(0, MAX_EXPEDITION_UNITS)
     .map((h) => ({
       ...h,
+      currentHp: null,
+      currentMp: null,
       currentHpRatio: 1,
     }));
 
@@ -526,8 +529,8 @@ export function createExpedition(
     owner: 'p1',
     x: start.x,
     y: start.y,
-    movePoints: BASE_MOVE_POINTS,
-    maxMovePoints: BASE_MOVE_POINTS,
+    movePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(clonedHeroes).mapSpeed,
+    maxMovePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(clonedHeroes).mapSpeed,
     heroes: clonedHeroes,
     supportUnits: clonedSupport,
     queuedPath: null,
@@ -588,7 +591,7 @@ export function createExpedition(
     hotseatPlayer2Start = p2Pos;
     const p2Heroes = clone(extraConfig.p2Heroes)
       .slice(0, MAX_EXPEDITION_UNITS)
-      .map((h) => ({ ...h, currentHpRatio: 1 }));
+      .map((h) => ({ ...h, currentHp: null, currentMp: null, currentHpRatio: 1 }));
     const p2Supports = clone(extraConfig.p2SupportUnits || [])
       .filter((u) => u && u.typeId)
       .map((u) => ({
@@ -602,8 +605,8 @@ export function createExpedition(
       owner: 'p2',
       x: p2Pos.x,
       y: p2Pos.y,
-      movePoints: BASE_MOVE_POINTS,
-      maxMovePoints: BASE_MOVE_POINTS,
+      movePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(p2Heroes).mapSpeed,
+      maxMovePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(p2Heroes).mapSpeed,
       heroes: p2Heroes,
       supportUnits: p2Supports,
       queuedPath: null,
@@ -721,6 +724,8 @@ export function createExpedition(
     lootLevel,
     bonusMovePerm: 0,
     localGold: 150,
+    wood: 0,
+    metal: 0,
     maxSupportUnits: Math.max(clonedSupport.length, Math.max(0, MAX_EXPEDITION_UNITS - clonedHeroes.length)),
     fieldLoot: [],
     extractSlots: [],

@@ -55,7 +55,12 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
   const stats = getHeroTotalStats(hero);
   const maxHp = stats.hp;
   const maxMp = Math.max(0, stats.mp || 0);
-  const startHp = Math.max(1, Math.round(maxHp * (hero.currentHpRatio ?? 1)));
+  const startHp = typeof hero.currentHp === 'number' && Number.isFinite(hero.currentHp)
+    ? Math.max(1, Math.min(maxHp, Math.round(hero.currentHp)))
+    : Math.max(1, Math.min(maxHp, Math.round(maxHp * Math.max(0, Math.min(1, hero.currentHpRatio ?? 1)))));
+  const startMp = typeof hero.currentMp === 'number' && Number.isFinite(hero.currentMp)
+    ? Math.max(0, Math.min(maxMp, Math.round(hero.currentMp)))
+    : maxMp;
   const attackMode = getHeroWeaponAttackMode(hero);
   const visBonus = getHeroVisualStatBonus(hero);
   const weaponRange =
@@ -83,7 +88,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     armor: clone(hero.armor),
     helmet: clone(hero.helmet),
     boots: clone(hero.boots),
-    mount: clone(hero.mount),
+    gloves: clone(hero.gloves),
     belt: clone(hero.belt || Array(6).fill(null)),
     quickSpells: clone(hero.quickSpells || Array(6).fill(null)),
     attackMode,
@@ -91,7 +96,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     r,
     hp: startHp,
     maxHp,
-    mp: maxMp,
+    mp: startMp,
     maxMp,
     atk: Math.round(stats.atk * (1 + castleAtkPct)),
     def: Math.round(stats.def * (1 + castleDefPct)),
@@ -1896,10 +1901,11 @@ export function buildBattleSummary(battle, targetHeroes) {
     const rec = battle.contributions[h.id];
     const unit = battle.units.find((u) => u.sourceHeroId === h.id);
     if (unit) {
-      const baseRatio = unit.alive ? Math.max(0.25, unit.hp / unit.maxHp) : 0.25;
-      h.currentHpRatio = victory
-        ? Math.min(1, baseRatio + (battle.castleRegenPct || 0))
-        : baseRatio;
+      // ХП и МП героя не восстанавливаются сами по себе после боя (на существ не распространяется)
+      const remainHp = unit.alive ? Math.max(1, Math.round(unit.hp)) : 1;
+      h.currentHp = Math.min(Math.max(1, unit.maxHp), remainHp);
+      h.currentHpRatio = h.currentHp / Math.max(1, unit.maxHp);
+      h.currentMp = Math.max(0, Math.min(Math.max(0, unit.maxMp || 0), Math.round(unit.mp || 0)));
       if (Array.isArray(unit.belt)) {
         h.belt = clone(unit.belt);
       }

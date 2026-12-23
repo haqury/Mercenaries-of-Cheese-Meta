@@ -12,7 +12,7 @@ import {
   getCreatureTemplate,
   getStackSizeLabel,
 } from '../logic/constants.js';
-import { calcHeroPower, calcSquadPower, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
+import { calcHeroPower, calcSquadPower, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
 import { formatItemStats } from '../logic/items.js';
 import { formatEnemyGroupComposition, getCalendarDate, getEnemyThreatInfo } from '../logic/mapGen.js';
 import {
@@ -27,6 +27,8 @@ import {
   AURA_CATALOG,
   AURA_IDS,
   COMBAT_SKILL_CATALOG,
+  GLOBAL_SKILL_CATALOG,
+  GLOBAL_SKILL_IDS,
   MELEE_DEBUFF_MODES,
   RANGED_MODES,
   SPELL_CATALOG,
@@ -220,7 +222,8 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
   const needXp = xpToNextLevel(selHero.level);
   const xpPct = Math.min(100, Math.round(((selHero.xp || 0) / needXp) * 100));
   const hpPct = Math.round(Math.max(0, Math.min(1, selHero.currentHpRatio ?? 1)) * 100);
-  const hpNow = Math.max(1, Math.round(stats.hp * Math.max(0, Math.min(1, selHero.currentHpRatio ?? 1))));
+  const hpNow = getHeroCurrentHp(selHero, stats.hp);
+  const mpNow = getHeroCurrentMp(selHero, stats.mp);
   const offHandBlocked = isTwoHandedWeapon(selHero.mainHand?.weaponType);
 
   const renderDollBtn = (slotMeta) => {
@@ -255,7 +258,7 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
         <strong class="gold" style="font-size:15px;">${esc(selHero.name)}</strong>
         <span class="muted tabular" style="font-size:11.5px;margin-left:6px;">ур. ${selHero.level} · <span style="color:${esc(role.color)};">${esc(role.name)}</span> · Сила ${hPower}</span>
       </div>
-      <span class="tabular soft" style="font-size:11.5px;">ОЗ ${hpNow}/${stats.hp} (${hpPct}%)</span>
+      <span class="tabular soft" style="font-size:11.5px;">ОЗ ${hpNow}/${stats.hp} · MP ${mpNow}/${stats.mp}</span>
     </div>
     <div class="xp-bar" style="margin-bottom:4px;flex-shrink:0;"><div style="width:${xpPct}%;"></div></div>
 
@@ -621,6 +624,12 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
         return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (фикс. радиус ${rad} г.)`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
       }),
+      ...GLOBAL_SKILL_IDS.map((id) => {
+        const sk = GLOBAL_SKILL_CATALOG[id];
+        const lv = p.globalSkills?.[id] || 0;
+        const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}` : `на ур.1 +${sk.perRank}`;
+        return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
+      }),
       ...ALL_CREATURE_SPEC_IDS.map((id) => {
         const meta = getCreatureSpecMeta(id);
         if (!meta) return '';
@@ -876,7 +885,7 @@ export function renderMapView(container, app, actions) {
           Гарнизон: ${esc(gHero.name)} (ур. ${gHero.level})
         </div>
         <div class="muted tabular" style="font-size:11.5px;">
-          +${incomeBonus} зол./ход · +${Math.round((0.06 + Math.min(0.12, (gHero.level - 1) * 0.015)) * 100)}% ЗАЩ отряду · реген +${Math.round((0.08 + (gHero.perks?.magic?.rank || 0) * 0.02) * 100)}% после боя
+          +${incomeBonus} зол./ход · +${Math.round((0.06 + Math.min(0.12, (gHero.level - 1) * 0.015)) * 100)}% ЗАЩ отряду
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn-sm btn-emerald" data-hire-castle-spec="${esc(specTpl.id)}:${discountPct}:${spec.rank || 0}" ${canHireSpec ? '' : 'disabled'}>
@@ -952,6 +961,14 @@ export function renderMapView(container, app, actions) {
               <span class="map-res-dot gold"></span>
               <span class="map-res-label">Золото</span>
               <strong class="tabular gold">${exp.localGold}</strong>
+            </div>
+            <div class="map-res-pill" title="Дерево экспедиции">
+              <span class="map-res-label">Дерево</span>
+              <strong class="tabular" style="color:#c49a6c;">${exp.wood || 0}</strong>
+            </div>
+            <div class="map-res-pill" title="Металл экспедиции">
+              <span class="map-res-label">Металл</span>
+              <strong class="tabular" style="color:#a5b6c9;">${exp.metal || 0}</strong>
             </div>
             <div class="map-res-pill" title="Захваченные замки / шахты">
               <span class="map-res-dot castle"></span>
@@ -1056,9 +1073,13 @@ export function renderMapView(container, app, actions) {
               <svg class="homm3-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l5-9 5 9H3z" fill="#a8b09a" stroke="#474d3d" stroke-width="1.1"/><circle cx="8" cy="9.5" r="1.8" fill="#f2ca6b"/></svg>
               <span>${capturedMines.length}</span>
             </div>
-            <div class="homm3-res-cell" title="Уровень лута / сила отряда">
-              <span class="homm3-cell-lbl">Л</span>
-              <span>${exp.lootLevel}</span>
+            <div class="homm3-res-cell" title="Дерево карты">
+              <span class="homm3-cell-lbl" style="color:#c49a6c;">Д</span>
+              <span>${exp.wood || 0}</span>
+            </div>
+            <div class="homm3-res-cell" title="Металл карты">
+              <span class="homm3-cell-lbl" style="color:#a5b6c9;">М</span>
+              <span>${exp.metal || 0}</span>
             </div>
           </div>
           ${
@@ -1115,7 +1136,10 @@ export function renderMapView(container, app, actions) {
                   if (slot.kind === 'hero') {
                     const h = slot.data;
                     const free = h.perkPoints || 0;
-                    const hpPct = Math.max(0, Math.min(100, Math.round((h.currentHpRatio ?? 1) * 100)));
+                    const hStats = getHeroTotalStats(h);
+                    const hHpNow = getHeroCurrentHp(h, hStats.hp);
+                    const hMpNow = getHeroCurrentMp(h, hStats.mp);
+                    const hpPct = Math.max(0, Math.min(100, Math.round((hHpNow / Math.max(1, hStats.hp)) * 100)));
                     const hpColor = hpPct >= 70 ? '#4ea86d' : hpPct >= 40 ? '#d9a441' : '#cf564f';
                     const open = app.mapPerkHeroId === h.id;
                     return `
@@ -1129,8 +1153,8 @@ export function renderMapView(container, app, actions) {
                               <strong class="homm3-unit-name">${esc(h.name)}</strong>
                               <span class="homm3-lv-tag tabular">ур.${h.level}</span>
                             </div>
-                            <div class="homm3-unit-sub">${esc(ROLES[h.role]?.name || h.role)}</div>
-                            <div class="homm3-hp-bar" title="Здоровье ${hpPct}%">
+                            <div class="homm3-unit-sub tabular">ОЗ ${hHpNow}/${hStats.hp} · MP ${hMpNow}/${hStats.mp}</div>
+                            <div class="homm3-hp-bar" title="Здоровье ${hHpNow}/${hStats.hp} (${hpPct}%)">
                               <div class="homm3-hp-fill" style="width:${hpPct}%;background:${hpColor};"></div>
                             </div>
                           </div>
@@ -1394,12 +1418,12 @@ export function renderMapView(container, app, actions) {
   let itemDrag = null; // { sourceKind, sourceHeroId, sourceSlot, itemSlot, dollTarget }
 
   const resolveDollKeyForItemSlot = (itemSlot) => {
-    if (itemSlot === 'weapon') return 'mainHand';
+    if (itemSlot === 'weapon' || itemSlot === 'mount') return 'mainHand';
     if (itemSlot === 'offhand') return 'offHand';
     if (itemSlot === 'armor') return 'armor';
     if (itemSlot === 'helmet') return 'helmet';
     if (itemSlot === 'boots') return 'boots';
-    if (itemSlot === 'mount') return 'mount';
+    if (itemSlot === 'gloves') return 'gloves';
     return null;
   };
 

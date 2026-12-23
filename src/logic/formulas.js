@@ -1,6 +1,6 @@
 import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, INVESTABLE_STATS, getCreatureTemplate } from './constants.js';
 import { countSpentPerks } from '../perks.js';
-import { getHeroVisualStatBonus } from '../state.js';
+import { getHeroVisualStatBonus, isMountItem } from '../state.js';
 
 export function xpToNextLevel(level) {
   const lv = Math.max(1, level);
@@ -41,7 +41,9 @@ export function getHeroGearStats(hero) {
   for (const key of ['weapon', 'armor', 'trinket']) {
     const item = eq[key];
     if (!item || !item.stats) continue;
+    const allowSpd = isMountItem(item);
     for (const stat of Object.keys(bonus)) {
+      if (stat === 'spd' && !allowSpd) continue;
       bonus[stat] += Number(item.stats[stat] || 0);
     }
   }
@@ -50,6 +52,22 @@ export function getHeroGearStats(hero) {
 
 export function getHeroPerkStatBonus() {
   return { atk: 0, def: 0 };
+}
+
+export function getHeroCurrentHp(hero, maxHp = null) {
+  const cap = Math.max(1, maxHp ?? getHeroTotalStats(hero).hp);
+  if (typeof hero?.currentHp === 'number' && Number.isFinite(hero.currentHp)) {
+    return Math.max(1, Math.min(cap, Math.round(hero.currentHp)));
+  }
+  return Math.max(1, Math.min(cap, Math.round(cap * Math.max(0, Math.min(1, hero?.currentHpRatio ?? 1)))));
+}
+
+export function getHeroCurrentMp(hero, maxMp = null) {
+  const cap = Math.max(0, maxMp ?? getHeroTotalStats(hero).mp);
+  if (typeof hero?.currentMp === 'number' && Number.isFinite(hero.currentMp)) {
+    return Math.max(0, Math.min(cap, Math.round(hero.currentMp)));
+  }
+  return cap;
 }
 
 export function getHeroTotalStats(hero) {

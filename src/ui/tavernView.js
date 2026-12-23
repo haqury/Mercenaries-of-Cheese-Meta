@@ -676,10 +676,9 @@ function renderZoneModalContent(zoneId, app) {
       <div class="filter-row" style="flex-wrap:wrap;">
         ${[
           ['all', 'Всё'],
-          ['weapon', 'Оружие'],
-          ['armor', 'Броня и обувь'],
+          ['weapon', 'Оружие и маунты'],
+          ['armor', 'Броня и др.'],
           ['consumable', 'Расходники'],
-          ['mount', 'Маунты'],
         ]
           .map(([k, l]) => `<button type="button" class="filter-tab ${chestFilter === k ? 'active' : ''}" data-chest-filter="${k}">${l}</button>`)
           .join('')}

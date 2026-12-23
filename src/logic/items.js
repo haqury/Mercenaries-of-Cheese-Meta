@@ -27,6 +27,11 @@ const ITEM_NAMES = {
     prefix: ['Лёгкие', 'Кожаные', 'Стальные', 'Походные', 'Крылатые'],
     suffix: ['ветра', 'скорости', 'дороги', 'похода', 'тишины'],
   },
+  gloves: {
+    base: ['Перчатки', 'Рукавицы', 'Наручи', 'Краги'],
+    prefix: ['Кожаные', 'Латные', 'Следопытские', 'Рунические', 'Укреплённые'],
+    suffix: ['хватки', 'точности', 'оплота', 'мудрости', 'дозора'],
+  },
   mount: {
     base: ['Конь', 'Лютоволк', 'Медведь'],
     prefix: ['Боевой', 'Степной', 'Северный', 'Благородный', 'Бывалый'],
@@ -44,12 +49,15 @@ const SLOT_PRIMARY_POOL = {
   offhand: ['def', 'mag', 'atk'],
   armor: ['def', 'hp', 'mag'],
   helmet: ['def', 'hp', 'mag'],
-  boots: ['spd', 'def', 'hp'],
-  mount: ['spd', 'hp', 'def'],
-  trinket: ['mag', 'healBonus', 'atk', 'ranged', 'def', 'spd', 'mp'],
+  boots: ['def', 'hp', 'atk'],
+  gloves: ['atk', 'def', 'ranged', 'mag'],
+  mount: ['spd'],
+  trinket: ['mag', 'healBonus', 'atk', 'ranged', 'def', 'mp'],
 };
 
-const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp', 'spd', 'healBonus'];
+// Скорость на тактическом поле боя (spd) могут повышать ТОЛЬКО маунты (оружие-маунт).
+const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp', 'healBonus'];
+const MOUNT_SUBTYPES = ['horse', 'wolf', 'bear'];
 
 function inferGearSubType(slotId, baseName) {
   const lower = baseName.toLowerCase();
@@ -82,10 +90,15 @@ function inferGearSubType(slotId, baseName) {
     if (lower.includes('сапожки')) return { bootsType: 'scout_boots' };
     return { bootsType: 'leather_boots' };
   }
+  if (slotId === 'gloves') {
+    if (lower.includes('краг') || lower.includes('лат') || lower.includes('рукавиц')) return { glovesType: 'iron_gauntlets' };
+    if (lower.includes('наруч')) return { glovesType: 'ranger_gloves' };
+    return { glovesType: 'leather_gloves' };
+  }
   if (slotId === 'mount') {
-    if (lower.includes('волк')) return { mountType: 'wolf' };
-    if (lower.includes('медвед')) return { mountType: 'bear' };
-    return { mountType: 'horse' };
+    if (lower.includes('волк')) return { weaponType: 'wolf', isMount: true };
+    if (lower.includes('медвед')) return { weaponType: 'bear', isMount: true };
+    return { weaponType: 'horse', isMount: true };
   }
   return {};
 }
@@ -117,14 +130,17 @@ export function createConsumable(templateId = null, count = 1) {
 
 export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null, subTypeOverride = null) {
   const safeLevel = Math.max(1, Math.round(level));
-  const dropSlots = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'trinket'];
-  const slotId = forcedSlot || pick(dropSlots);
-  if (slotId === 'consumable') return createConsumable(subTypeOverride);
+  const dropSlots = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'gloves', 'trinket'];
+  const rawSlotId = forcedSlot || pick(dropSlots);
+  if (rawSlotId === 'consumable') return createConsumable(subTypeOverride);
+
+  const isMountWeapon = rawSlotId === 'mount' || (rawSlotId === 'weapon' && MOUNT_SUBTYPES.includes(subTypeOverride));
+  const slotId = isMountWeapon ? 'weapon' : rawSlotId;
 
   const rarity = forcedRarityId
     ? RARITIES.find((r) => r.id === forcedRarityId) || RARITIES[0]
     : weightedPick(RARITIES);
-  const names = ITEM_NAMES[slotId] || ITEM_NAMES.trinket;
+  const names = isMountWeapon ? ITEM_NAMES.mount : (ITEM_NAMES[slotId] || ITEM_NAMES.trinket);
 
   let baseName = pick(names.base);
   if (subTypeOverride) {
@@ -134,6 +150,7 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
       heavy: 'Кираса', light: 'Жилет', robe: 'Мантия',
       knight_helm: 'Шлем', ranger_hood: 'Капюшон', mage_circlet: 'Диадема', iron_helm: 'Бацинет',
       leather_boots: 'Сапоги', scout_boots: 'Сапожки', plate_greaves: 'Поножи', wind_boots: 'Крылатые сапоги',
+      leather_gloves: 'Перчатки', iron_gauntlets: 'Латные рукавицы', ranger_gloves: 'Наручи следопыта', mage_gloves: 'Перчатки мага',
       horse: 'Конь', wolf: 'Лютоволк', bear: 'Медведь',
     };
     if (map[subTypeOverride]) baseName = map[subTypeOverride];
@@ -141,22 +158,25 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
 
   const prefix = pick(names.prefix);
   const suffix = rarity.mult >= 1.7 ? ` ${pick(names.suffix)}` : '';
-  const name = slotId === 'mount' ? `${prefix} ${baseName.toLowerCase()}` : `${prefix} ${baseName.toLowerCase()}${suffix}`;
+  const name = isMountWeapon ? `${prefix} ${baseName.toLowerCase()}` : `${prefix} ${baseName.toLowerCase()}${suffix}`;
 
-  const subMeta = subTypeOverride
-    ? slotId === 'weapon' ? { weaponType: subTypeOverride }
-      : slotId === 'offhand' ? { itemType: subTypeOverride }
-      : slotId === 'armor' ? { armorType: subTypeOverride }
-      : slotId === 'helmet' ? { helmetType: subTypeOverride }
-      : slotId === 'boots' ? { bootsType: subTypeOverride }
-      : slotId === 'mount' ? { mountType: subTypeOverride }
-      : {}
-    : inferGearSubType(slotId, baseName);
+  const subMeta = isMountWeapon
+    ? { weaponType: MOUNT_SUBTYPES.includes(subTypeOverride) ? subTypeOverride : pick(MOUNT_SUBTYPES), isMount: true }
+    : subTypeOverride
+      ? slotId === 'weapon' ? { weaponType: subTypeOverride }
+        : slotId === 'offhand' ? { itemType: subTypeOverride }
+        : slotId === 'armor' ? { armorType: subTypeOverride }
+        : slotId === 'helmet' ? { helmetType: subTypeOverride }
+        : slotId === 'boots' ? { bootsType: subTypeOverride }
+        : slotId === 'gloves' ? { glovesType: subTypeOverride }
+        : {}
+      : inferGearSubType(slotId, baseName);
 
   // Подбираем уникальные статы без повторов
-  const primaryPool = [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
+  const primaryPool = isMountWeapon ? ['spd'] : [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
   let firstStat = pick(primaryPool);
-  if (subMeta.weaponType === 'bow') firstStat = 'ranged';
+  if (isMountWeapon) firstStat = 'spd';
+  else if (subMeta.weaponType === 'bow') firstStat = 'ranged';
   else if (subMeta.weaponType === 'staff') firstStat = 'mag';
   else if (subMeta.weaponType === 'sword' || subMeta.weaponType === 'axe' || subMeta.weaponType === 'dagger') firstStat = 'atk';
   else if (subMeta.itemType === 'shield') firstStat = 'def';
@@ -185,11 +205,11 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
       stats[st] = Math.max(2, Math.round((2.6 + safeLevel * 1.45) * scale));
     }
   }
-  if (slotId === 'boots' || slotId === 'mount') {
-    stats.moveRange = slotId === 'mount' ? (subMeta.mountType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
+  if (slotId === 'boots' || isMountWeapon) {
+    stats.moveRange = isMountWeapon ? (subMeta.weaponType === 'bear' ? 1 : 2) : (rarity.mult >= 1.7 ? 2 : 1);
   }
 
-  const baseMult = slotId === 'mount' ? 1.65 : 1.0;
+  const baseMult = isMountWeapon ? 1.65 : 1.0;
   const mapGoldValue = Math.round((24 + safeLevel * 12) * Math.pow(rarity.mult, 1.3) * baseMult);
   const metaGoldValue = Math.round((16 + safeLevel * 8) * Math.pow(rarity.mult, 1.25) * baseMult);
   const buyPrice = Math.round((38 + safeLevel * 16) * Math.pow(rarity.mult, 1.32) * baseMult);
@@ -220,7 +240,8 @@ export function generateShopStock(avgLevel = 1) {
     generateItem(lv, Math.random() < 0.3 ? 'rare' : 'uncommon', 'armor', pick(['heavy', 'light', 'robe'])),
     generateItem(lv, 'common', 'helmet', pick(['knight_helm', 'ranger_hood', 'mage_circlet', 'iron_helm'])),
     generateItem(lv, Math.random() < 0.35 ? 'uncommon' : 'common', 'boots', pick(['leather_boots', 'scout_boots', 'plate_greaves', 'wind_boots'])),
-    generateItem(lv, Math.random() < 0.4 ? 'rare' : 'uncommon', 'mount', pick(['horse', 'wolf', 'bear'])),
+    generateItem(lv, Math.random() < 0.35 ? 'uncommon' : 'common', 'gloves', pick(['leather_gloves', 'iron_gauntlets', 'ranger_gloves', 'mage_gloves'])),
+    generateItem(lv, Math.random() < 0.4 ? 'rare' : 'uncommon', 'weapon', pick(['horse', 'wolf', 'bear'])),
     createConsumable('hp_potion'),
     createConsumable('mp_potion'),
     createConsumable(pick(['scroll_power', 'scroll_shield', 'scroll_haste', 'scroll_fire'])),
@@ -230,9 +251,8 @@ export function generateShopStock(avgLevel = 1) {
 export function getItemFilterCategory(item) {
   if (!item) return 'all';
   if (item.slot === 'consumable') return 'consumable';
-  if (item.slot === 'mount') return 'mount';
-  if (item.slot === 'weapon' || item.slot === 'offhand') return 'weapon';
-  if (item.slot === 'armor' || item.slot === 'helmet' || item.slot === 'boots') return 'armor';
+  if (item.slot === 'weapon' || item.slot === 'offhand' || item.slot === 'mount') return 'weapon';
+  if (item.slot === 'armor' || item.slot === 'helmet' || item.slot === 'boots' || item.slot === 'gloves') return 'armor';
   return 'all';
 }
 

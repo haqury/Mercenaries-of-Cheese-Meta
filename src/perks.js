@@ -195,6 +195,73 @@ export const AURA_ELEMENTS = {
   phys: { id: 'phys', name: 'Физ. тик', color: '#cfd4d8' },
 };
 
+export const GLOBAL_SKILL_CATALOG = {
+  gold_income: {
+    id: 'gold_income',
+    name: 'Добыча золота',
+    short: 'Золото/ход',
+    desc: '+25 золота карты за ход на глобальной карте за уровень навыка.',
+    color: '#f2ca6b',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 25,
+    resource: 'gold',
+  },
+  wood_income: {
+    id: 'wood_income',
+    name: 'Заготовка дерева',
+    short: 'Дерево/ход',
+    desc: '+1 дерева за ход на глобальной карте за уровень навыка.',
+    color: '#c49a6c',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'wood',
+  },
+  metal_income: {
+    id: 'metal_income',
+    name: 'Добыча металла',
+    short: 'Металл/ход',
+    desc: '+1 металла за ход на глобальной карте за уровень навыка.',
+    color: '#a5b6c9',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'metal',
+  },
+  map_speed: {
+    id: 'map_speed',
+    name: 'Походный шаг',
+    short: 'Скорость карты',
+    desc: '+2 к дальности перемещения за ход на глобальной карте за уровень навыка.',
+    color: '#6ec495',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 2,
+  },
+  hp_regen: {
+    id: 'hp_regen',
+    name: 'Регенерация ХП',
+    short: 'Реген ХП/ход',
+    desc: '+1 к восстановлению HP героя за ход на глобальной карте за уровень навыка.',
+    color: '#ef8a84',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+  },
+  mp_regen: {
+    id: 'mp_regen',
+    name: 'Регенерация маны',
+    short: 'Реген MP/ход',
+    desc: '+1 к восстановлению MP героя за ход на глобальной карте за уровень навыка.',
+    color: '#7ab4f5',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+  },
+};
+export const GLOBAL_SKILL_IDS = Object.keys(GLOBAL_SKILL_CATALOG);
+
 export const PERK_BRANCHES = [
   { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол/слабость/замедл.)' },
   { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
@@ -210,6 +277,9 @@ export function createDefaultPerks() {
   for (const id of Object.keys(RANGED_MODES)) rangedSkills[id] = 0;
   const auras = {};
   for (const id of AURA_IDS) auras[id] = 0;
+  const globalSkills = {};
+  for (const id of GLOBAL_SKILL_IDS) globalSkills[id] = 0;
+
   return {
     standard: 0,
     meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
@@ -218,6 +288,7 @@ export function createDefaultPerks() {
     spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
     auras,
     creatureSpecs,
+    globalSkills,
     // Синхронизируемые поля совместимости со старым боевым и рендер-кодом
     meleeDebuff: { rank: 0, mode: 'armor_crack' },
     ranged: { rank: 0, mode: 'line' },
@@ -380,6 +451,11 @@ export function normalizeHeroPerks(hero) {
     creatureSpecs[uid] = Math.max(creatureSpecs[uid] || 0, Math.floor(Number(cur.creatureSpec.rank || 0)));
   }
 
+  const globalSkills = {};
+  for (const id of GLOBAL_SKILL_IDS) {
+    globalSkills[id] = Math.max(0, Math.floor(Number(cur.globalSkills?.[id] || 0)));
+  }
+
   hero.perks = {
     standard: 0,
     meleeSkills,
@@ -388,6 +464,7 @@ export function normalizeHeroPerks(hero) {
     spells,
     auras,
     creatureSpecs,
+    globalSkills,
     meleeDebuff: {
       rank: 0,
       mode: MELEE_DEBUFF_MODES[cur.meleeDebuff?.mode] ? cur.meleeDebuff.mode : def.meleeDebuff.mode,
@@ -433,7 +510,7 @@ export function normalizeHeroPerks(hero) {
 export function countSpentPerks(hero) {
   const p = hero?.perks;
   if (!p) return 0;
-  if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs) {
+  if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs || p.globalSkills) {
     const sumObj = (o) => Object.values(o || {}).reduce((a, v) => a + Math.max(0, Number(v || 0)), 0);
     return (
       sumObj(p.meleeSkills) +
@@ -441,7 +518,8 @@ export function countSpentPerks(hero) {
       sumObj(p.combatSkills) +
       sumObj(p.spells) +
       sumObj(p.auras) +
-      sumObj(p.creatureSpecs)
+      sumObj(p.creatureSpecs) +
+      sumObj(p.globalSkills)
     );
   }
   return (
@@ -476,6 +554,11 @@ export function getAbilityRequirement(hero, branchId) {
   }
   if (branchId.startsWith('spell:')) {
     const meta = SPELL_CATALOG[branchId.slice(6)];
+    const req = meta?.requiredLevel || 1;
+    return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
+  }
+  if (branchId.startsWith('global:')) {
+    const meta = GLOBAL_SKILL_CATALOG[branchId.slice(7)];
     const req = meta?.requiredLevel || 1;
     return { allowed: heroLv >= req, requiredLevel: req, tierRank: meta?.tierRank || 1 };
   }
@@ -563,6 +646,11 @@ export function investPerkPoint(hero, branchId) {
     hero.perks.auras[key] = (hero.perks.auras[key] || 0) + 1;
     hero.perks.aura.mode = AURA_CATALOG[key].mode;
     hero.perks.aura.element = AURA_CATALOG[key].element;
+  } else if (branchId.startsWith('global:')) {
+    const key = branchId.slice(7);
+    if (!GLOBAL_SKILL_CATALOG[key]) return { ok: false, reason: 'Неизвестный навык глобальной карты.' };
+    if (!hero.perks.globalSkills) hero.perks.globalSkills = {};
+    hero.perks.globalSkills[key] = (hero.perks.globalSkills[key] || 0) + 1;
   } else if (branchId.startsWith('spec:')) {
     const key = branchId.slice(5);
     const meta = getCreatureSpecMeta(key);
@@ -959,4 +1047,30 @@ export function getSquadBestCreatureSpec(heroes, unitTypeId) {
     }
   }
   return best;
+}
+
+export function getHeroGlobalSkillBonuses(hero) {
+  const gs = hero?.perks?.globalSkills || {};
+  return {
+    gold: Math.max(0, Math.floor(Number(gs.gold_income || 0))) * GLOBAL_SKILL_CATALOG.gold_income.perRank,
+    wood: Math.max(0, Math.floor(Number(gs.wood_income || 0))) * GLOBAL_SKILL_CATALOG.wood_income.perRank,
+    metal: Math.max(0, Math.floor(Number(gs.metal_income || 0))) * GLOBAL_SKILL_CATALOG.metal_income.perRank,
+    mapSpeed: Math.max(0, Math.floor(Number(gs.map_speed || 0))) * GLOBAL_SKILL_CATALOG.map_speed.perRank,
+    hpRegen: Math.max(0, Math.floor(Number(gs.hp_regen || 0))) * GLOBAL_SKILL_CATALOG.hp_regen.perRank,
+    mpRegen: Math.max(0, Math.floor(Number(gs.mp_regen || 0))) * GLOBAL_SKILL_CATALOG.mp_regen.perRank,
+  };
+}
+
+export function getSquadGlobalBonuses(heroes) {
+  const sum = { gold: 0, wood: 0, metal: 0, mapSpeed: 0, hpRegen: 0, mpRegen: 0 };
+  for (const h of heroes || []) {
+    const b = getHeroGlobalSkillBonuses(h);
+    sum.gold += b.gold;
+    sum.wood += b.wood;
+    sum.metal += b.metal;
+    sum.mapSpeed += b.mapSpeed;
+    sum.hpRegen += b.hpRegen;
+    sum.mpRegen += b.mpRegen;
+  }
+  return sum;
 }

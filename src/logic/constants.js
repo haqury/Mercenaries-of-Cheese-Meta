@@ -118,7 +118,7 @@ export const ITEM_SLOTS = {
   armor: { id: 'armor', name: 'Броня' },
   helmet: { id: 'helmet', name: 'Шлем' },
   boots: { id: 'boots', name: 'Обувь' },
-  mount: { id: 'mount', name: 'Маунт' },
+  gloves: { id: 'gloves', name: 'Перчатки' },
   consumable: { id: 'consumable', name: 'Расходник' },
   trinket: { id: 'trinket', name: 'Артефакт' },
 };

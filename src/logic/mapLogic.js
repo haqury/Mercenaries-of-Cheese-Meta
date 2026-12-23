@@ -7,6 +7,8 @@ import {
   getCreatureTemplate,
 } from './constants.js';
 import { getCalendarDate, getTileMoveCost, isPassable, revealTilesAround } from './mapGen.js';
+import { getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats } from './formulas.js';
+import { getHeroGlobalSkillBonuses, getSquadGlobalBonuses } from '../perks.js';
 import { makeId } from './rng.js';
 
 // 8-направленное движение как в Heroes of Might and Magic III (включая диагонали ×1.41)
@@ -671,12 +673,22 @@ export function retrieveHeroFromCastle(expedition, castleObj) {
   return { ok: true, hero };
 }
 
+export function getSquadMaxMovePoints(expedition, squad) {
+  const castles = getCapturedCastles(expedition);
+  let bonusMove = expedition.bonusMovePerm || 0;
+  for (const c of castles) {
+    if (c.level >= 2) bonusMove += 1;
+  }
+  const skillMove = getSquadGlobalBonuses(squad?.heroes || []).mapSpeed;
+  return BASE_MOVE_POINTS + Math.min(6, bonusMove) + skillMove;
+}
+
 export function endExpeditionTurn(expedition) {
   if (expedition.hotseat && expedition.hotseatTurn === 'p1') {
     expedition.hotseatTurn = 'p2';
-    const maxMove = BASE_MOVE_POINTS + Math.min(6, expedition.bonusMovePerm || 0);
     const p2Squads = (expedition.squads || []).filter((s) => (s.owner || 'p1') === 'p2');
     for (const sq of p2Squads) {
+      const maxMove = BASE_MOVE_POINTS + Math.min(6, expedition.bonusMovePerm || 0) + getSquadGlobalBonuses(sq.heroes || []).mapSpeed;
       sq.maxMovePoints = maxMove;
       sq.movePoints = maxMove;
     }
@@ -724,18 +736,40 @@ export function endExpeditionTurn(expedition) {
     }
   }
 
-  const maxMove = BASE_MOVE_POINTS + Math.min(6, bonusMove);
-  expedition.localGold += income;
+  const allExpHeroes = getAllExpeditionHeroes(expedition);
+  const globalSum = getSquadGlobalBonuses(allExpHeroes);
+  income += globalSum.gold;
+  const woodIncome = globalSum.wood;
+  const metalIncome = globalSum.metal;
 
-  // Восстанавливаем очки хода и лечение ВСЕМ отрядам на карте!
+  expedition.localGold = (expedition.localGold || 0) + income;
+  expedition.wood = (expedition.wood || 0) + woodIncome;
+  expedition.metal = (expedition.metal || 0) + metalIncome;
+
+  const applyHeroTurnRegen = (h) => {
+    const stats = getHeroTotalStats(h);
+    const maxHp = Math.max(1, stats.hp);
+    const maxMp = Math.max(0, stats.mp);
+    const gb = getHeroGlobalSkillBonuses(h);
+    const castleHeal = healPct > 0 ? Math.round(maxHp * healPct) : 0;
+    const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + castleHeal);
+    const nextMp = Math.min(maxMp, getHeroCurrentMp(h, maxMp) + gb.mpRegen);
+    h.currentHp = nextHp;
+    h.currentHpRatio = nextHp / maxHp;
+    h.currentMp = nextMp;
+  };
+
+  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков ВСЕМ отрядам на карте!
   for (const sq of expedition.squads || []) {
-    sq.maxMovePoints = maxMove;
-    sq.movePoints = maxMove;
-    if (healPct > 0) {
-      for (const h of sq.heroes || []) {
-        h.currentHpRatio = Math.min(1, (h.currentHpRatio ?? 1) + healPct);
-      }
+    const sqMaxMove = BASE_MOVE_POINTS + Math.min(6, bonusMove) + getSquadGlobalBonuses(sq.heroes || []).mapSpeed;
+    sq.maxMovePoints = sqMaxMove;
+    sq.movePoints = sqMaxMove;
+    for (const h of sq.heroes || []) {
+      applyHeroTurnRegen(h);
     }
+  }
+  for (const c of castles) {
+    if (c.garrisonHero) applyHeroTurnRegen(c.garrisonHero);
   }
   if (expedition.hotseat) {
     const p1Squads = (expedition.squads || []).filter((s) => (s.owner || 'p1') === 'p1');
@@ -750,15 +784,19 @@ export function endExpeditionTurn(expedition) {
   }
   syncActiveSquadMirror(expedition);
 
+  const incomeParts = [];
+  if (income > 0) incomeParts.push(`+${income} зол.`);
+  if (woodIncome > 0) incomeParts.push(`+${woodIncome} дер.`);
+  if (metalIncome > 0) incomeParts.push(`+${metalIncome} мет.`);
   const weekNote = newWeek ? ' Новая неделя — прирост существ в жилищах!' : '';
   const msg = expedition.hotseat
     ? `Нед. ${date.week}, День ${date.day}. Ход Игрока 1.${weekNote}`
-    : income > 0
-      ? `Нед. ${date.week}, День ${date.day}. Доход: +${income} зол. карты.${weekNote}`
+    : incomeParts.length > 0
+      ? `Нед. ${date.week}, День ${date.day}. Доход: ${incomeParts.join(', ')}.${weekNote}`
       : `Нед. ${date.week}, День ${date.day}. Очки хода всех отрядов восстановлены.${weekNote}`;
   expedition.log.unshift(msg);
   if (expedition.log.length > 24) expedition.log.length = 24;
-  return { income, healPct, newWeek, date, hotseatNextPlayer: expedition.hotseat ? 'p1' : null };
+  return { income, woodIncome, metalIncome, healPct, newWeek, date, hotseatNextPlayer: expedition.hotseat ? 'p1' : null };
 }
 
 export function sellFieldItem(expedition, itemId) {

@@ -119,6 +119,7 @@ const app = {
     spells: true,
     auras: true,
     specs: true,
+    global: true,
   },
   tavernZoneModal: null, // 'table' | 'counter' | 'recruiter' | 'merchant' | 'board' | 'chest' | null
   hotseatDraft: null, // { kind: 'tournament' | 'raid', p1HeroIds: [], p2HeroIds: [] } | null
@@ -602,7 +603,10 @@ function resolveTileArrival(exp, step) {
   if (obj.type === OBJECT_TYPES.SHRINE && !obj.visited) {
     obj.visited = true;
     if (obj.effect === 'heal_full') {
-      for (const h of exp.heroes) h.currentHpRatio = 1;
+      for (const h of exp.heroes) {
+        h.currentHp = null;
+        h.currentHpRatio = 1;
+      }
       exp.log.unshift(`${obj.label}: здоровье всего отряда восстановлено!`);
       showToast(`${obj.label}: отряд полностью исцелён!`);
     } else if (obj.effect === 'buff_atk') {
@@ -1935,13 +1939,18 @@ const actions = {
   endMapTurn() {
     if (!app.expedition || app.mapTravel.active) return;
     sfx.click();
-    const { income, newWeek, date, hotseatNextPlayer } = endExpeditionTurn(app.expedition);
+    const { income, woodIncome, metalIncome, newWeek, date, hotseatNextPlayer } = endExpeditionTurn(app.expedition);
+    const incParts = [];
+    if (income > 0) incParts.push(`+${income} зол.`);
+    if (woodIncome > 0) incParts.push(`+${woodIncome} дер.`);
+    if (metalIncome > 0) incParts.push(`+${metalIncome} мет.`);
+    const incText = incParts.join(', ');
     if (hotseatNextPlayer) {
       showToast(`Неделя ${date.week}, День ${date.day} — Ход ${hotseatNextPlayer === 'p2' ? 'Игрока 2' : 'Игрока 1'}.`);
     } else if (newWeek) {
-      showToast(`Неделя ${date.week}, День ${date.day}: прирост существ в жилищах!${income > 0 ? ` (+${income} зол.)` : ''}`);
-    } else if (income > 0) {
-      showToast(`День ${date.day}. Доход с замков и шахт: +${income} зол. карты.`);
+      showToast(`Неделя ${date.week}, День ${date.day}: прирост существ в жилищах!${incText ? ` (${incText})` : ''}`);
+    } else if (incText) {
+      showToast(`День ${date.day}. Доход: ${incText}.`);
     }
     render();
   },
@@ -2057,6 +2066,15 @@ const actions = {
     if (!res.ok) {
       showToast(res.reason);
       return;
+    }
+    if (branchId === 'global:map_speed') {
+      for (const sq of app.expedition.squads || []) {
+        if ((sq.heroes || []).some((h) => h.id === heroId)) {
+          sq.maxMovePoints += 2;
+          sq.movePoints += 2;
+        }
+      }
+      syncActiveSquadMirror(app.expedition);
     }
     sfx.buff();
     render();
@@ -2230,7 +2248,7 @@ const actions = {
         armor: { id: null, armorType: 'heavy' },
         helmet: { id: null, helmetType: null },
         boots: { id: null, bootsType: null },
-        mount: { id: null, mountType: null },
+        gloves: { id: null, glovesType: null },
       };
       srcHero[key] = empties[key] || null;
     } else {
@@ -2345,8 +2363,10 @@ const actions = {
 
       // Ставим предмет напрямую, сохранив визуальные типы по умолчанию
       if (targetKey === 'mainHand') {
-        dstHero.mainHand = { ...item, weaponType: item.weaponType || 'sword' };
-        if (isTwoHandedWeapon(item.weaponType)) dstHero.offHand = { id: null, itemType: null };
+        const isMt = Boolean(item.isMount || item.slot === 'mount' || ['horse', 'wolf', 'bear'].includes(item.weaponType));
+        const wt = isMt ? (item.weaponType || item.mountType || 'horse') : (item.weaponType || 'sword');
+        dstHero.mainHand = { ...item, slot: 'weapon', weaponType: wt, ...(isMt ? { isMount: true } : {}) };
+        if (isTwoHandedWeapon(wt)) dstHero.offHand = { id: null, itemType: null };
       } else if (targetKey === 'offHand') {
         dstHero.offHand = { ...item, itemType: item.itemType || 'shield' };
       } else if (targetKey === 'armor') {
@@ -2355,8 +2375,8 @@ const actions = {
         dstHero.helmet = { ...item, helmetType: item.helmetType || 'knight_helm' };
       } else if (targetKey === 'boots') {
         dstHero.boots = { ...item, bootsType: item.bootsType || 'leather_boots' };
-      } else if (targetKey === 'mount') {
-        dstHero.mount = { ...item, mountType: item.mountType || 'horse' };
+      } else if (targetKey === 'gloves') {
+        dstHero.gloves = { ...item, glovesType: item.glovesType || 'leather_gloves' };
       }
 
       if (prevReal) {
@@ -2426,7 +2446,7 @@ const actions = {
         realHero.armor = clone(expHero.armor);
         realHero.helmet = clone(expHero.helmet);
         realHero.boots = clone(expHero.boots);
-        realHero.mount = clone(expHero.mount);
+        realHero.gloves = clone(expHero.gloves);
         realHero.belt = clone(expHero.belt);
         realHero.backpack = clone(expHero.backpack);
         if (Array.isArray(expHero.quickSpells)) {
@@ -2437,7 +2457,7 @@ const actions = {
 
     const carriedItems = [];
     for (const h of allExpeditionHeroes) {
-      for (const slot of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'mount']) {
+      for (const slot of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'gloves']) {
         if (h[slot]) carriedItems.push({ ...clone(h[slot]), ownerName: h.name });
       }
       for (const it of h.belt || []) {

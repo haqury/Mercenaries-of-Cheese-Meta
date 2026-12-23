@@ -105,7 +105,7 @@ export class Canvas2DUnitVisualAdapter extends UnitVisualAdapter {
       unit.helmet?.helmetType || '',
       unit.mainHand?.weaponType || '',
       unit.offHand?.itemType || '',
-      unit.mount?.mountType || '',
+      unit.mainHand?.mountType || (['horse', 'wolf', 'bear'].includes(unit.mainHand?.weaponType) ? unit.mainHand.weaponType : ''),
     ].join('|');
 
     const prev = this.equipmentState.get(unit.id);

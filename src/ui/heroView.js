@@ -21,6 +21,8 @@ import {
   AURA_CATALOG,
   AURA_IDS,
   COMBAT_SKILL_CATALOG,
+  GLOBAL_SKILL_CATALOG,
+  GLOBAL_SKILL_IDS,
   MELEE_DEBUFF_MODES,
   RANGED_MODES,
   SPELL_CATALOG,
@@ -36,8 +38,9 @@ import {
 import {
   ARMOR_LABELS,
   BOOTS_LABELS,
+  GLOVES_LABELS,
   HELMET_LABELS,
-  MOUNT_LABELS,
+  MOUNT_TYPES,
   OFFHAND_LABELS,
   WEAPON_LABELS,
   isEquippedRealItem,
@@ -51,6 +54,7 @@ import {
   renderArmorIconSvg,
   renderBootsIconSvg,
   renderConsumableIconSvg,
+  renderGlovesIconSvg,
   renderHelmetIconSvg,
   renderItemIconSvg,
   renderMountIconSvg,
@@ -65,7 +69,7 @@ export const DOLL_SLOTS = [
   { key: 'boots', side: 'left', label: 'Обувь' },
   { key: 'mainHand', side: 'right', label: 'Правая рука' },
   { key: 'offHand', side: 'right', label: 'Левая рука' },
-  { key: 'mount', side: 'right', label: 'Маунт' },
+  { key: 'gloves', side: 'right', label: 'Перчатки' },
 ];
 
 export function describeSlotValue(hero, slotKey) {
@@ -77,14 +81,15 @@ export function describeSlotValue(hero, slotKey) {
   if (slotKey === 'mainHand') {
     const wt = obj?.weaponType || '';
     const real = isEquippedRealItem(obj);
+    const isMt = MOUNT_TYPES.includes(wt) || Boolean(obj?.isMount);
     return {
       name: real ? obj.name : wt ? WEAPON_LABELS[wt] || wt : 'Пусто',
-      icon: renderWeaponIconSvg(wt),
+      icon: isMt ? renderMountIconSvg(wt) : renderWeaponIconSvg(wt),
       locked: false,
       filled: Boolean(wt || real),
       real,
       rarity: obj?.rarity || '',
-      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : wt ? `${WEAPON_LABELS[wt]} — кликните, чтобы снять` : 'Пустой слот оружия',
+      title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : wt ? `${WEAPON_LABELS[wt]} — кликните, чтобы снять` : 'Пустой слот оружия (или маунта)',
     };
   }
   if (slotKey === 'offHand') {
@@ -139,16 +144,16 @@ export function describeSlotValue(hero, slotKey) {
       title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : bt ? `${BOOTS_LABELS[bt]} — кликните, чтобы снять` : 'Пустой слот обуви',
     };
   }
-  const mt = obj?.mountType || '';
+  const gt = obj?.glovesType || '';
   const real = isEquippedRealItem(obj);
   return {
-    name: real ? obj.name : mt ? MOUNT_LABELS[mt] || mt : 'Пеший',
-    icon: renderMountIconSvg(mt),
+    name: real ? obj.name : gt ? GLOVES_LABELS[gt] || gt : 'Пусто',
+    icon: renderGlovesIconSvg(gt),
     locked: false,
-    filled: Boolean(mt || real),
+    filled: Boolean(gt || real),
     real,
     rarity: obj?.rarity || '',
-    title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : mt ? `${MOUNT_LABELS[mt]} — кликните, чтобы снять` : 'Нет ездового животного',
+    title: real ? `${obj.name} (${formatItemStats(obj)}) — кликните, чтобы снять` : gt ? `${GLOVES_LABELS[gt]} — кликните, чтобы снять` : 'Пустой слот перчаток',
   };
 }
 
@@ -183,6 +188,7 @@ export function renderHeroView(container, app, actions) {
     spells: true,
     auras: true,
     specs: true,
+    global: true,
   };
 
   const showUnavailable = app.showUnavailableSkills !== false;
@@ -251,6 +257,7 @@ export function renderHeroView(container, app, actions) {
   const spellsRanksSum = Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
   const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
   const specsRanksSum = ALL_CREATURE_SPEC_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
+  const globalRanksSum = GLOBAL_SKILL_IDS.reduce((a, id) => a + Number(p.globalSkills?.[id] || 0), 0);
 
   const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
   const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
@@ -362,7 +369,22 @@ export function renderHeroView(container, app, actions) {
     });
   }).join('');
 
-  const anySkillsVisible = Boolean((meleeBody + rangedBody + spellsBody + aurasBody + specsBody).trim());
+  const globalBody = GLOBAL_SKILL_IDS.map((id) => {
+    const sk = GLOBAL_SKILL_CATALOG[id];
+    const lv = p.globalSkills?.[id] || 0;
+    const totalBonus = lv > 0 ? lv * sk.perRank : sk.perRank;
+    const bonusNote = lv > 0 ? `Сейчас: +${totalBonus}` : `На ур. 1: +${totalBonus}`;
+    return renderPerkRow({
+      branchId: `global:${id}`,
+      title: sk.name,
+      desc: `${sk.desc} · ${bonusNote}`,
+      rank: lv,
+      accentColor: sk.color,
+      tierRank: sk.tierRank || 1,
+    });
+  }).join('');
+
+  const anySkillsVisible = Boolean((meleeBody + rangedBody + spellsBody + aurasBody + specsBody + globalBody).trim());
 
   const progressionHtml = `
     <div class="prog-pools-bar tabular">
@@ -408,6 +430,7 @@ export function renderHeroView(container, app, actions) {
       ${renderSection('ranged', 'Дальний бой', `Уровней: ${rangedRanksSum}`, rangedBody)}
       ${renderSection('spells', 'Заклинания', `Уровней: ${spellsRanksSum}`, spellsBody)}
       ${renderSection('auras', 'Ауры', `Уровней: ${aurasRanksSum}`, aurasBody)}
+      ${renderSection('global', 'Глобальная карта', `Уровней: ${globalRanksSum}`, globalBody)}
       ${renderSection('specs', 'Специализация по существам', `Уровней: ${specsRanksSum}`, specsBody)}
       ${
         !showUnavailable && !anySkillsVisible
@@ -559,10 +582,9 @@ export function renderHeroView(container, app, actions) {
                   <div class="filter-row" style="flex-wrap:wrap;">
                     ${[
                       ['all', 'Всё'],
-                      ['weapon', 'Оружие'],
-                      ['armor', 'Броня и обувь'],
+                      ['weapon', 'Оружие и маунты'],
+                      ['armor', 'Броня и др.'],
                       ['consumable', 'Расходники'],
-                      ['mount', 'Маунты'],
                     ]
                       .map(
                         ([key, label]) =>

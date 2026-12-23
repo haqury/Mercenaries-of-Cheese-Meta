@@ -71,6 +71,23 @@ export function renderWeaponIconSvg(type) {
   }
 }
 
+export function renderGlovesIconSvg(glovesType) {
+  const color =
+    glovesType === 'iron_gauntlets'
+      ? '#8f9aa3'
+      : glovesType === 'ranger_gloves'
+        ? '#4f7a52'
+        : glovesType === 'mage_gloves'
+          ? '#5a78b8'
+          : glovesType === 'leather_gloves'
+            ? '#8f5a38'
+            : null;
+  if (!color) {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h8" stroke="#5e6861" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V6.5a1 1 0 0 1 2 0V10h1V5a1 1 0 0 1 2 0v5h1V5.5a1 1 0 0 1 2 0V10h1V7a1 1 0 0 1 2 0v7.5c0 2.8-2 5-4.8 5H10c-2.5 0-4.2-1.8-4.5-4.2L5 12a1 1 0 0 1 2-.5z" fill="${color}" stroke="#231c15" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.5 16h10.5" stroke="#e0bc68" stroke-width="1.1"/></svg>`;
+}
+
 export function renderMountIconSvg(mountType) {
   switch (mountType) {
     case 'horse':
@@ -96,11 +113,17 @@ export function renderConsumableIconSvg(item) {
 export function renderItemIconSvg(item) {
   if (!item) return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12h8" stroke="#5e6861" stroke-width="1.8" stroke-linecap="round"/></svg>`;
   if (item.slot === 'consumable') return renderConsumableIconSvg(item);
-  if (item.slot === 'weapon') return renderWeaponIconSvg(item.weaponType || 'sword');
+  if (item.slot === 'weapon') {
+    if (item.isMount || ['horse', 'wolf', 'bear'].includes(item.weaponType)) {
+      return renderMountIconSvg(item.weaponType || item.mountType || 'horse');
+    }
+    return renderWeaponIconSvg(item.weaponType || 'sword');
+  }
   if (item.slot === 'offhand') return renderWeaponIconSvg(item.itemType || 'shield');
   if (item.slot === 'armor') return renderArmorIconSvg(item.armorType || 'heavy');
   if (item.slot === 'helmet') return renderHelmetIconSvg(item.helmetType || 'knight_helm');
   if (item.slot === 'boots') return renderBootsIconSvg(item.bootsType || 'leather_boots');
+  if (item.slot === 'gloves') return renderGlovesIconSvg(item.glovesType || 'leather_gloves');
   if (item.slot === 'mount') return renderMountIconSvg(item.mountType || 'horse');
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 20,12 12,21 4,12" fill="#e0bc66" stroke="#3b2612" stroke-width="1.3"/></svg>`;
 }

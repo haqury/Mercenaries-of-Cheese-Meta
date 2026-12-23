@@ -35,7 +35,7 @@ export function createHero(roleId, options = {}) {
     armor: vis.armor,
     helmet: vis.helmet,
     boots: vis.boots,
-    mount: vis.mount,
+    gloves: vis.gloves,
     belt: Array(BELT_SIZE).fill(null),
     backpack: Array(BACKPACK_SIZE).fill(null),
     equipment: {

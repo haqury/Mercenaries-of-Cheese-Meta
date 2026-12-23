@@ -16,12 +16,13 @@ import {
 
 export const QUICK_SPELL_SLOTS = 6;
 
-export const WEAPON_TYPES = ['sword', 'axe', 'dagger', 'bow', 'staff'];
+export const MOUNT_TYPES = ['horse', 'wolf', 'bear'];
+export const WEAPON_TYPES = ['sword', 'axe', 'dagger', 'bow', 'staff', 'horse', 'wolf', 'bear'];
 export const OFFHAND_TYPES = ['shield', 'sword', 'axe', 'dagger', 'tome'];
 export const ARMOR_TYPES = ['heavy', 'light', 'robe'];
 export const HELMET_TYPES = ['knight_helm', 'ranger_hood', 'mage_circlet', 'iron_helm'];
 export const BOOTS_TYPES = ['leather_boots', 'scout_boots', 'plate_greaves', 'wind_boots'];
-export const MOUNT_TYPES = ['horse', 'wolf', 'bear'];
+export const GLOVES_TYPES = ['leather_gloves', 'iron_gauntlets', 'ranger_gloves', 'mage_gloves'];
 
 export const WEAPON_LABELS = {
   sword: 'Меч',
@@ -29,6 +30,9 @@ export const WEAPON_LABELS = {
   dagger: 'Кинжал',
   bow: 'Лук',
   staff: 'Посох',
+  horse: 'Конь',
+  wolf: 'Лютоволк',
+  bear: 'Медведь',
 };
 
 export const OFFHAND_LABELS = {
@@ -59,6 +63,13 @@ export const BOOTS_LABELS = {
   wind_boots: 'Ветра',
 };
 
+export const GLOVES_LABELS = {
+  leather_gloves: 'Кожаные',
+  iron_gauntlets: 'Латные',
+  ranger_gloves: 'Следопыта',
+  mage_gloves: 'Чародейские',
+};
+
 export const MOUNT_LABELS = {
   horse: 'Конь',
   wolf: 'Волк',
@@ -67,22 +78,29 @@ export const MOUNT_LABELS = {
 
 export const ARMOR_STAT_BONUSES = {
   heavy: { hp: 24, atk: 0, def: 6, ranged: 0, mag: 0, mp: 0, spd: 0 },
-  light: { hp: 10, atk: 2, def: 3, ranged: 2, mag: 0, mp: 0, spd: 1 },
+  light: { hp: 10, atk: 2, def: 3, ranged: 2, mag: 0, mp: 0, spd: 0 },
   robe: { hp: 4, atk: 0, def: 1, ranged: 0, mag: 5, mp: 14, spd: 0 },
 };
 
 export const HELMET_STAT_BONUSES = {
   knight_helm: { hp: 10, atk: 0, def: 4, ranged: 0, mag: 0, mp: 0, spd: 0 },
-  ranger_hood: { hp: 4, atk: 1, def: 1, ranged: 3, mag: 0, mp: 0, spd: 1 },
+  ranger_hood: { hp: 4, atk: 1, def: 1, ranged: 3, mag: 0, mp: 0, spd: 0 },
   mage_circlet: { hp: 2, atk: 0, def: 1, ranged: 0, mag: 4, mp: 12, spd: 0 },
   iron_helm: { hp: 8, atk: 2, def: 3, ranged: 0, mag: 0, mp: 0, spd: 0 },
 };
 
 export const BOOTS_STAT_BONUSES = {
-  leather_boots: { hp: 0, atk: 0, def: 1, ranged: 0, mag: 0, mp: 0, spd: 1, moveRange: 0 },
-  scout_boots: { hp: 0, atk: 0, def: 1, ranged: 1, mag: 0, mp: 0, spd: 2, moveRange: 1 },
+  leather_boots: { hp: 0, atk: 0, def: 1, ranged: 0, mag: 0, mp: 0, spd: 0, moveRange: 0 },
+  scout_boots: { hp: 0, atk: 0, def: 1, ranged: 1, mag: 0, mp: 0, spd: 0, moveRange: 1 },
   plate_greaves: { hp: 8, atk: 0, def: 3, ranged: 0, mag: 0, mp: 0, spd: 0, moveRange: 0 },
-  wind_boots: { hp: 0, atk: 0, def: 1, ranged: 0, mag: 1, mp: 6, spd: 3, moveRange: 1 },
+  wind_boots: { hp: 0, atk: 0, def: 1, ranged: 0, mag: 1, mp: 6, spd: 0, moveRange: 1 },
+};
+
+export const GLOVES_STAT_BONUSES = {
+  leather_gloves: { hp: 0, atk: 1, def: 1, ranged: 0, mag: 0, mp: 0, spd: 0 },
+  iron_gauntlets: { hp: 6, atk: 2, def: 2, ranged: 0, mag: 0, mp: 0, spd: 0 },
+  ranger_gloves: { hp: 0, atk: 1, def: 1, ranged: 2, mag: 0, mp: 0, spd: 0 },
+  mage_gloves: { hp: 0, atk: 0, def: 1, ranged: 0, mag: 2, mp: 8, spd: 0 },
 };
 
 export const MOUNT_STAT_BONUSES = {
@@ -103,6 +121,15 @@ export function isOneHandedWeapon(itemType) {
   return itemType === 'sword' || itemType === 'axe' || itemType === 'dagger';
 }
 
+export function isMountWeaponType(weaponType) {
+  return MOUNT_TYPES.includes(weaponType);
+}
+
+export function isMountItem(item) {
+  if (!item) return false;
+  return Boolean(item.isMount || item.slot === 'mount' || isMountWeaponType(item.weaponType) || MOUNT_TYPES.includes(item.mountType));
+}
+
 export function normalizeArmorType(raw, fallback = 'heavy') {
   if (ARMOR_TYPES.includes(raw)) return raw;
   if (raw === 'plate') return 'heavy';
@@ -119,7 +146,7 @@ export function getDefaultVisualLoadout(_role = null) {
     armor: { id: 'default_light', armorType: 'light' },
     helmet: { id: 'default_iron_helm', helmetType: 'iron_helm' },
     boots: { id: 'default_leather_boots', bootsType: 'leather_boots' },
-    mount: { id: null, mountType: null },
+    gloves: { id: null, glovesType: null },
   };
 }
 
@@ -186,14 +213,37 @@ export function normalizeHeroVisualEquipment(hero) {
     };
   }
 
-  if (!hero.mount || typeof hero.mount !== 'object') {
-    hero.mount = { ...def.mount };
+  // Миграция старого слота mount: маунты теперь являются оружием (mainHand)
+  if (hero.mount && typeof hero.mount === 'object' && hero.mount.mountType) {
+    const legacyMount = hero.mount;
+    const mt = MOUNT_TYPES.includes(legacyMount.mountType) ? legacyMount.mountType : 'horse';
+    if (legacyMount.name && legacyMount.stats) {
+      const migrated = {
+        ...legacyMount,
+        slot: 'weapon',
+        weaponType: mt,
+        isMount: true,
+      };
+      if (!isEquippedRealItem(hero.mainHand)) {
+        hero.mainHand = migrated;
+      } else if (Array.isArray(hero.backpack)) {
+        const emptyIdx = hero.backpack.findIndex((x) => !x);
+        if (emptyIdx !== -1) hero.backpack[emptyIdx] = migrated;
+      }
+    }
+    delete hero.mount;
+  } else if ('mount' in hero) {
+    delete hero.mount;
+  }
+
+  if (!hero.gloves || typeof hero.gloves !== 'object') {
+    hero.gloves = { ...def.gloves };
   } else {
-    const mt = MOUNT_TYPES.includes(hero.mount.mountType) ? hero.mount.mountType : null;
-    hero.mount = {
-      ...hero.mount,
-      id: mt ? hero.mount.id || `vis_mount_${mt}` : null,
-      mountType: mt,
+    const gt = GLOVES_TYPES.includes(hero.gloves.glovesType) ? hero.gloves.glovesType : null;
+    hero.gloves = {
+      ...hero.gloves,
+      id: gt ? hero.gloves.id || `vis_gloves_${gt}` : null,
+      glovesType: gt,
     };
   }
 
@@ -290,9 +340,9 @@ export function setHeroVisualSlot(hero, slot, rawValue) {
     return true;
   }
 
-  if (slot === 'mount') {
-    const mt = MOUNT_TYPES.includes(value) ? value : null;
-    hero.mount = { id: mt ? `vis_mount_${mt}` : null, mountType: mt };
+  if (slot === 'gloves') {
+    const gt = GLOVES_TYPES.includes(value) ? value : null;
+    hero.gloves = { id: gt ? `vis_gloves_${gt}` : null, glovesType: gt };
     return true;
   }
 
@@ -303,15 +353,19 @@ export function getHeroVisualStatBonus(hero) {
   const bonus = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0, healBonus: 0, moveRange: 0 };
   if (!hero) return bonus;
 
-  const applyBonus = (src) => {
+  const applyBonus = (src, allowSpd) => {
     if (!src) return;
-    for (const k of Object.keys(bonus)) bonus[k] += Number(src[k] || 0);
+    for (const k of Object.keys(bonus)) {
+      if (k === 'spd' && !allowSpd) continue;
+      bonus[k] += Number(src[k] || 0);
+    }
   };
 
-  // Внешка персонажа чисто визуальна — статы дают ТОЛЬКО реальные предметы со свойствами stats
-  for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'mount']) {
+  // Внешка персонажа чисто визуальна — статы дают ТОЛЬКО реальные предметы со свойствами stats.
+  // Скорость в тактическом бою (spd) могут повышать ТОЛЬКО маунты (оружие-маунт).
+  for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'gloves']) {
     const slotObj = hero[slotKey];
-    if (slotObj && slotObj.name && slotObj.stats) applyBonus(slotObj.stats);
+    if (slotObj && slotObj.name && slotObj.stats) applyBonus(slotObj.stats, isMountItem(slotObj));
   }
 
   return bonus;
@@ -390,11 +444,40 @@ export function migrateSaveState(save) {
     save.shopStock = [];
   }
 
+  const convertLegacyItem = (item) => {
+    if (!item || typeof item !== 'object') return item;
+    if (item.slot === 'mount') {
+      const mt = MOUNT_TYPES.includes(item.mountType) ? item.mountType : 'horse';
+      return { ...item, slot: 'weapon', weaponType: mt, isMount: true };
+    }
+    if (!isMountItem(item) && item.stats && item.stats.spd) {
+      const cleanedStats = { ...item.stats };
+      delete cleanedStats.spd;
+      return { ...item, stats: cleanedStats };
+    }
+    return item;
+  };
+
+  if (Array.isArray(save.inventory)) {
+    save.inventory = save.inventory.map(convertLegacyItem);
+  }
+  if (Array.isArray(save.shopStock)) {
+    save.shopStock = save.shopStock.map(convertLegacyItem);
+  }
+
   if (Array.isArray(save.heroes)) {
     for (const h of save.heroes) {
       normalizeHeroPerks(h);
       normalizeHeroVisualEquipment(h);
       normalizeHeroProgressionAndStorage(h);
+      if (Array.isArray(h.backpack)) {
+        h.backpack = h.backpack.map(convertLegacyItem);
+      }
+      for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'gloves']) {
+        if (h[slotKey] && h[slotKey].name && h[slotKey].stats) {
+          h[slotKey] = convertLegacyItem(h[slotKey]);
+        }
+      }
     }
   }
 
@@ -438,12 +521,12 @@ export function updateHeroPerkOption(hero, branchId, field, value) {
  */
 export function resolveDollSlotForItem(item) {
   if (!item) return null;
-  if (item.slot === 'weapon') return 'mainHand';
+  if (item.slot === 'weapon' || item.slot === 'mount') return 'mainHand';
   if (item.slot === 'offhand') return 'offHand';
   if (item.slot === 'armor') return 'armor';
   if (item.slot === 'helmet') return 'helmet';
   if (item.slot === 'boots') return 'boots';
-  if (item.slot === 'mount') return 'mount';
+  if (item.slot === 'gloves') return 'gloves';
   return null;
 }
 
@@ -490,8 +573,9 @@ export function equipItemOnDoll(save, hero, item) {
   }
 
   if (slotKey === 'mainHand') {
-    const wt = item.weaponType || 'sword';
-    hero.mainHand = { ...item, weaponType: wt };
+    const isMt = isMountItem(item);
+    const wt = isMt ? (MOUNT_TYPES.includes(item.weaponType) ? item.weaponType : item.mountType || 'horse') : (item.weaponType || 'sword');
+    hero.mainHand = { ...item, slot: 'weapon', weaponType: wt, ...(isMt ? { isMount: true } : {}) };
     if (isTwoHandedWeapon(wt) && isEquippedRealItem(hero.offHand)) {
       storeItemInBackpackOrChest(save, hero, hero.offHand);
       hero.offHand = { id: null, itemType: null };
@@ -508,8 +592,8 @@ export function equipItemOnDoll(save, hero, item) {
     hero.helmet = { ...item, helmetType: item.helmetType || 'knight_helm' };
   } else if (slotKey === 'boots') {
     hero.boots = { ...item, bootsType: item.bootsType || 'leather_boots' };
-  } else if (slotKey === 'mount') {
-    hero.mount = { ...item, mountType: item.mountType || 'horse' };
+  } else if (slotKey === 'gloves') {
+    hero.gloves = { ...item, glovesType: item.glovesType || 'leather_gloves' };
   }
 
   return { ok: true, slotKey };
@@ -526,7 +610,7 @@ export function unequipDollSlot(save, hero, slotKey) {
     armor: { id: null, armorType: getDefaultVisualLoadout().armor.armorType },
     helmet: { id: null, helmetType: null },
     boots: { id: null, bootsType: null },
-    mount: { id: null, mountType: null },
+    gloves: { id: null, glovesType: null },
   };
   if (!(slotKey in emptyResult)) return { ok: false, reason: 'Неизвестный слот.' };
 
@@ -537,7 +621,7 @@ export function unequipDollSlot(save, hero, slotKey) {
     current?.itemType ||
     current?.helmetType ||
     current?.bootsType ||
-    current?.mountType;
+    current?.glovesType;
   if (!hasAny) return { ok: false, reason: 'Слот уже пуст.' };
 
   let placed = null;
