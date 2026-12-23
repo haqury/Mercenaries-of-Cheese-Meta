@@ -7,6 +7,119 @@ export const MAP_SIZES = {
 export const MAP_SIZE_IDS = Object.keys(MAP_SIZES);
 export const DEFAULT_MAP_SIZE_ID = 'M';
 
+export const EXPEDITION_DIFFICULTIES = {
+  1: {
+    id: 1,
+    name: 'Пешка',
+    label: 'Легко',
+    color: '#7ee39b',
+    enemyPowerMult: 0.58,
+    castleMult: 0.42,
+    goldRewardMult: 0.8,
+    lootLevelBonus: 0,
+    startGold: 240,
+    startWood: 6,
+    startMetal: 4,
+    startSulfur: 2,
+    startCrystals: 2,
+    startMercury: 2,
+    startGems: 2,
+    desc: 'Меньше врагов (58% численности) и запас ресурсов на старте.',
+  },
+  2: {
+    id: 2,
+    name: 'Оруженосец',
+    label: 'Спокойно',
+    color: '#a8e07c',
+    enemyPowerMult: 0.78,
+    castleMult: 0.49,
+    goldRewardMult: 0.9,
+    lootLevelBonus: 0,
+    startGold: 200,
+    startWood: 4,
+    startMetal: 2,
+    startSulfur: 1,
+    startCrystals: 1,
+    startMercury: 1,
+    startGems: 1,
+    desc: 'Мягкая разминка и комфортный захват первого замка.',
+  },
+  3: {
+    id: 3,
+    name: 'Рыцарь',
+    label: 'Обычная',
+    color: '#f2ca6b',
+    enemyPowerMult: 1.0,
+    castleMult: 0.56,
+    goldRewardMult: 1.0,
+    lootLevelBonus: 0,
+    startGold: 160,
+    startWood: 2,
+    startMetal: 1,
+    startSulfur: 1,
+    startCrystals: 1,
+    startMercury: 0,
+    startGems: 0,
+    desc: 'Базовый баланс вылазки (текущие настройки по умолчанию).',
+  },
+  4: {
+    id: 4,
+    name: 'Барон',
+    label: 'Сложно',
+    color: '#f5a653',
+    enemyPowerMult: 1.25,
+    castleMult: 0.7,
+    goldRewardMult: 1.2,
+    lootLevelBonus: 1,
+    startGold: 130,
+    startWood: 0,
+    startMetal: 0,
+    startSulfur: 0,
+    startCrystals: 0,
+    startMercury: 0,
+    startGems: 0,
+    desc: 'Больше врагов (125% численности), выше награда золотом и уровнем добычи.',
+  },
+  5: {
+    id: 5,
+    name: 'Полководец',
+    label: 'Тяжело',
+    color: '#f0785d',
+    enemyPowerMult: 1.55,
+    castleMult: 0.86,
+    goldRewardMult: 1.45,
+    lootLevelBonus: 1,
+    startGold: 110,
+    startWood: 0,
+    startMetal: 0,
+    startSulfur: 0,
+    startCrystals: 0,
+    startMercury: 0,
+    startGems: 0,
+    desc: 'Опасные гарнизоны, серьёзная награда за риск.',
+  },
+  6: {
+    id: 6,
+    name: 'Безумие',
+    label: 'Кошмар',
+    color: '#e05272',
+    enemyPowerMult: 1.9,
+    castleMult: 1.05,
+    goldRewardMult: 1.75,
+    lootLevelBonus: 2,
+    startGold: 90,
+    startWood: 0,
+    startMetal: 0,
+    startSulfur: 0,
+    startCrystals: 0,
+    startMercury: 0,
+    startGems: 0,
+    desc: 'Максимальное испытание, +2 к уровню добычи и +75% золота.',
+  },
+};
+export const EXPEDITION_DIFFICULTY_IDS = [1, 2, 3, 4, 5, 6];
+export const DEFAULT_EXPEDITION_DIFFICULTY = 3;
+
 export const MAP_COLS = MAP_SIZES.M.cols;
 export const MAP_ROWS = MAP_SIZES.M.rows;
 
@@ -463,6 +576,179 @@ export const SUPPORT_UNIT_TYPES = {
     auraAtkPct: 0.2,
     auraDefPct: 0.18,
   },
+  // === Некрополис / Замок нежити (8 рангов существ) ===
+  ud_skeleton: {
+    id: 'ud_skeleton',
+    faction: 'undead',
+    name: 'Скелет-воин',
+    short: 'СКВ',
+    role: 'Костяная пехота',
+    tier: 1,
+    cost: 32,
+    color: '#c9c5b2',
+    hp: 24,
+    atk: 6,
+    def: 5,
+    spd: 9,
+    range: 1,
+    moveRange: 4,
+    skillType: 'power_strike',
+    skillName: 'Костяной удар',
+    skillDesc: 'Резкий выпад ржавым клинком (125% урона).',
+    skillMult: 1.25,
+  },
+  ud_zombie: {
+    id: 'ud_zombie',
+    faction: 'undead',
+    name: 'Зомби',
+    short: 'ЗМБ',
+    role: 'Стойкий мертвец',
+    tier: 2,
+    cost: 62,
+    color: '#7da176',
+    hp: 58,
+    atk: 9,
+    def: 9,
+    spd: 7,
+    range: 1,
+    moveRange: 3,
+    skillType: 'debuff_enemy',
+    skillName: 'Трупная чума',
+    skillDesc: 'Снижает защиту цели на 15% и скорость на 1 на 2 хода.',
+    debuffDefPct: 0.15,
+    debuffSpdFlat: 1,
+    debuffTurns: 2,
+  },
+  ud_wraith: {
+    id: 'ud_wraith',
+    faction: 'undead',
+    name: 'Призрак',
+    short: 'ПРЗ',
+    role: 'Быстрый дух ночи',
+    tier: 3,
+    cost: 130,
+    color: '#6ad9cf',
+    hp: 74,
+    atk: 15,
+    def: 12,
+    spd: 13,
+    range: 1,
+    moveRange: 6,
+    skillType: 'debuff_enemy',
+    skillName: 'Касание стужи',
+    skillDesc: 'Леденит врага: -18% атаки и -2 скорости на 2 хода.',
+    debuffAtkPct: 0.18,
+    debuffSpdFlat: 2,
+    debuffTurns: 2,
+  },
+  ud_vampire: {
+    id: 'ud_vampire',
+    faction: 'undead',
+    name: 'Вампир-лорд',
+    short: 'ВМП',
+    role: 'Ночной хищник',
+    tier: 4,
+    cost: 195,
+    color: '#cf5a6a',
+    hp: 112,
+    atk: 22,
+    def: 17,
+    spd: 12,
+    range: 1,
+    moveRange: 6,
+    skillType: 'power_strike',
+    skillName: 'Багровый бросок',
+    skillDesc: 'Хищный удар в ближнем бою (135% урона).',
+    skillMult: 1.35,
+  },
+  ud_lich: {
+    id: 'ud_lich',
+    faction: 'undead',
+    name: 'Лич',
+    short: 'ЛИЧ',
+    role: 'Дальний некромант',
+    tier: 5,
+    cost: 270,
+    color: '#9b7be6',
+    hp: 94,
+    atk: 20,
+    def: 14,
+    mag: 18,
+    spd: 11,
+    range: 5,
+    moveRange: 4,
+    skillType: 'debuff_enemy',
+    skillName: 'Облако тлена',
+    skillDesc: 'Ослабляет цель: -20% защиты и -15% атаки на 2 хода.',
+    debuffDefPct: 0.2,
+    debuffAtkPct: 0.15,
+    debuffTurns: 2,
+  },
+  ud_dread_knight: {
+    id: 'ud_dread_knight',
+    faction: 'undead',
+    name: 'Рыцарь смерти',
+    short: 'РСМ',
+    role: 'Тёмный всадник',
+    tier: 6,
+    cost: 390,
+    color: '#6b7fa3',
+    hp: 192,
+    atk: 29,
+    def: 26,
+    spd: 12,
+    range: 1,
+    moveRange: 6,
+    skillType: 'power_strike',
+    skillName: 'Удар проклятия',
+    skillDesc: 'Сокрушительный натиск (145% урона).',
+    skillMult: 1.45,
+  },
+  ud_bone_dragon: {
+    id: 'ud_bone_dragon',
+    faction: 'undead',
+    name: 'Костяной дракон',
+    short: 'КДР',
+    role: 'Ужас некрополя',
+    tier: 7,
+    cost: 630,
+    color: '#a3d9c9',
+    hp: 285,
+    atk: 43,
+    def: 35,
+    spd: 14,
+    range: 1,
+    moveRange: 7,
+    skillType: 'debuff_enemy',
+    skillName: 'Дыхание страха',
+    skillDesc: 'Сковывает ужасом: -25% атаки и -20% защиты на 2 хода.',
+    debuffAtkPct: 0.25,
+    debuffDefPct: 0.2,
+    debuffTurns: 2,
+  },
+  ud_reaper: {
+    id: 'ud_reaper',
+    faction: 'undead',
+    name: 'Архилич-жнец',
+    short: 'АРЖ',
+    role: 'Верховный жнец смерти',
+    tier: 8,
+    cost: 990,
+    color: '#7bf0d5',
+    hp: 410,
+    atk: 55,
+    def: 45,
+    mag: 30,
+    spd: 15,
+    range: 4,
+    moveRange: 7,
+    skillType: 'passive_aura',
+    skillName: 'Аура вечной ночи',
+    skillDesc: 'Пассивная аура (R2): +22% атаки и +16% защиты всем союзникам рядом.',
+    auraRadius: 2,
+    auraAtkPct: 0.22,
+    auraDefPct: 0.16,
+  },
 };
 
 export const SUPPORT_TYPE_IDS = ['banner_guard', 'hex_acolyte', 'archer_servant', 'iron_squire', 'war_bard'];
@@ -476,16 +762,220 @@ export const HUMAN_CASTLE_UNIT_IDS = [
   'archangel',
   'seraph',
 ];
-export const HUMAN_CASTLE_DWELLINGS = {
-  militia: { tier: 1, name: 'Казармы ополчения', weeklyGrowth: 6, buildCost: { gold: 80, wood: 0, metal: 0 } },
-  archer_servant: { tier: 2, name: 'Стрельбище', weeklyGrowth: 4, buildCost: { gold: 140, wood: 3, metal: 0 } },
-  royal_griffin: { tier: 3, name: 'Башня грифонов', weeklyGrowth: 3, buildCost: { gold: 220, wood: 4, metal: 2 } },
-  swordsman: { tier: 4, name: 'Орденский зал', weeklyGrowth: 2, buildCost: { gold: 320, wood: 5, metal: 4 } },
-  chaplain: { tier: 5, name: 'Монастырь', weeklyGrowth: 2, buildCost: { gold: 440, wood: 6, metal: 5 } },
-  paladin: { tier: 6, name: 'Конюшни ордена', weeklyGrowth: 2, buildCost: { gold: 620, wood: 8, metal: 7 } },
-  archangel: { tier: 7, name: 'Небесный портал', weeklyGrowth: 1, buildCost: { gold: 900, wood: 10, metal: 10 } },
-  seraph: { tier: 8, name: 'Цитадель зари', weeklyGrowth: 1, buildCost: { gold: 1350, wood: 14, metal: 14 } },
+export const UNDEAD_CASTLE_UNIT_IDS = [
+  'ud_skeleton',
+  'ud_zombie',
+  'ud_wraith',
+  'ud_vampire',
+  'ud_lich',
+  'ud_dread_knight',
+  'ud_bone_dragon',
+  'ud_reaper',
+];
+export const CASTLE_FACTIONS = {
+  human: {
+    id: 'human',
+    name: 'Замок людей',
+    short: 'Люди',
+    color: '#e0b85a',
+    desc: 'Светлая цитадель, стойкая пехота, целители и ангелы.',
+    starterUnitId: 'militia',
+  },
+  undead: {
+    id: 'undead',
+    name: 'Некрополис',
+    short: 'Нежить',
+    color: '#6ad9cf',
+    desc: 'Тёмная твердыня нежити: скелеты, вампиры, личи и драконы.',
+    starterUnitId: 'ud_skeleton',
+  },
 };
+export const CASTLE_FACTION_IDS = ['human', 'undead'];
+export const DEFAULT_CASTLE_FACTION = 'human';
+export const EXPEDITION_RESOURCE_KEYS = ['gold', 'wood', 'metal', 'sulfur', 'crystals', 'mercury', 'gems'];
+
+export const RESOURCE_META = {
+  gold: { key: 'gold', name: 'Золото', short: 'Зол.', color: '#f2ca6b' },
+  wood: { key: 'wood', name: 'Дерево', short: 'Дер.', color: '#c49a6c' },
+  metal: { key: 'metal', name: 'Металл', short: 'Мет.', color: '#a5b6c9' },
+  sulfur: { key: 'sulfur', name: 'Сера', short: 'Сера', color: '#e6d34d' },
+  crystals: { key: 'crystals', name: 'Кристаллы', short: 'Крис.', color: '#e5749c' },
+  mercury: { key: 'mercury', name: 'Ртуть', short: 'Ртуть', color: '#9de0f0' },
+  gems: { key: 'gems', name: 'Самоцветы', short: 'Сам.', color: '#9b7ef5' },
+};
+
+export const TOWN_HALL_LEVELS = [
+  { level: 1, name: 'Сельская управа', goldIncome: 45, upgradeCost: null },
+  { level: 2, name: 'Ратуша', goldIncome: 100, upgradeCost: { gold: 120, wood: 2, metal: 2 } },
+  { level: 3, name: 'Магистрат', goldIncome: 200, upgradeCost: { gold: 240, wood: 4, metal: 4, sulfur: 1, crystals: 1 } },
+  { level: 4, name: 'Капитолий', goldIncome: 400, upgradeCost: { gold: 480, wood: 6, metal: 6, sulfur: 2, crystals: 2, mercury: 2, gems: 2 } },
+];
+
+export const MAGE_GUILD_LEVELS = [
+  { level: 0, name: 'Не построена', mpRegen: 0, upgradeCost: null },
+  { level: 1, name: 'Гильдия магов I', mpRegen: 10, upgradeCost: { gold: 120, wood: 2, metal: 2, mercury: 1, crystals: 1 } },
+  { level: 2, name: 'Гильдия магов II', mpRegen: 20, upgradeCost: { gold: 220, wood: 3, metal: 3, mercury: 2, crystals: 2, sulfur: 1, gems: 1 } },
+  { level: 3, name: 'Гильдия магов III', mpRegen: 30, upgradeCost: { gold: 340, wood: 4, metal: 4, mercury: 3, crystals: 3, sulfur: 2, gems: 2 } },
+  { level: 4, name: 'Гильдия магов IV', mpRegen: 40, upgradeCost: { gold: 480, wood: 5, metal: 5, mercury: 4, crystals: 4, sulfur: 3, gems: 3 } },
+  { level: 5, name: 'Гильдия магов V', mpRegen: 50, upgradeCost: { gold: 660, wood: 6, metal: 6, mercury: 5, crystals: 5, sulfur: 4, gems: 4 } },
+];
+
+export const MINE_RESOURCE_DEFS = [
+  { resource: 'gold', label: 'Золотой рудник', income: 45 },
+  { resource: 'wood', label: 'Лесопилка', income: 2 },
+  { resource: 'metal', label: 'Рудная шахта', income: 2 },
+  { resource: 'sulfur', label: 'Залежи серы', income: 1 },
+  { resource: 'crystals', label: 'Хрустальная пещера', income: 1 },
+  { resource: 'mercury', label: 'Лаборатория ртути', income: 1 },
+  { resource: 'gems', label: 'Копи самоцветов', income: 1 },
+];
+
+export const HUMAN_CASTLE_DWELLINGS = {
+  militia: {
+    tier: 1, name: 'Казармы ополчения', weeklyGrowth: 6, maxLevel: 3,
+    buildCost: { gold: 80, wood: 0, metal: 0 },
+    upgradeCosts: [
+      { gold: 110, wood: 2, metal: 1 },
+      { gold: 220, wood: 3, metal: 2, sulfur: 1 },
+    ],
+  },
+  archer_servant: {
+    tier: 2, name: 'Стрельбище', weeklyGrowth: 4, maxLevel: 3,
+    buildCost: { gold: 140, wood: 3, metal: 0 },
+    upgradeCosts: [
+      { gold: 180, wood: 4, metal: 1 },
+      { gold: 320, wood: 5, metal: 2, crystals: 1 },
+    ],
+  },
+  royal_griffin: {
+    tier: 3, name: 'Башня грифонов', weeklyGrowth: 3, maxLevel: 3,
+    buildCost: { gold: 220, wood: 4, metal: 2 },
+    upgradeCosts: [
+      { gold: 260, wood: 4, metal: 3, sulfur: 1 },
+      { gold: 420, wood: 6, metal: 4, sulfur: 2, gems: 1 },
+    ],
+  },
+  swordsman: {
+    tier: 4, name: 'Орденский зал', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 320, wood: 5, metal: 4 },
+    upgradeCosts: [
+      { gold: 360, wood: 5, metal: 5, mercury: 1 },
+      { gold: 560, wood: 6, metal: 6, mercury: 2, crystals: 1 },
+    ],
+  },
+  chaplain: {
+    tier: 5, name: 'Монастырь', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 440, wood: 6, metal: 5, mercury: 1, crystals: 1 },
+    upgradeCosts: [
+      { gold: 480, wood: 6, metal: 5, mercury: 2, crystals: 2 },
+      { gold: 720, wood: 8, metal: 6, mercury: 3, crystals: 3 },
+    ],
+  },
+  paladin: {
+    tier: 6, name: 'Конюшни ордена', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 620, wood: 8, metal: 7, sulfur: 2, gems: 1 },
+    upgradeCosts: [
+      { gold: 680, wood: 8, metal: 7, sulfur: 2, gems: 2 },
+      { gold: 980, wood: 10, metal: 9, sulfur: 3, gems: 3 },
+    ],
+  },
+  archangel: {
+    tier: 7, name: 'Небесный портал', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 900, wood: 10, metal: 10, crystals: 2, gems: 2, mercury: 2 },
+    upgradeCosts: [
+      { gold: 1020, wood: 10, metal: 10, crystals: 3, gems: 3, mercury: 2 },
+      { gold: 1450, wood: 12, metal: 12, crystals: 4, gems: 4, mercury: 4 },
+    ],
+  },
+  seraph: {
+    tier: 8, name: 'Цитадель зари', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 1350, wood: 14, metal: 14, sulfur: 3, crystals: 3, mercury: 3, gems: 3 },
+    upgradeCosts: [
+      { gold: 1550, wood: 14, metal: 14, sulfur: 4, crystals: 4, mercury: 4, gems: 4 },
+      { gold: 2100, wood: 18, metal: 18, sulfur: 6, crystals: 6, mercury: 6, gems: 6 },
+    ],
+  },
+};
+
+export const UNDEAD_CASTLE_DWELLINGS = {
+  ud_skeleton: {
+    tier: 1, name: 'Склеп костей', weeklyGrowth: 7, maxLevel: 3,
+    buildCost: { gold: 75, wood: 0, metal: 0 },
+    upgradeCosts: [
+      { gold: 105, wood: 2, metal: 1 },
+      { gold: 210, wood: 3, metal: 2, sulfur: 1 },
+    ],
+  },
+  ud_zombie: {
+    tier: 2, name: 'Чумное кладбище', weeklyGrowth: 4, maxLevel: 3,
+    buildCost: { gold: 145, wood: 3, metal: 0 },
+    upgradeCosts: [
+      { gold: 185, wood: 4, metal: 1 },
+      { gold: 320, wood: 5, metal: 2, sulfur: 1 },
+    ],
+  },
+  ud_wraith: {
+    tier: 3, name: 'Гробница теней', weeklyGrowth: 3, maxLevel: 3,
+    buildCost: { gold: 225, wood: 4, metal: 2 },
+    upgradeCosts: [
+      { gold: 265, wood: 4, metal: 3, mercury: 1 },
+      { gold: 430, wood: 6, metal: 4, mercury: 2, gems: 1 },
+    ],
+  },
+  ud_vampire: {
+    tier: 4, name: 'Багровый особняк', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 330, wood: 5, metal: 4 },
+    upgradeCosts: [
+      { gold: 370, wood: 5, metal: 5, crystals: 1 },
+      { gold: 580, wood: 6, metal: 6, crystals: 2, mercury: 1 },
+    ],
+  },
+  ud_lich: {
+    tier: 5, name: 'Мавзолей личей', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 450, wood: 6, metal: 5, sulfur: 1, mercury: 1 },
+    upgradeCosts: [
+      { gold: 490, wood: 6, metal: 5, sulfur: 2, mercury: 2 },
+      { gold: 740, wood: 8, metal: 6, sulfur: 3, mercury: 3 },
+    ],
+  },
+  ud_dread_knight: {
+    tier: 6, name: 'Зал погибели', weeklyGrowth: 2, maxLevel: 3,
+    buildCost: { gold: 630, wood: 8, metal: 7, sulfur: 2, crystals: 1 },
+    upgradeCosts: [
+      { gold: 690, wood: 8, metal: 7, sulfur: 2, crystals: 2 },
+      { gold: 990, wood: 10, metal: 9, sulfur: 3, crystals: 3 },
+    ],
+  },
+  ud_bone_dragon: {
+    tier: 7, name: 'Кладбище драконов', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 910, wood: 10, metal: 10, mercury: 2, gems: 2, sulfur: 2 },
+    upgradeCosts: [
+      { gold: 1030, wood: 10, metal: 10, mercury: 3, gems: 3, sulfur: 2 },
+      { gold: 1460, wood: 12, metal: 12, mercury: 4, gems: 4, sulfur: 4 },
+    ],
+  },
+  ud_reaper: {
+    tier: 8, name: 'Цикл вечной ночи', weeklyGrowth: 1, maxLevel: 3,
+    buildCost: { gold: 1360, wood: 14, metal: 14, sulfur: 3, crystals: 3, mercury: 3, gems: 3 },
+    upgradeCosts: [
+      { gold: 1560, wood: 14, metal: 14, sulfur: 4, crystals: 4, mercury: 4, gems: 4 },
+      { gold: 2120, wood: 18, metal: 18, sulfur: 6, crystals: 6, mercury: 6, gems: 6 },
+    ],
+  },
+};
+
+export function getCastleFactionMeta(faction = DEFAULT_CASTLE_FACTION) {
+  return CASTLE_FACTIONS[faction] || CASTLE_FACTIONS.human;
+}
+
+export function getCastleUnitIds(faction = DEFAULT_CASTLE_FACTION) {
+  return faction === 'undead' ? UNDEAD_CASTLE_UNIT_IDS : HUMAN_CASTLE_UNIT_IDS;
+}
+
+export function getCastleDwellingsDef(faction = DEFAULT_CASTLE_FACTION) {
+  return faction === 'undead' ? UNDEAD_CASTLE_DWELLINGS : HUMAN_CASTLE_DWELLINGS;
+}
+
 export const ALL_SUPPORT_TYPE_IDS = Object.keys(SUPPORT_UNIT_TYPES);
 
 export const HERO_STAT_PRESETS = [
@@ -596,6 +1086,7 @@ export const HERO_NAMES = {
 };
 
 export const CASTLE_NAMES = ['Кремень-град', 'Ясеневая башня', 'Воронье гнездо', 'Светлый дозор'];
+export const UNDEAD_CASTLE_NAMES = ['Чёрный погост', 'Пепельный шпиль', 'Костяной трон', 'Туманный склеп'];
 
 export const SHRINE_TYPES = [
   {
@@ -635,10 +1126,17 @@ export const DWELLING_DEFS = {
   militia: { label: 'Казармы ополчения', weeklyGrowth: 6, startStock: 5 },
   banner_guard: { label: 'Знаменный пост', weeklyGrowth: 2, startStock: 2 },
   archer_servant: { label: 'Стрельбище', weeklyGrowth: 3, startStock: 3 },
+  swordsman: { label: 'Орденский зал', weeklyGrowth: 3, startStock: 2 },
   iron_squire: { label: 'Застава стражи', weeklyGrowth: 2, startStock: 2 },
   hex_acolyte: { label: 'Келья волхвов', weeklyGrowth: 2, startStock: 2 },
   royal_griffin: { label: 'Башня грифонов', weeklyGrowth: 3, startStock: 2 },
+  ud_skeleton: { label: 'Склеп костей', weeklyGrowth: 7, startStock: 6 },
+  ud_zombie: { label: 'Чумное кладбище', weeklyGrowth: 4, startStock: 3 },
+  ud_wraith: { label: 'Гробница теней', weeklyGrowth: 3, startStock: 2 },
+  ud_vampire: { label: 'Багровый особняк', weeklyGrowth: 2, startStock: 2 },
 };
+
+export const RIVAL_FACTION_COLORS = ['#cf4a44', '#9b59d6', '#d98c2b', '#2ea399'];
 
 export function getStackSizeLabel(count) {
   const n = Math.max(0, Math.floor(Number(count || 0)));

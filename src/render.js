@@ -30,5 +30,16 @@ export {
   stepCombatAnimator,
 } from './combat.js';
 
-export { renderMapCanvas, computeMapMetrics, pixelToMapTile } from './render/mapRenderer.js';
+export {
+  renderMapCanvas,
+  renderMapMinimap,
+  createTerrainCanvas,
+  computeMapMetrics,
+  pixelToMapTile,
+} from './render/mapRenderer.js';
+export {
+  prebakeMapSprites,
+  loadOptionalMapSprites,
+  getMapSprite,
+} from './mapSprites.js';
 export { renderBattleCanvas, clearArenaCache } from './render/battleRenderer.js';

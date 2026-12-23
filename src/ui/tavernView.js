@@ -3,8 +3,11 @@ import {
   BASE_HIRE_PRICE,
   BASE_SLOT_PRICE,
   CREATURE_SPEC_CATALOG,
+  DEFAULT_EXPEDITION_DIFFICULTY,
   DEFAULT_MAP_SIZE_ID,
   ENEMY_TEMPLATES,
+  EXPEDITION_DIFFICULTIES,
+  EXPEDITION_DIFFICULTY_IDS,
   ITEM_SLOTS,
   MAP_SIZES,
   MAP_SIZE_IDS,
@@ -60,6 +63,10 @@ function renderZoneModalContent(zoneId, app) {
   if (zoneId === 'table') {
     const selectedSizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     const selectedSize = MAP_SIZES[selectedSizeId];
+    const selectedDiffId = EXPEDITION_DIFFICULTIES[app.selectedDifficulty]
+      ? Number(app.selectedDifficulty)
+      : DEFAULT_EXPEDITION_DIFFICULTY;
+    const selectedDiff = EXPEDITION_DIFFICULTIES[selectedDiffId];
     const goalCfg = app.expeditionGoal || {
       type: 'extract',
       rivalCount: 1,
@@ -105,6 +112,35 @@ function renderZoneModalContent(zoneId, app) {
           </div>
           <div class="muted" style="font-size:11px;">
             Замков: ${selectedSize.castles} · Шахт: ${selectedSize.mines} · Жилищ: ${selectedSize.dwellings} · Отрядов врагов: ${selectedSize.enemies}
+          </div>
+        </div>
+        <div class="map-size-picker">
+          <div class="map-size-label">
+            Сложность: <strong style="color:${selectedDiff.color};">${selectedDiff.id}/6 · ${esc(selectedDiff.name)} (${esc(selectedDiff.label)})</strong>
+          </div>
+          <div class="difficulty-grid">
+            ${EXPEDITION_DIFFICULTY_IDS.map((id) => {
+              const d = EXPEDITION_DIFFICULTIES[id];
+              const act = id === selectedDiffId;
+              return `
+                <button
+                  type="button"
+                  class="map-size-btn diff-btn ${act ? 'active' : ''}"
+                  data-exp-difficulty="${id}"
+                  style="${act ? `border-color:${d.color};background:rgba(255,255,255,0.08);` : ''}"
+                  title="${esc(d.desc)}"
+                >
+                  <strong style="color:${d.color};">${id}</strong>
+                  <span style="font-size:10px;">${esc(d.label)}</span>
+                  <small class="tabular">${Math.round(d.enemyPowerMult * 100)}%</small>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="muted" style="font-size:11px;">
+            Враги: <strong style="color:${selectedDiff.color};">${Math.round(selectedDiff.enemyPowerMult * 100)}%</strong> ·
+            Золото: <strong>${Math.round(selectedDiff.goldRewardMult * 100)}%</strong> ·
+            Старт: ${selectedDiff.startGold}з${selectedDiff.startWood > 0 ? ` ${selectedDiff.startWood}д` : ''}${selectedDiff.startMetal > 0 ? ` ${selectedDiff.startMetal}м` : ''}${selectedDiff.lootLevelBonus > 0 ? ` · Добыча +${selectedDiff.lootLevelBonus} ур.` : ''}
           </div>
         </div>
         <div class="map-size-picker">
@@ -175,7 +211,7 @@ function renderZoneModalContent(zoneId, app) {
         <div class="modal-actions">
           <button type="button" data-action="close-zone">Закрыть</button>
           <button type="button" class="btn-primary" data-action="start-expedition" ${canLaunch ? '' : 'disabled'}>
-            Начать вылазку · ${esc(selectedSize.id)} · ${esc(goalBtnText)}
+            Начать вылазку · ${esc(selectedSize.id)} · Сл. ${selectedDiff.id} · ${esc(goalBtnText)}
           </button>
         </div>
       `,
@@ -919,6 +955,9 @@ export function renderTavernView(container, app, actions) {
   container.querySelector('[data-action="start-expedition"]')?.addEventListener('click', () => actions.startExpedition());
   container.querySelectorAll('[data-map-size]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setMapSize(btn.getAttribute('data-map-size')));
+  });
+  container.querySelectorAll('[data-exp-difficulty]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setExpeditionDifficulty(btn.getAttribute('data-exp-difficulty')));
   });
   container.querySelectorAll('[data-exp-goal]').forEach((btn) => {
     btn.addEventListener('click', () => actions.setExpeditionGoalType(btn.getAttribute('data-exp-goal')));

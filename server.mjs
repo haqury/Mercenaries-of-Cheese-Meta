@@ -399,6 +399,28 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (cleanPath === '/api/map-sprites') {
+      if (AUTH_ENABLED && !isAuthenticated(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ files: [] }));
+        return;
+      }
+      const spritesDir = path.join(__dirname, 'assets', 'sprites', 'map');
+      let files = [];
+      try {
+        const entries = await fs.readdir(spritesDir, { withFileTypes: true });
+        files = entries
+          .filter((e) => e.isFile() && /\.(png|webp)$/i.test(e.name))
+          .map((e) => e.name)
+          .sort();
+      } catch {
+        files = [];
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ files }));
+      return;
+    }
+
     if (cleanPath === '/api/auth/login' && req.method === 'POST') {
       await handleLogin(req, res);
       return;
@@ -465,7 +487,7 @@ const server = http.createServer(async (req, res) => {
 
     res.writeHead(200, {
       'Content-Type': contentType,
-      'Cache-Control': AUTH_ENABLED ? 'private, no-cache' : 'no-cache',
+      'Cache-Control': AUTH_ENABLED ? 'private, no-store, max-age=0' : 'no-store, max-age=0',
     });
     res.end(data);
   } catch (err) {

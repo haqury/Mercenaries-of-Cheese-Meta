@@ -72,15 +72,18 @@ function getBranchSummary(perks, branchId, hero = null) {
     const bonus = hero ? getHeroSpecBonus(hero, uid) : null;
     const rankNum = meta?.tierRank || meta?.creatureLevel || 1;
     const minLvNote = (meta?.requiredHeroLevel || 1) > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
+    const lvEff = Math.max(1, r || 1);
+    const hLv = Math.max(1, hero?.level || 1);
+    const hpBonus = bonus && r > 0 ? bonus.hpFlat : lvEff * 2 * rankNum;
+    const outPctVal = bonus && r > 0 ? bonus.dmgOutPct * 100 : lvEff * (1.5 + hLv * 0.25) * rankNum;
+    const outPctStr = Number(outPctVal.toFixed(1));
     if (meta?.kind === 'wandering') {
-      const outPct = bonus && r > 0 ? Math.round(bonus.dmgOutPct * 100) : 6 + Math.max(1, hero?.level || 1);
-      const inPct = bonus && r > 0 ? Math.round(bonus.dmgInReducePct * 100) : Math.round(4 + Math.max(1, hero?.level || 1) * 0.8);
-      return `Бродячее (ранг ${rankNum}, ${minLvNote}) · +${outPct}% урон / -${inPct}% получ. (макс. в отряде)`;
+      return `Бродячее (ранг ${rankNum}, ${minLvNote}) · +${outPctStr}% урон · +${hpBonus} HP (×ранг, макс. в отряде)`;
     }
     const statPct = bonus && r > 0 ? Math.round(bonus.statPct * 100) : 0;
     return r > 0
-      ? `Ранг ${rankNum} (${minLvNote}) · +${statPct}% статов (${meta?.name || ''}), +2%/ур. героя (не стак., макс. в отряде)`
-      : `Ранг ${rankNum} (${minLvNote}) · +6% +2%/ур. героя к статам вида (не стак., макс. в отряде)`;
+      ? `Ранг ${rankNum} (${minLvNote}) · +${statPct}% статов · +${hpBonus} HP (${meta?.name || ''}, макс. в отряде)`
+      : `Ранг ${rankNum} (${minLvNote}) · +6% +2%/ур. героя, +${2 * rankNum} HP/ур. (макс. в отряде)`;
   }
   return '';
 }

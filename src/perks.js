@@ -103,6 +103,42 @@ export const COMBAT_SKILL_CATALOG = {
     tierRank: 1,
     requiredLevel: 1,
   },
+  retaliation: {
+    id: 'retaliation',
+    group: 'melee',
+    name: 'Контрудар',
+    short: 'Контрудар',
+    desc: '+1 ответный контрудар в ближнем бою за раунд (прибавляет число ответов, не число ударов за один ответ).',
+    passive: true,
+    color: '#e5b869',
+    tierRank: 1,
+    requiredLevel: 1,
+    cost: 1,
+  },
+  attack_speed: {
+    id: 'attack_speed',
+    group: 'melee',
+    name: 'Скорость атаки',
+    short: 'Скор. атаки',
+    desc: 'Навык 4 ранга: +1 удар за каждую атаку героя (стоимость: 4 очка).',
+    passive: true,
+    color: '#f08a4b',
+    tierRank: 4,
+    requiredLevel: 30,
+    cost: 4,
+  },
+  counter_frequency: {
+    id: 'counter_frequency',
+    group: 'melee',
+    name: 'Частота атак',
+    short: 'Частота атак',
+    desc: 'Навык 4 ранга: +1 удар в каждом контрударе героя (стоимость: 4 очка).',
+    passive: true,
+    color: '#d96be0',
+    tierRank: 4,
+    requiredLevel: 30,
+    cost: 4,
+  },
 };
 export const COMBAT_SKILL_IDS = Object.keys(COMBAT_SKILL_CATALOG);
 
@@ -279,12 +315,14 @@ export function createDefaultPerks() {
   for (const id of AURA_IDS) auras[id] = 0;
   const globalSkills = {};
   for (const id of GLOBAL_SKILL_IDS) globalSkills[id] = 0;
+  const combatSkills = {};
+  for (const id of COMBAT_SKILL_IDS) combatSkills[id] = 0;
 
   return {
     standard: 0,
     meleeSkills: { armor_crack: 0, weakness: 0, slow: 0 },
     rangedSkills,
-    combatSkills: { taunt_strike: 0, aimed_shot: 0 },
+    combatSkills,
     spells: { fireball: 0, healing_light: 0, war_cry: 0, weakness_curse: 0, banner_power: 0 },
     auras,
     creatureSpecs,
@@ -408,10 +446,10 @@ export function normalizeHeroPerks(hero) {
     }
   }
 
-  const combatSkills = {
-    taunt_strike: Math.max(0, Number(cur.combatSkills?.taunt_strike || 0)),
-    aimed_shot: Math.max(0, Number(cur.combatSkills?.aimed_shot || 0)),
-  };
+  const combatSkills = {};
+  for (const id of COMBAT_SKILL_IDS) {
+    combatSkills[id] = Math.max(0, Math.floor(Number(cur.combatSkills?.[id] || 0)));
+  }
 
   const spells = {
     fireball: Math.max(0, Number(cur.spells?.fireball || 0)),
@@ -512,10 +550,15 @@ export function countSpentPerks(hero) {
   if (!p) return 0;
   if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs || p.globalSkills) {
     const sumObj = (o) => Object.values(o || {}).reduce((a, v) => a + Math.max(0, Number(v || 0)), 0);
+    const combatSpent = Object.entries(p.combatSkills || {}).reduce((a, [id, v]) => {
+      const rank = Math.max(0, Number(v || 0));
+      const cost = Math.max(1, Math.floor(Number(COMBAT_SKILL_CATALOG[id]?.cost || 1)));
+      return a + rank * cost;
+    }, 0);
     return (
       sumObj(p.meleeSkills) +
       sumObj(p.rangedSkills) +
-      sumObj(p.combatSkills) +
+      combatSpent +
       sumObj(p.spells) +
       sumObj(p.auras) +
       sumObj(p.creatureSpecs) +
@@ -584,6 +627,11 @@ export function getAbilityRequirement(hero, branchId) {
 
 export function getPerkUpgradeCost(hero, branchId) {
   if (!branchId) return 1;
+  if (branchId.startsWith('combat:')) {
+    const key = branchId.slice(7);
+    const meta = COMBAT_SKILL_CATALOG[key];
+    return Math.max(1, Math.floor(Number(meta?.cost || 1)));
+  }
   if (branchId.startsWith('spec:')) {
     const key = branchId.slice(5);
     const meta = getCreatureSpecMeta(key);
@@ -779,14 +827,25 @@ export function getHeroUnlockedSpells(heroOrUnit) {
   return out;
 }
 
+export function getHeroCombatPassiveBonuses(heroOrUnit) {
+  const cs = heroOrUnit?.perks?.combatSkills || {};
+  return {
+    retaliationBonus: Math.max(0, Math.floor(Number(cs.retaliation || 0))),
+    extraAttackHits: Math.max(0, Math.floor(Number(cs.attack_speed || 0))),
+    extraCounterHits: Math.max(0, Math.floor(Number(cs.counter_frequency || 0))),
+  };
+}
+
 export function getHeroUnlockedCombatSkills(heroOrUnit) {
   const out = [];
   const p = heroOrUnit?.perks;
   if (p?.combatSkills) {
     for (const id of COMBAT_SKILL_IDS) {
+      const meta = COMBAT_SKILL_CATALOG[id];
+      if (!meta || meta.passive) continue;
       const rank = Math.max(0, Number(p.combatSkills[id] || 0));
       if (rank > 0) {
-        out.push({ ...COMBAT_SKILL_CATALOG[id], rank });
+        out.push({ ...meta, rank });
       }
     }
   }
@@ -1000,12 +1059,16 @@ export function calcTavernCastlePostYield(heroes) {
 
 /**
  * Бонус специализации по существу от ОДНОГО героя, растущий с уровнем героя.
- * - Для союзных существ: +6% + 2%×ур.героя к ОЗ/АТК/ЗАЩ за ранг; +2% + 0.5%×ур.героя к силе умения за ранг.
- * - Для бродячих врагов: +6% + 1%×ур.героя исходящего урона и -4% - 0.8%×ур.героя получаемого урона за ранг.
+ * - Ранг существа (tierRank) умножает бонус к урону и бонус к HP.
+ * - Бонус к урону уменьшен в 4 раза: (1.5% + 0.25%×ур.героя) × ур.спец. × ранг существа.
+ * - Бонус к уменьшению получаемого урона убран (0).
+ * - Добавлен плоский бонус HP: +2 HP × ур.спец. × ранг существа.
  */
 export function getHeroSpecBonus(hero, unitTypeId) {
+  const meta = unitTypeId ? getCreatureSpecMeta(unitTypeId) : null;
+  const creatureTier = Math.max(1, Math.floor(Number(meta?.tierRank || meta?.creatureLevel || 1)));
   if (!hero || !unitTypeId) {
-    return { rank: 0, heroLevel: 0, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+    return { rank: 0, heroLevel: 0, creatureTier, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
   }
   const specs = hero.perks?.creatureSpecs || {};
   let rank = Math.max(0, Math.floor(Number(specs[unitTypeId] || 0)));
@@ -1014,17 +1077,19 @@ export function getHeroSpecBonus(hero, unitTypeId) {
   }
   const heroLevel = Math.max(1, Math.floor(Number(hero.level || 1)));
   if (rank <= 0) {
-    return { rank: 0, heroLevel, heroId: hero.id || hero.sourceHeroId || null, heroName: hero.name || '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+    return { rank: 0, heroLevel, creatureTier, heroId: hero.id || hero.sourceHeroId || null, heroName: hero.name || '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
   }
   return {
     rank,
     heroLevel,
+    creatureTier,
     heroId: hero.id || hero.sourceHeroId || null,
     heroName: hero.name || '',
     statPct: Math.round(rank * (0.06 + heroLevel * 0.02) * 1000) / 1000,
     skillPct: Math.round(rank * (0.02 + heroLevel * 0.005) * 1000) / 1000,
-    dmgOutPct: Math.round(rank * (0.06 + heroLevel * 0.01) * 1000) / 1000,
-    dmgInReducePct: Math.min(0.6, Math.round(rank * (0.04 + heroLevel * 0.008) * 1000) / 1000),
+    dmgOutPct: Math.round(rank * (0.015 + heroLevel * 0.0025) * creatureTier * 10000) / 10000,
+    dmgInReducePct: 0,
+    hpFlat: rank * 2 * creatureTier,
   };
 }
 
@@ -1032,14 +1097,16 @@ export function getHeroSpecBonus(hero, unitTypeId) {
  * Не стакается между героями в одном отряде: берётся максимальный бонус.
  */
 export function getSquadBestCreatureSpec(heroes, unitTypeId) {
-  let best = { rank: 0, heroLevel: 0, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0 };
+  let best = { rank: 0, heroLevel: 0, creatureTier: 1, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
   for (const h of heroes || []) {
     const b = getHeroSpecBonus(h, unitTypeId);
     if (b.rank <= 0) continue;
     if (
       b.statPct > best.statPct ||
-      (b.statPct === best.statPct && b.rank > best.rank) ||
-      (b.statPct === best.statPct && b.rank === best.rank && b.heroLevel > best.heroLevel)
+      (b.statPct === best.statPct && b.dmgOutPct > best.dmgOutPct) ||
+      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat > best.hpFlat) ||
+      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat === best.hpFlat && b.rank > best.rank) ||
+      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat === best.hpFlat && b.rank === best.rank && b.heroLevel > best.heroLevel)
     ) {
       best = b;
     }

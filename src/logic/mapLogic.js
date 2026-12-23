@@ -1,13 +1,18 @@
 import {
   BASE_MOVE_POINTS,
+  EXPEDITION_RESOURCE_KEYS,
+  MAGE_GUILD_LEVELS,
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
   MAX_SUPPORT_UNITS,
   OBJECT_TYPES,
+  RESOURCE_META,
+  TOWN_HALL_LEVELS,
+  getCastleDwellingsDef,
   getCreatureTemplate,
 } from './constants.js';
 import { getCalendarDate, getTileMoveCost, isPassable, revealTilesAround } from './mapGen.js';
-import { getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats } from './formulas.js';
+import { applyHeroXp, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from './formulas.js';
 import { getHeroGlobalSkillBonuses, getSquadGlobalBonuses } from '../perks.js';
 import { makeId } from './rng.js';
 
@@ -635,6 +640,348 @@ export function recalcCastleBonuses(expedition) {
   expedition.capturedCastleRegenPct = regenPct;
 }
 
+export function getExpeditionResourceValue(expedition, key) {
+  if (!expedition) return 0;
+  if (key === 'gold') return Number(expedition.localGold || 0);
+  return Number(expedition[key] || 0);
+}
+
+export function checkResourceCost(expedition, cost = {}) {
+  for (const key of EXPEDITION_RESOURCE_KEYS) {
+    const need = Math.max(0, Math.floor(Number(cost?.[key] || 0)));
+    if (need <= 0) continue;
+    const have = getExpeditionResourceValue(expedition, key);
+    if (have < need) {
+      const meta = RESOURCE_META[key] || { name: key };
+      return { ok: false, missingKey: key, reason: `Недостаточно: ${meta.name} (нужно ${need}, есть ${have}).` };
+    }
+  }
+  return { ok: true };
+}
+
+export function spendResourceCost(expedition, cost = {}) {
+  for (const key of EXPEDITION_RESOURCE_KEYS) {
+    const need = Math.max(0, Math.floor(Number(cost?.[key] || 0)));
+    if (need <= 0) continue;
+    if (key === 'gold') expedition.localGold = Math.max(0, (expedition.localGold || 0) - need);
+    else expedition[key] = Math.max(0, (expedition[key] || 0) - need);
+  }
+}
+
+export function ensureCastleState(castleObj, expedition = null) {
+  if (!castleObj) return castleObj;
+  if (!castleObj.townHall || typeof castleObj.townHall !== 'object') {
+    const lv = Math.max(1, Math.min(4, Number(castleObj.level || 1)));
+    castleObj.townHall = { level: lv, maxLevel: TOWN_HALL_LEVELS.length };
+  }
+  if (!castleObj.mageGuild || typeof castleObj.mageGuild !== 'object') {
+    castleObj.mageGuild = { level: 0, maxLevel: MAGE_GUILD_LEVELS.length - 1 };
+  }
+  if (!Array.isArray(castleObj.garrisonSupports)) {
+    castleObj.garrisonSupports = [];
+  }
+  const thDef = TOWN_HALL_LEVELS.find((t) => t.level === castleObj.townHall.level) || TOWN_HALL_LEVELS[0];
+  castleObj.income = thDef.goldIncome;
+  if (castleObj.dwellings && typeof castleObj.dwellings === 'object') {
+    const defs = getCastleDwellingsDef(castleObj.faction);
+    for (const [id, d] of Object.entries(castleObj.dwellings)) {
+      if (!d) continue;
+      const def = defs[id];
+      if (d.baseWeeklyGrowth == null) d.baseWeeklyGrowth = def?.weeklyGrowth || d.weeklyGrowth || 1;
+      if (d.maxLevel == null) d.maxLevel = def?.maxLevel || 3;
+      if (d.level == null) d.level = d.built ? 1 : 0;
+      if (!Array.isArray(d.upgradeCosts)) {
+        d.upgradeCosts = (def?.upgradeCosts || []).map((c) => ({ ...c }));
+      }
+      if (!d.buildCost && def?.buildCost) d.buildCost = { ...def.buildCost };
+    }
+  }
+  if ((castleObj.x == null || castleObj.y == null) && expedition?.tiles) {
+    for (let y = 0; y < expedition.rows; y++) {
+      for (let x = 0; x < expedition.cols; x++) {
+        if (expedition.tiles[y]?.[x]?.object?.id === castleObj.id) {
+          castleObj.x = x;
+          castleObj.y = y;
+          return castleObj;
+        }
+      }
+    }
+  }
+  return castleObj;
+}
+
+export function getTownHallInfo(castleObj) {
+  ensureCastleState(castleObj);
+  const curLv = Math.max(1, Math.min(TOWN_HALL_LEVELS.length, castleObj.townHall.level || 1));
+  const current = TOWN_HALL_LEVELS[curLv - 1] || TOWN_HALL_LEVELS[0];
+  const next = curLv < TOWN_HALL_LEVELS.length ? TOWN_HALL_LEVELS[curLv] : null;
+  return { current, next, maxLevel: TOWN_HALL_LEVELS.length };
+}
+
+export function upgradeTownHall(expedition, castleObj) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  const { next } = getTownHallInfo(castleObj);
+  if (!next) return { ok: false, reason: 'Ратуша уже улучшена до максимума (Капитолий).' };
+  const check = checkResourceCost(expedition, next.upgradeCost);
+  if (!check.ok) return check;
+  spendResourceCost(expedition, next.upgradeCost);
+  castleObj.townHall.level = next.level;
+  castleObj.level = Math.max(castleObj.level || 1, next.level);
+  castleObj.income = next.goldIncome;
+  recalcCastleBonuses(expedition);
+  expedition.log.unshift(`В замке «${castleObj.label}» построено: ${next.name} (доход +${next.goldIncome} зол./день).`);
+  return { ok: true, townHall: next };
+}
+
+export function getMageGuildInfo(castleObj) {
+  ensureCastleState(castleObj);
+  const curLv = Math.max(0, Math.min(MAGE_GUILD_LEVELS.length - 1, castleObj.mageGuild.level || 0));
+  const current = MAGE_GUILD_LEVELS[curLv] || MAGE_GUILD_LEVELS[0];
+  const next = curLv < MAGE_GUILD_LEVELS.length - 1 ? MAGE_GUILD_LEVELS[curLv + 1] : null;
+  return { current, next, maxLevel: MAGE_GUILD_LEVELS.length - 1 };
+}
+
+export function upgradeMageGuild(expedition, castleObj) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  const { next } = getMageGuildInfo(castleObj);
+  if (!next) return { ok: false, reason: 'Гильдия магов уже на максимальном уровне (5).' };
+  const check = checkResourceCost(expedition, next.upgradeCost);
+  if (!check.ok) return check;
+  spendResourceCost(expedition, next.upgradeCost);
+  castleObj.mageGuild.level = next.level;
+  expedition.log.unshift(`В замке «${castleObj.label}» улучшена ${next.name} (+${next.mpRegen} MP/ход героям в замке).`);
+  return { ok: true, mageGuild: next };
+}
+
+export function getDwellingUpgradeInfo(dwelling) {
+  if (!dwelling || !dwelling.built) return { nextLevel: null, cost: null, nextGrowth: dwelling?.weeklyGrowth || 0 };
+  const curLv = Math.max(1, dwelling.level || 1);
+  const maxLv = dwelling.maxLevel || 3;
+  if (curLv >= maxLv) return { nextLevel: null, cost: null, nextGrowth: dwelling.weeklyGrowth || 1 };
+  const cost = dwelling.upgradeCosts?.[curLv - 1] || null;
+  const base = Math.max(1, dwelling.baseWeeklyGrowth || dwelling.weeklyGrowth || 1);
+  const bonusPerLevel = Math.max(1, Math.ceil(base * 0.5));
+  const nextGrowth = base + bonusPerLevel * curLv;
+  return { nextLevel: curLv + 1, cost, nextGrowth, delta: Math.max(1, nextGrowth - (dwelling.weeklyGrowth || base)) };
+}
+
+export function upgradeCastleDwelling(expedition, castleObj, unitTypeId) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  ensureCastleState(castleObj, expedition);
+  const d = castleObj.dwellings?.[unitTypeId];
+  if (!d || !d.built) return { ok: false, reason: 'Сначала постройте это здание.' };
+  const info = getDwellingUpgradeInfo(d);
+  if (!info.nextLevel || !info.cost) return { ok: false, reason: 'Здание уже улучшено до максимума.' };
+  const check = checkResourceCost(expedition, info.cost);
+  if (!check.ok) return check;
+  spendResourceCost(expedition, info.cost);
+  d.level = info.nextLevel;
+  d.weeklyGrowth = info.nextGrowth;
+  d.stock = (d.stock || 0) + info.delta;
+  expedition.log.unshift(`В замке «${castleObj.label}» улучшено здание «${d.name}» до ур. ${d.level} (прирост ${d.weeklyGrowth}/нед., +${info.delta} в наличии).`);
+  return { ok: true, dwelling: d, addedStock: info.delta };
+}
+
+/** 7 слотов гарнизона замка (как в HoMM3: герой + отряды существ) */
+export function getCastleGarrisonSlots(castleObj) {
+  ensureCastleState(castleObj);
+  const slots = new Array(MAX_EXPEDITION_UNITS).fill(null);
+  let idx = 0;
+  if (castleObj.garrisonHero && idx < MAX_EXPEDITION_UNITS) {
+    slots[idx++] = { kind: 'hero', hero: castleObj.garrisonHero };
+  }
+  for (const su of castleObj.garrisonSupports || []) {
+    if (idx >= MAX_EXPEDITION_UNITS) break;
+    slots[idx++] = { kind: 'support', unit: su };
+  }
+  return slots;
+}
+
+function mergeOrPushSupport(list, unit) {
+  const existing = list.find((u) => u && u.typeId === unit.typeId);
+  if (existing) {
+    existing.count = Math.max(1, Number(existing.count || 1)) + Math.max(1, Number(unit.count || 1));
+    return { merged: true, unit: existing };
+  }
+  list.push(unit);
+  return { merged: false, unit };
+}
+
+/**
+ * Перемещение/обмен/слияние слотов между гарнизоном замка ('garrison')
+ * и отрядом у ворот ('visiting') — точная механика HoMM3.
+ */
+export function transferCastleSlot(expedition, castleObj, fromRow, fromIdx, toRow, toIdx) {
+  if (!castleObj || !castleObj.captured) return { ok: false, reason: 'Замок не захвачен.' };
+  ensureCastleState(castleObj, expedition);
+  const sq = getActiveSquad(expedition);
+  if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
+  if (fromRow === toRow && fromIdx === toIdx) return { ok: true, noop: true };
+
+  const gSlots = getCastleGarrisonSlots(castleObj);
+  const vSlots = new Array(MAX_EXPEDITION_UNITS).fill(null);
+  {
+    let i = 0;
+    for (const h of sq.heroes || []) if (i < MAX_EXPEDITION_UNITS) vSlots[i++] = { kind: 'hero', hero: h };
+    for (const u of sq.supportUnits || []) if (i < MAX_EXPEDITION_UNITS) vSlots[i++] = { kind: 'support', unit: u };
+  }
+
+  const src = (fromRow === 'garrison' ? gSlots : vSlots)[fromIdx] || null;
+  const dst = (toRow === 'garrison' ? gSlots : vSlots)[toIdx] || null;
+  if (!src) return { ok: false, reason: 'Исходный слот пуст.' };
+
+  // Слияние одинаковых существ
+  if (src.kind === 'support' && dst && dst.kind === 'support' && src.unit.typeId === dst.unit.typeId) {
+    const srcList = fromRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+    const dstList = toRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+    const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
+    if (sIdx !== -1) srcList.splice(sIdx, 1);
+    dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: 'merge', unit: dst.unit };
+  }
+
+  // Перемещение/обмен героя
+  if (src.kind === 'hero' || (dst && dst.kind === 'hero')) {
+    if (fromRow === toRow) return { ok: true, noop: true };
+    if (src.kind === 'hero' && fromRow === 'visiting' && toRow === 'garrison') {
+      if (castleObj.garrisonHero) {
+        // Обмен героями между отрядом и гарнизоном
+        const visitingIdx = sq.heroes.findIndex((h) => h.id === src.hero.id);
+        const gHero = castleObj.garrisonHero;
+        castleObj.garrisonHero = src.hero;
+        sq.heroes[visitingIdx] = gHero;
+        sq.name = sq.heroes[0]?.name || sq.name;
+        syncActiveSquadMirror(expedition);
+        recalcCastleBonuses(expedition);
+        expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${src.hero.name} ↔ ${gHero.name}.`);
+        return { ok: true, action: 'swap_hero' };
+      }
+      if ((sq.heroes?.length || 0) <= 1) {
+        return { ok: false, reason: 'В отряде должен остаться хотя бы 1 герой (или обменяйте его с гарнизоном).' };
+      }
+      const res = assignHeroToCastle(expedition, castleObj, src.hero.id);
+      return res;
+    }
+    if (src.kind === 'hero' && fromRow === 'garrison' && toRow === 'visiting') {
+      if (dst && dst.kind === 'hero') {
+        const visitingIdx = sq.heroes.findIndex((h) => h.id === dst.hero.id);
+        const gHero = castleObj.garrisonHero;
+        castleObj.garrisonHero = dst.hero;
+        sq.heroes[visitingIdx] = gHero;
+        sq.name = sq.heroes[0]?.name || sq.name;
+        syncActiveSquadMirror(expedition);
+        recalcCastleBonuses(expedition);
+        expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${gHero.name} ↔ ${dst.hero.name}.`);
+        return { ok: true, action: 'swap_hero' };
+      }
+      return retrieveHeroFromCastle(expedition, castleObj);
+    }
+    return { ok: false, reason: 'Нельзя поменять героя местами с отрядом существ.' };
+  }
+
+  // Перемещение существа между строками (свободный перенос / обмен)
+  if (fromRow !== toRow) {
+    const srcList = fromRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+    const dstList = toRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+    if (!dst) {
+      const targetUsed = (toRow === 'garrison' ? (castleObj.garrisonHero ? 1 : 0) : sq.heroes.length) + dstList.length;
+      if (targetUsed >= MAX_EXPEDITION_UNITS) {
+        return { ok: false, reason: 'В целевом ряду все 7 ячеек заняты.' };
+      }
+      const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
+      if (sIdx === -1) return { ok: false, reason: 'Отряд не найден.' };
+      const [moved] = srcList.splice(sIdx, 1);
+      const merged = mergeOrPushSupport(dstList, moved);
+      syncActiveSquadMirror(expedition);
+      return { ok: true, action: merged.merged ? 'merge' : 'move', unit: merged.unit };
+    }
+    // Обмен двух разных стеков существ
+    const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
+    const dIdx = dstList.findIndex((u) => u.id === dst.unit.id);
+    if (sIdx !== -1 && dIdx !== -1) {
+      const tmp = srcList[sIdx];
+      srcList[sIdx] = dstList[dIdx];
+      dstList[dIdx] = tmp;
+      syncActiveSquadMirror(expedition);
+      return { ok: true, action: 'swap' };
+    }
+  }
+  return { ok: true, noop: true };
+}
+
+export function swapCastleHeroes(expedition, castleObj) {
+  if (!castleObj || !castleObj.captured) return { ok: false, reason: 'Замок не захвачен.' };
+  const sq = getActiveSquad(expedition);
+  if (!sq || !sq.heroes?.length) return { ok: false, reason: 'Нет активного героя.' };
+  if (!castleObj.garrisonHero) {
+    if (sq.heroes.length <= 1) return { ok: false, reason: 'В гарнизоне нет героя для обмена, а в отряде всего 1 герой.' };
+    return assignHeroToCastle(expedition, castleObj, sq.heroes[sq.heroes.length - 1].id);
+  }
+  const gHero = castleObj.garrisonHero;
+  const vHero = sq.heroes[0];
+  castleObj.garrisonHero = vHero;
+  sq.heroes[0] = gHero;
+  sq.name = gHero.name;
+  syncActiveSquadMirror(expedition);
+  recalcCastleBonuses(expedition);
+  expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${vHero.name} ↔ ${gHero.name}.`);
+  return { ok: true, visitingHero: gHero, garrisonHero: vHero };
+}
+
+export function storeAllCreaturesInCastle(expedition, castleObj) {
+  if (!castleObj || !castleObj.captured) return { ok: false, reason: 'Замок не захвачен.' };
+  ensureCastleState(castleObj, expedition);
+  const sq = getActiveSquad(expedition);
+  if (!sq || !sq.supportUnits?.length) return { ok: false, reason: 'В отряде нет существ для передачи.' };
+  let moved = 0;
+  const remaining = [];
+  for (const su of sq.supportUnits) {
+    const canMerge = castleObj.garrisonSupports.some((u) => u.typeId === su.typeId);
+    const usedSlots = (castleObj.garrisonHero ? 1 : 0) + castleObj.garrisonSupports.length;
+    if (canMerge || usedSlots < MAX_EXPEDITION_UNITS) {
+      mergeOrPushSupport(castleObj.garrisonSupports, su);
+      moved += 1;
+    } else {
+      remaining.push(su);
+    }
+  }
+  sq.supportUnits = remaining;
+  syncActiveSquadMirror(expedition);
+  if (moved > 0) expedition.log.unshift(`В гарнизон замка «${castleObj.label}» оставлено отрядов: ${moved}.`);
+  return { ok: moved > 0, moved, reason: moved > 0 ? null : 'Гарнизон заполнен.' };
+}
+
+export function takeAllCreaturesFromCastle(expedition, castleObj) {
+  if (!castleObj || !castleObj.captured) return { ok: false, reason: 'Замок не захвачен.' };
+  ensureCastleState(castleObj, expedition);
+  const sq = getActiveSquad(expedition);
+  if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
+  if (!castleObj.garrisonSupports.length) return { ok: false, reason: 'В гарнизоне нет существ.' };
+  let moved = 0;
+  const remaining = [];
+  for (const su of castleObj.garrisonSupports) {
+    const canMerge = sq.supportUnits.some((u) => u.typeId === su.typeId);
+    const usedSlots = (sq.heroes?.length || 0) + sq.supportUnits.length;
+    if (canMerge || usedSlots < MAX_EXPEDITION_UNITS) {
+      mergeOrPushSupport(sq.supportUnits, su);
+      moved += 1;
+    } else {
+      remaining.push(su);
+    }
+  }
+  castleObj.garrisonSupports = remaining;
+  syncActiveSquadMirror(expedition);
+  if (moved > 0) expedition.log.unshift(`Из гарнизона замка «${castleObj.label}» забрано отрядов: ${moved}.`);
+  return { ok: moved > 0, moved, reason: moved > 0 ? null : 'В отряде нет свободных ячеек.' };
+}
+
 export function assignHeroToCastle(expedition, castleObj, heroId) {
   if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
     return { ok: false, reason: 'Замок не захвачен.' };
@@ -715,21 +1062,34 @@ export function endExpeditionTurn(expedition) {
   let income = 0;
   let castleWoodIncome = 0;
   let castleMetalIncome = 0;
+  let sulfurIncome = 0;
+  let crystalsIncome = 0;
+  let mercuryIncome = 0;
+  let gemsIncome = 0;
   let bonusMove = expedition.bonusMovePerm || 0;
   let healPct = 0;
 
   for (const c of castles) {
+    ensureCastleState(c, expedition);
     income += c.income;
-    castleWoodIncome += 1 + (c.level >= 3 ? 1 : 0);
-    castleMetalIncome += 1 + (c.level >= 3 ? 1 : 0);
+    castleWoodIncome += 1 + (c.townHall.level >= 3 ? 1 : 0);
+    castleMetalIncome += 1 + (c.townHall.level >= 3 ? 1 : 0);
     if (c.garrisonHero) {
       income += 22 + c.garrisonHero.level * 8;
     }
-    if (c.level >= 2) bonusMove += 1;
+    if (c.level >= 2 || c.townHall.level >= 2) bonusMove += 1;
     healPct += 0.12 * c.level + (c.garrisonHero ? 0.06 : 0);
   }
   for (const m of mines) {
-    income += m.income || 45;
+    const resKey = m.resource || 'gold';
+    const amt = m.income || (resKey === 'gold' ? 45 : 1);
+    if (resKey === 'gold') income += amt;
+    else if (resKey === 'wood') castleWoodIncome += amt;
+    else if (resKey === 'metal') castleMetalIncome += amt;
+    else if (resKey === 'sulfur') sulfurIncome += amt;
+    else if (resKey === 'crystals') crystalsIncome += amt;
+    else if (resKey === 'mercury') mercuryIncome += amt;
+    else if (resKey === 'gems') gemsIncome += amt;
   }
 
   let newWeek = false;
@@ -757,31 +1117,46 @@ export function endExpeditionTurn(expedition) {
   expedition.localGold = (expedition.localGold || 0) + income;
   expedition.wood = (expedition.wood || 0) + woodIncome;
   expedition.metal = (expedition.metal || 0) + metalIncome;
+  expedition.sulfur = (expedition.sulfur || 0) + sulfurIncome;
+  expedition.crystals = (expedition.crystals || 0) + crystalsIncome;
+  expedition.mercury = (expedition.mercury || 0) + mercuryIncome;
+  expedition.gems = (expedition.gems || 0) + gemsIncome;
 
-  const applyHeroTurnRegen = (h) => {
+  const castleMageMap = new Map();
+  for (const c of castles) {
+    const mLv = c.mageGuild?.level || 0;
+    if (mLv > 0 && c.x != null && c.y != null) {
+      castleMageMap.set(`${c.x},${c.y}`, mLv * 10);
+    }
+  }
+
+  const applyHeroTurnRegen = (h, extraMp = 0) => {
     const stats = getHeroTotalStats(h);
     const maxHp = Math.max(1, stats.hp);
     const maxMp = Math.max(0, stats.mp);
     const gb = getHeroGlobalSkillBonuses(h);
     const castleHeal = healPct > 0 ? Math.round(maxHp * healPct) : 0;
     const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + castleHeal);
-    const nextMp = Math.min(maxMp, getHeroCurrentMp(h, maxMp) + gb.mpRegen);
+    const nextMp = Math.min(maxMp, getHeroCurrentMp(h, maxMp) + gb.mpRegen + extraMp);
     h.currentHp = nextHp;
     h.currentHpRatio = nextHp / maxHp;
     h.currentMp = nextMp;
   };
 
-  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков ВСЕМ отрядам на карте!
+  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков/Гильдии магов!
   for (const sq of expedition.squads || []) {
     const sqMaxMove = BASE_MOVE_POINTS + Math.min(6, bonusMove) + getSquadGlobalBonuses(sq.heroes || []).mapSpeed;
     sq.maxMovePoints = sqMaxMove;
     sq.movePoints = sqMaxMove;
+    const castleMpBonus = castleMageMap.get(`${sq.x},${sq.y}`) || 0;
     for (const h of sq.heroes || []) {
-      applyHeroTurnRegen(h);
+      applyHeroTurnRegen(h, castleMpBonus);
     }
   }
   for (const c of castles) {
-    if (c.garrisonHero) applyHeroTurnRegen(c.garrisonHero);
+    if (c.garrisonHero) {
+      applyHeroTurnRegen(c.garrisonHero, (c.mageGuild?.level || 0) * 10);
+    }
   }
   if (expedition.hotseat) {
     const p1Squads = (expedition.squads || []).filter((s) => (s.owner || 'p1') === 'p1');
@@ -800,6 +1175,10 @@ export function endExpeditionTurn(expedition) {
   if (income > 0) incomeParts.push(`+${income} зол.`);
   if (woodIncome > 0) incomeParts.push(`+${woodIncome} дер.`);
   if (metalIncome > 0) incomeParts.push(`+${metalIncome} мет.`);
+  if (sulfurIncome > 0) incomeParts.push(`+${sulfurIncome} серы`);
+  if (crystalsIncome > 0) incomeParts.push(`+${crystalsIncome} крис.`);
+  if (mercuryIncome > 0) incomeParts.push(`+${mercuryIncome} ртути`);
+  if (gemsIncome > 0) incomeParts.push(`+${gemsIncome} сам.`);
   const weekNote = newWeek ? ' Новая неделя — прирост существ в жилищах!' : '';
   const msg = expedition.hotseat
     ? `Нед. ${date.week}, День ${date.day}. Ход Игрока 1.${weekNote}`
@@ -808,7 +1187,19 @@ export function endExpeditionTurn(expedition) {
       : `Нед. ${date.week}, День ${date.day}. Очки хода всех отрядов восстановлены.${weekNote}`;
   expedition.log.unshift(msg);
   if (expedition.log.length > 24) expedition.log.length = 24;
-  return { income, woodIncome, metalIncome, healPct, newWeek, date, hotseatNextPlayer: expedition.hotseat ? 'p1' : null };
+  return {
+    income,
+    woodIncome,
+    metalIncome,
+    sulfurIncome,
+    crystalsIncome,
+    mercuryIncome,
+    gemsIncome,
+    healPct,
+    newWeek,
+    date,
+    hotseatNextPlayer: expedition.hotseat ? 'p1' : null,
+  };
 }
 
 export function sellFieldItem(expedition, itemId) {
@@ -906,22 +1297,12 @@ export function buildCastleDwelling(expedition, castleObj, unitTypeId) {
   if (d.built) {
     return { ok: false, reason: 'Постройка уже возведена.' };
   }
-  const goldCost = d.buildCost?.gold || 0;
-  const woodCost = d.buildCost?.wood || 0;
-  const metalCost = d.buildCost?.metal || 0;
-  if ((expedition.localGold || 0) < goldCost) {
-    return { ok: false, reason: `Недостаточно золота (${goldCost} зол.).` };
-  }
-  if ((expedition.wood || 0) < woodCost) {
-    return { ok: false, reason: `Недостаточно дерева (${woodCost} дер.).` };
-  }
-  if ((expedition.metal || 0) < metalCost) {
-    return { ok: false, reason: `Недостаточно металла (${metalCost} мет.).` };
-  }
-  expedition.localGold -= goldCost;
-  expedition.wood = (expedition.wood || 0) - woodCost;
-  expedition.metal = (expedition.metal || 0) - metalCost;
+  ensureCastleState(castleObj, expedition);
+  const check = checkResourceCost(expedition, d.buildCost);
+  if (!check.ok) return check;
+  spendResourceCost(expedition, d.buildCost);
   d.built = true;
+  d.level = 1;
   d.stock = Math.max(d.stock || 0, d.weeklyGrowth || 1);
   expedition.log.unshift(`В замке «${castleObj.label}» построено: ${d.name} (+${d.stock} ${d.unitName} к найму).`);
   return { ok: true, dwelling: d };
@@ -997,4 +1378,91 @@ export function upgradeCastle(expedition, castleObj) {
   recalcCastleBonuses(expedition);
   expedition.log.unshift(`Замок «${castleObj.label}» улучшен до ур. ${castleObj.level}.`);
   return { ok: true };
+}
+
+export function getRivalFactionById(expedition, factionId) {
+  if (!expedition || !factionId) return null;
+  return (expedition.rivalFactions || []).find((f) => f && f.id === factionId) || null;
+}
+
+export function applyChestReward(expedition, reward) {
+  if (!expedition || !reward) return { ok: false, message: 'Сундук пуст.' };
+  const sq = getActiveSquad(expedition);
+  if (reward.kind === 'gold') {
+    const amount = Math.max(10, Math.round(Number(reward.amount || 100)));
+    expedition.localGold = (expedition.localGold || 0) + amount;
+    const msg = `+${amount} золота карты`;
+    expedition.log.unshift(`Сундук: ${msg}.`);
+    return { ok: true, kind: 'gold', message: msg, amount };
+  }
+  if (reward.kind === 'resources') {
+    const parts = [];
+    for (const key of EXPEDITION_RESOURCE_KEYS) {
+      const amt = Math.max(0, Math.floor(Number(reward.resources?.[key] || 0)));
+      if (amt <= 0) continue;
+      if (key === 'gold') expedition.localGold = (expedition.localGold || 0) + amt;
+      else expedition[key] = (expedition[key] || 0) + amt;
+      const meta = RESOURCE_META[key];
+      parts.push(`+${amt} ${meta.short.toLowerCase()}`);
+    }
+    const msg = parts.length ? parts.join(', ') : '+1 дер.';
+    expedition.log.unshift(`Сундук: ресурсы (${msg}).`);
+    return { ok: true, kind: 'resources', message: msg };
+  }
+  if (reward.kind === 'creatures') {
+    const tpl = getCreatureTemplate(reward.unitTypeId);
+    const count = Math.max(1, Math.floor(Number(reward.count || 1)));
+    const name = tpl?.name || reward.unitName || 'Боец';
+    if (!sq) return { ok: false, message: 'Нет активного отряда.' };
+    const existing = sq.supportUnits.find((u) => u.typeId === reward.unitTypeId);
+    if (existing) {
+      existing.count = Math.max(1, Number(existing.count || 1)) + count;
+      syncActiveSquadMirror(expedition);
+      const msg = `к отряду присоединились: ${name} ×${count}`;
+      expedition.log.unshift(`Сундук: ${msg}.`);
+      return { ok: true, kind: 'creatures', merged: true, message: msg };
+    }
+    const usedSlots = (sq.heroes?.length || 0) + (sq.supportUnits?.length || 0);
+    if (usedSlots >= MAX_EXPEDITION_UNITS) {
+      const goldFallback = Math.max(50, Math.round((tpl?.cost || 45) * count * 0.65));
+      expedition.localGold = (expedition.localGold || 0) + goldFallback;
+      const msg = `нет места в отряде — продано за +${goldFallback} зол.`;
+      expedition.log.unshift(`Сундук: ${name} ×${count} (${msg}).`);
+      return { ok: true, kind: 'gold', message: msg, amount: goldFallback };
+    }
+    sq.supportUnits.push({
+      id: makeId('sup'),
+      typeId: reward.unitTypeId,
+      name,
+      count,
+      role: tpl?.role || 'Поддержка',
+      color: tpl?.color || '#c89a44',
+    });
+    syncSquadSlotOrder(sq);
+    syncActiveSquadMirror(expedition);
+    const msg = `к отряду присоединились: ${name} ×${count}`;
+    expedition.log.unshift(`Сундук: ${msg}.`);
+    return { ok: true, kind: 'creatures', merged: false, message: msg };
+  }
+  if (reward.kind === 'xp') {
+    const heroes = sq?.heroes || [];
+    const totalXp = Math.max(1, Math.round(Number(reward.amount || xpToNextLevel(1))));
+    if (!heroes.length) return { ok: false, message: 'В отряде нет героев.' };
+    const baseShare = Math.floor(totalXp / heroes.length);
+    let rem = totalXp - baseShare * heroes.length;
+    let totalLevels = 0;
+    const perHero = [];
+    for (const h of heroes) {
+      const share = baseShare + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem -= 1;
+      const res = applyHeroXp(h, share);
+      totalLevels += res.levelsGained;
+      perHero.push(`${h.name} +${share}`);
+    }
+    const lvNote = totalLevels > 0 ? ` (новые уровни: ${totalLevels})` : '';
+    const msg = `+${totalXp} опыта поровну (${perHero.join(', ')})${lvNote}`;
+    expedition.log.unshift(`Сундук: ${msg}.`);
+    return { ok: true, kind: 'xp', message: msg, totalXp, totalLevels };
+  }
+  return { ok: false, message: 'Неизвестная награда.' };
 }

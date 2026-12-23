@@ -1,5 +1,7 @@
 import {
+  DEFAULT_EXPEDITION_DIFFICULTY,
   DEFAULT_MAP_SIZE_ID,
+  EXPEDITION_DIFFICULTIES,
   HERO_STAT_PRESETS,
   MAP_SIZES,
   MAX_ACTIVE_SQUAD,
@@ -8,6 +10,7 @@ import {
   MAX_TAVERN_SLOTS,
   MAX_TOTAL_HEROES,
   OBJECT_TYPES,
+  RESOURCE_META,
   ROLES,
   ROLE_IDS,
   SHOP_REFRESH_PRICE,
@@ -34,10 +37,12 @@ import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic
 import { generateShopStock } from './logic/items.js';
 import { createExpedition, revealTilesAround } from './logic/mapGen.js';
 import {
+  applyChestReward,
   assignHeroToCastle,
   buildCastleDwelling,
   dismissSupportUnit,
   endExpeditionTurn,
+  ensureCastleState,
   findMapPath,
   getActiveSquad,
   getAllExpeditionHeroes,
@@ -57,11 +62,19 @@ import {
   sellFieldItem,
   splitHeroToNewSquad,
   syncActiveSquadMirror,
+  storeAllCreaturesInCastle,
+  swapCastleHeroes,
   syncSquadSlotOrder,
+  takeAllCreaturesFromCastle,
+  transferCastleSlot,
   transferUnitBetweenSquads,
   upgradeCastle,
+  upgradeCastleDwelling,
+  upgradeMageGuild,
+  upgradeTownHall,
 } from './logic/mapLogic.js';
 import { generatePvpRivals, matchRivals } from './logic/pvp.js';
+import { markRivalDefeated, runAllRivalTurns } from './logic/rivalAi.js';
 import { sfx } from './logic/sound.js';
 import { clearSave, loadSave, persistSave } from './logic/storage.js';
 import { calcTavernCastlePostYield } from './perks.js';
@@ -133,13 +146,19 @@ const app = {
   mapPerkHeroId: null,
   garrisonPickHeroId: null,
   selectedMapSizeId: DEFAULT_MAP_SIZE_ID,
+  selectedDifficulty: DEFAULT_EXPEDITION_DIFFICULTY,
   expeditionGoal: {
     type: 'extract', // 'extract' | 'rival' | 'monsters'
     rivalCount: 1,
     monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
   },
   squadModalSquadId: null,
+  castleModalId: null,
+  castleSelectedBuilding: 'town_hall',
+  castleViewTab: 'town',
+  castleSelectedSlot: null,
   lootModal: null, // { title, items: [], selected: { kind, id } } | null
+  chestModal: null, // { chestId, label, options: [], pos } | null
   inventoryFilter: 'all',
   expedition: null,
   battle: null,
@@ -225,6 +244,9 @@ function finalizeBattleNow() {
   const activeSqForLosses = !isHotseat && !isPvp && app.expedition ? getActiveSquad(app.expedition) : null;
   const targetSupports = activeSqForLosses ? activeSqForLosses.supportUnits : null;
   const summary = buildBattleSummary(app.battle, targetHeroes, targetSupports);
+  if (app.battle.mode === 'map_enemy') {
+    summary.droppedItems = [];
+  }
   if (activeSqForLosses && app.expedition) {
     syncSquadSlotOrder(activeSqForLosses);
     syncActiveSquadMirror(app.expedition);
@@ -250,7 +272,11 @@ function finalizeBattleNow() {
       if (summary.mapTilePos) {
         const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
         if (obj && !obj.cleared) {
+          const rfId = obj.rivalFactionId || null;
           obj.cleared = true;
+          if (rfId) {
+            markRivalDefeated(app.expedition, rfId, summary.mapTilePos);
+          }
           if (app.expedition.goal?.type === 'rival') {
             app.expedition.goal.defeated = (app.expedition.goal.defeated || 0) + 1;
           }
@@ -293,12 +319,20 @@ function finalizeBattleNow() {
             app.expedition.log.unshift(`Отряд «${obj.label}» побеждён (+${summary.goldReward} зол.).`);
           }
         } else if (obj && obj.type === OBJECT_TYPES.CASTLE) {
+          const wasRivalOwned = obj.owner && obj.owner !== 'p1';
+          obj.owner = 'p1';
           obj.captured = true;
+          ensureCastleState(obj, app.expedition);
+          if (wasRivalOwned) app.expedition.log.unshift(`Вы отбили замок «${obj.label}» у соперника!`);
           app.expedition.castlesCaptured += 1;
           app.expedition.wood = (app.expedition.wood || 0) + 4;
           app.expedition.metal = (app.expedition.metal || 0) + 2;
+          app.expedition.sulfur = (app.expedition.sulfur || 0) + 1;
+          app.expedition.crystals = (app.expedition.crystals || 0) + 1;
+          app.expedition.mercury = (app.expedition.mercury || 0) + 1;
+          app.expedition.gems = (app.expedition.gems || 0) + 1;
           recalcCastleBonuses(app.expedition);
-          app.expedition.log.unshift(`Захвачен замок «${obj.label}» (+${summary.goldReward} зол., +4 дер., +2 мет.).`);
+          app.expedition.log.unshift(`Захвачен замок «${obj.label}» (+${summary.goldReward} зол., +4 дер., +2 мет., +1 к редким ресурсам).`);
         }
       }
     }
@@ -479,7 +513,9 @@ function render() {
         app.mapPerkHeroId = null;
         app.garrisonPickHeroId = null;
         app.squadModalSquadId = null;
+        app.castleModalId = null;
         app.selectedMapSizeId = DEFAULT_MAP_SIZE_ID;
+        app.selectedDifficulty = DEFAULT_EXPEDITION_DIFFICULTY;
         app.screen = 'TAVERN';
         showToast('Сохранение сброшено.');
         render();
@@ -509,27 +545,42 @@ function resolveTileArrival(exp, step) {
 
   if (obj.type === OBJECT_TYPES.CHEST && !obj.opened) {
     obj.opened = true;
-    exp.localGold += obj.gold;
-    exp.chestsOpened += 1;
-    exp.log.unshift(`Сундук открыт: +${obj.gold} зол. и «${obj.item.name}».`);
+    exp.chestsOpened = (exp.chestsOpened || 0) + 1;
     sfx.coin();
-    const activeSq = getActiveSquad(exp);
-    const firstHero = activeSq?.heroes?.[0] || null;
-    const firstSup = activeSq?.supportUnits?.[0] || null;
-    if (app.lootModal && Array.isArray(app.lootModal.items)) {
-      app.lootModal.items.push(obj.item);
-    } else {
-      app.lootModal = {
-        title: 'Добыча из сундука',
-        items: [obj.item],
-        selected: firstHero
-          ? { kind: 'hero', id: firstHero.id }
-          : firstSup
-            ? { kind: 'support', id: firstSup.id }
-            : null,
+    if (obj.isChoice && Array.isArray(obj.options) && obj.options.length >= 2) {
+      app.chestModal = {
+        chestId: obj.id,
+        label: obj.label || 'Сундук с сокровищами',
+        options: obj.options.slice(0, 2),
+        pos: { x: step.x, y: step.y },
       };
+      showToast('Сундук найден! Выберите одну из двух наград.');
+      return true;
     }
-    showToast(`Найдено: ${obj.item.name} (+${obj.gold} зол. карты)`);
+    if (obj.item) {
+      const activeSq = getActiveSquad(exp);
+      const firstHero = activeSq?.heroes?.[0] || null;
+      const firstSup = activeSq?.supportUnits?.[0] || null;
+      exp.log.unshift(`Сундук с артефактом: найден «${obj.item.name}».`);
+      if (app.lootModal && Array.isArray(app.lootModal.items)) {
+        app.lootModal.items.push(obj.item);
+      } else {
+        app.lootModal = {
+          title: 'Артефакт из сундука',
+          items: [obj.item],
+          selected: firstHero
+            ? { kind: 'hero', id: firstHero.id }
+            : firstSup
+              ? { kind: 'support', id: firstSup.id }
+              : null,
+        };
+      }
+      showToast(`В сундуке найден артефакт: ${obj.item.name}!`);
+      return true;
+    }
+    const instant = obj.instantReward || (obj.options && obj.options[0]) || { kind: 'gold', amount: obj.gold || 100 };
+    const res = applyChestReward(exp, instant);
+    showToast(`Сундук: ${res.message}`);
     return true;
   }
 
@@ -587,7 +638,7 @@ function resolveTileArrival(exp, step) {
       castleDefPct: exp.capturedCastleBonusDef,
       castleRegenPct: exp.capturedCastleRegenPct || 0,
       lootLevel: obj.lootLevel,
-      goldReward: 65 + obj.income,
+      goldReward: Math.round((65 + obj.income) * (exp.goldRewardMult || 1)),
       mapTilePos: { x: step.x, y: step.y },
     });
     app.screen = 'BATTLE';
@@ -603,12 +654,17 @@ function resolveTileArrival(exp, step) {
     return true;
   }
 
-  if (obj.type === OBJECT_TYPES.MINE && !obj.captured) {
+  if (obj.type === OBJECT_TYPES.MINE && obj.owner !== 'p1') {
+    const recaptured = Boolean(obj.owner);
+    obj.owner = 'p1';
     obj.captured = true;
-    exp.minesCaptured = (exp.minesCaptured || 0) + 1;
-    exp.log.unshift(`Захвачена шахта «${obj.label}» (+${obj.income} зол./ход).`);
+    if (!recaptured) exp.minesCaptured = (exp.minesCaptured || 0) + 1;
+    const resKey = obj.resource || 'gold';
+    const resMeta = RESOURCE_META[resKey] || RESOURCE_META.gold;
+    const resTxt = `+${obj.income} ${resMeta.short.toLowerCase()}/ход`;
+    exp.log.unshift(`Захвачена шахта «${obj.label}» (${resTxt}).`);
     sfx.buff();
-    showToast(`Шахта захвачена! +${obj.income} зол./ход.`);
+    showToast(`Шахта «${obj.label}» захвачена! ${resTxt}.`);
     return true;
   }
 
@@ -649,11 +705,6 @@ function resolveTileArrival(exp, step) {
 
   if (obj.type === OBJECT_TYPES.DWELLING) {
     showToast(`Вы у «${obj.label}» — наймите бойцов справа.`);
-    return true;
-  }
-
-  if (obj.type === OBJECT_TYPES.ALTAR) {
-    showToast('Вы у алтаря союзников — выберите юнита поддержки справа.');
     return true;
   }
 
@@ -747,7 +798,7 @@ function animateMapTravel(exp, steps, remainingSteps = []) {
         app.mapTravel.hopLift = 0;
         app.travelRafId = null;
         if (!stop && remainingSteps.length > 0) {
-          showToast(`ОД закончились. Осталось ${remainingSteps.length} кл. пути — нажмите «Следующий ход».`);
+          showToast(`ОД закончились. Осталось ${remainingSteps.length} кл. пути — нажмите «Конец хода».`);
         }
         render();
         return;
@@ -1276,6 +1327,7 @@ const actions = {
     app.mapPerkHeroId = null;
     app.garrisonPickHeroId = null;
     app.squadModalSquadId = null;
+    app.castleModalId = null;
     const sq = getActiveSquad(app.expedition);
     app.mapTravel = {
       active: false,
@@ -1406,6 +1458,7 @@ const actions = {
       app.mapPerkHeroId = null;
       app.garrisonPickHeroId = null;
       app.squadModalSquadId = null;
+      app.castleModalId = null;
       const sq = getActiveSquad(app.expedition);
       app.mapTravel = {
         active: false,
@@ -1591,6 +1644,14 @@ const actions = {
     render();
   },
 
+  setExpeditionDifficulty(diffId) {
+    const id = Number(diffId);
+    if (!EXPEDITION_DIFFICULTIES[id]) return;
+    sfx.click();
+    app.selectedDifficulty = id;
+    render();
+  },
+
   openSquadMenu(squadId, selectUnit = null) {
     if (!app.expedition) return;
     sfx.click();
@@ -1625,6 +1686,7 @@ const actions = {
     if (!app.squadModalSquadId) return;
     sfx.click();
     app.squadModalSquadId = null;
+    app.castleModalId = null;
     app.squadModalSelected = null;
     render();
   },
@@ -1762,7 +1824,7 @@ const actions = {
     }
 
     if (affordableSteps.length === 0) {
-      showToast('Недостаточно очков хода. Нажмите «Следующий ход».');
+      showToast('Недостаточно очков хода. Нажмите «Конец хода».');
       return;
     }
     animateMapTravel(exp, affordableSteps, remainingSteps);
@@ -1776,7 +1838,8 @@ const actions = {
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     const goalCfg = app.expeditionGoal || { type: 'extract', rivalCount: 1, monsterCounts: { elder_dragon: 1 } };
-    const extraConfig = { goal: goalCfg.type || 'extract' };
+    const diffId = EXPEDITION_DIFFICULTIES[app.selectedDifficulty] ? Number(app.selectedDifficulty) : DEFAULT_EXPEDITION_DIFFICULTY;
+    const extraConfig = { goal: goalCfg.type || 'extract', difficulty: diffId };
 
     if (extraConfig.goal === 'rival') {
       const power = calcSquadPower(activeHeroes).total;
@@ -1811,6 +1874,7 @@ const actions = {
     app.mapPerkHeroId = null;
     app.garrisonPickHeroId = null;
     app.squadModalSquadId = null;
+    app.castleModalId = null;
     const sq = getActiveSquad(app.expedition);
     app.mapTravel = {
       active: false,
@@ -1940,7 +2004,7 @@ const actions = {
 
     if (affordableSteps.length === 0) {
       activeSquad.queuedPath = res.path;
-      showToast(`Путь проложен (${res.path.length} кл.). Недостаточно ОД — нажмите «Следующий ход».`);
+      showToast(`Путь проложен (${res.path.length} кл.). Недостаточно ОД — нажмите «Конец хода».`);
       render();
       return;
     }
@@ -1951,12 +2015,63 @@ const actions = {
   endMapTurn() {
     if (!app.expedition || app.mapTravel.active) return;
     sfx.click();
-    const { income, woodIncome, metalIncome, newWeek, date, hotseatNextPlayer } = endExpeditionTurn(app.expedition);
+    const {
+      income,
+      woodIncome,
+      metalIncome,
+      sulfurIncome,
+      crystalsIncome,
+      mercuryIncome,
+      gemsIncome,
+      newWeek,
+      date,
+      hotseatNextPlayer,
+    } = endExpeditionTurn(app.expedition);
     const incParts = [];
     if (income > 0) incParts.push(`+${income} зол.`);
     if (woodIncome > 0) incParts.push(`+${woodIncome} дер.`);
     if (metalIncome > 0) incParts.push(`+${metalIncome} мет.`);
+    if (sulfurIncome > 0) incParts.push(`+${sulfurIncome} серы`);
+    if (crystalsIncome > 0) incParts.push(`+${crystalsIncome} крис.`);
+    if (mercuryIncome > 0) incParts.push(`+${mercuryIncome} ртути`);
+    if (gemsIncome > 0) incParts.push(`+${gemsIncome} сам.`);
     const incText = incParts.join(', ');
+    if (!hotseatNextPlayer && app.expedition.goal?.type === 'rival' && (app.expedition.rivalFactions || []).some((f) => f && f.alive && !f.defeated)) {
+      const aiRes = runAllRivalTurns(app.expedition, newWeek);
+      if (aiRes.pendingAttack) {
+        const { faction, squad, pos } = aiRes.pendingAttack;
+        app.chestModal = null;
+        app.castleModalId = null;
+        app.squadModalSquadId = null;
+        app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+        app.battle = createBattleState({
+          mode: 'raid_duel',
+          title: `Атака соперника: ${faction.name}`,
+          playerHeroes: squad.heroes,
+          supportUnits: squad.supportUnits,
+          slotOrder: squad.slotOrder,
+          rival: faction.rival,
+          castleAtkPct: app.expedition.capturedCastleBonusAtk,
+          castleDefPct: app.expedition.capturedCastleBonusDef,
+          castleRegenPct: app.expedition.capturedCastleRegenPct || 0,
+          lootLevel: Math.max(app.expedition.lootLevel || 1, 2),
+          goldReward: Math.max(80, faction.rival?.rewardMetaGold || 100),
+          mapTilePos: pos,
+        });
+        showToast(`Соперник «${faction.name}» атакует ваш отряд!`);
+        app.screen = 'BATTLE';
+        render();
+        return;
+      }
+      const rivalNote = aiRes.events.length > 0 ? ` Соперники: ${aiRes.events[0]}` : '';
+      if (newWeek) {
+        showToast(`Неделя ${date.week}, День ${date.day}: прирост в жилищах!${incText ? ` (${incText})` : ''}${rivalNote}`);
+      } else {
+        showToast(`День ${date.day}.${incText ? ` Доход: ${incText}.` : ''}${rivalNote}`);
+      }
+      render();
+      return;
+    }
     if (hotseatNextPlayer) {
       showToast(`Неделя ${date.week}, День ${date.day} — Ход ${hotseatNextPlayer === 'p2' ? 'Игрока 2' : 'Игрока 1'}.`);
     } else if (newWeek) {
@@ -1964,6 +2079,20 @@ const actions = {
     } else if (incText) {
       showToast(`День ${date.day}. Доход: ${incText}.`);
     }
+    render();
+  },
+
+  chooseChestReward(optionIdx) {
+    if (!app.expedition || !app.chestModal) return;
+    const opt = app.chestModal.options?.[Number(optionIdx)];
+    app.chestModal = null;
+    if (!opt) {
+      render();
+      return;
+    }
+    const res = applyChestReward(app.expedition, opt);
+    sfx.buff();
+    showToast(`Получено: ${res.message}`);
     render();
   },
 
@@ -2018,6 +2147,158 @@ const actions = {
     if (!app.expedition) return;
     sfx.click();
     dismissSupportUnit(app.expedition, unitId);
+    render();
+  },
+
+  openCastleMenu(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+      showToast('Сначала захватите замок на карте.');
+      return;
+    }
+    sfx.click();
+    ensureCastleState(castleObj, app.expedition);
+    app.squadModalSquadId = null;
+    app.chestModal = null;
+    app.castleModalId = castleObj.id;
+    app.castleSelectedSlot = null;
+    if (!app.castleSelectedBuilding) app.castleSelectedBuilding = 'town_hall';
+    if (!app.castleViewTab) app.castleViewTab = 'town';
+    render();
+  },
+
+  closeCastleMenu() {
+    if (!app.castleModalId) return;
+    sfx.click();
+    app.castleModalId = null;
+    app.castleSelectedSlot = null;
+    render();
+  },
+
+  setCastleTab(tab) {
+    sfx.click();
+    app.castleViewTab = tab === 'list' ? 'list' : 'town';
+    render();
+  },
+
+  selectCastleBuilding(key) {
+    sfx.click();
+    app.castleSelectedBuilding = key || 'town_hall';
+    render();
+  },
+
+  upgradeCastleTownHall(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = upgradeTownHall(app.expedition, castleObj);
+    if (res.ok) {
+      sfx.buff();
+      showToast(`Построено: ${res.townHall.name} (+${res.townHall.goldIncome} зол./день).`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  upgradeCastleMageGuild(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = upgradeMageGuild(app.expedition, castleObj);
+    if (res.ok) {
+      sfx.buff();
+      showToast(`${res.mageGuild.name}: +${res.mageGuild.mpRegen} MP/ход героям в замке.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  upgradeCastleDwellingBuilding(castleId, unitTypeId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = upgradeCastleDwelling(app.expedition, castleObj, unitTypeId);
+    if (res.ok) {
+      sfx.buff();
+      showToast(`${res.dwelling.name} ур. ${res.dwelling.level}: прирост ${res.dwelling.weeklyGrowth}/нед. (+${res.addedStock} в наличии).`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  clickCastleSlot(castleId, row, idx) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const sel = app.castleSelectedSlot;
+    if (!sel) {
+      app.castleSelectedSlot = { row, idx };
+      sfx.click();
+      render();
+      return;
+    }
+    if (sel.row === row && sel.idx === idx) {
+      app.castleSelectedSlot = null;
+      sfx.click();
+      render();
+      return;
+    }
+    const res = transferCastleSlot(app.expedition, castleObj, sel.row, sel.idx, row, idx);
+    app.castleSelectedSlot = null;
+    if (!res.ok) {
+      showToast(res.reason || 'Невозможно переместить отряд.');
+    } else if (!res.noop) {
+      sfx.click();
+    }
+    render();
+  },
+
+  swapCastleHeroesAction(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = swapCastleHeroes(app.expedition, castleObj);
+    app.castleSelectedSlot = null;
+    if (res.ok) {
+      sfx.buff();
+      showToast('Герои поменялись местами.');
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  storeAllCastleCreatures(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = storeAllCreaturesInCastle(app.expedition, castleObj);
+    app.castleSelectedSlot = null;
+    if (res.ok) {
+      sfx.click();
+      showToast(`Оставлено в гарнизоне отрядов: ${res.moved}.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  takeAllCastleCreatures(castleId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = takeAllCreaturesFromCastle(app.expedition, castleObj);
+    app.castleSelectedSlot = null;
+    if (res.ok) {
+      sfx.click();
+      showToast(`Забрано из гарнизона отрядов: ${res.moved}.`);
+    } else {
+      showToast(res.reason);
+    }
     render();
   },
 
@@ -2543,6 +2824,7 @@ const actions = {
     app.lootModal = null;
     app.mapPerkHeroId = null;
     app.squadModalSquadId = null;
+    app.castleModalId = null;
     app.screen = 'SUMMARY';
     render();
   },
@@ -2559,6 +2841,7 @@ const actions = {
         app.battle = null;
         app.mapPerkHeroId = null;
         app.squadModalSquadId = null;
+        app.castleModalId = null;
         app.screen = 'TAVERN';
         showToast('Отряд отступил в таверну.');
         render();
@@ -2848,7 +3131,7 @@ const actions = {
     }
 
     if ((sum.type === 'battle' || sum.mode === 'raid_duel') && !sum.expeditionComplete && !sum.hotseat && sum.victory && app.expedition) {
-      const pendingItems = (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
+      const pendingItems = sum.mode === 'map_enemy' ? [] : (sum.droppedItems || []).filter((d) => !d.decision).map((d) => d.item);
       app.battle = null;
       app.summary = null;
       app.screen = 'MAP';

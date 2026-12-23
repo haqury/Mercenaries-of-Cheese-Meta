@@ -1,22 +1,29 @@
 import {
   BASE_MOVE_POINTS,
   CASTLE_NAMES,
+  DEFAULT_CASTLE_FACTION,
+  DEFAULT_EXPEDITION_DIFFICULTY,
   DEFAULT_MAP_SIZE_ID,
   DWELLING_DEFS,
+  EXPEDITION_DIFFICULTIES,
   ENEMY_GROUPS,
   ENEMY_TEMPLATES,
-  HUMAN_CASTLE_DWELLINGS,
-  HUMAN_CASTLE_UNIT_IDS,
   MAP_SIZES,
   MAX_EXPEDITION_UNITS,
+  MINE_RESOURCE_DEFS,
   OBJECT_TYPES,
+  RIVAL_FACTION_COLORS,
   SHRINE_TYPES,
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
   TILE_TYPES,
+  UNDEAD_CASTLE_NAMES,
+  getCastleDwellingsDef,
+  getCastleFactionMeta,
+  getCastleUnitIds,
   getStackSizeLabel,
 } from './constants.js';
-import { calcSquadPower } from './formulas.js';
+import { calcSquadPower, xpToNextLevel } from './formulas.js';
 import { getSquadGlobalBonuses } from '../perks.js';
 import { generateItem } from './items.js';
 import { clone, makeId, pick, randInt } from './rng.js';
@@ -26,40 +33,51 @@ function markRoadTile(tiles, cols, rows, x, y) {
   tiles[y][x].type = TILE_TYPES.ROAD;
 }
 
-function carveRoad(tiles, cols, rows, from, to, meanderScale = 1) {
-  const sx = Math.max(0, Math.min(cols - 1, Math.round(from.x)));
-  const sy = Math.max(0, Math.min(rows - 1, Math.round(from.y)));
-  const tx = Math.max(0, Math.min(cols - 1, Math.round(to.x)));
-  const ty = Math.max(0, Math.min(rows - 1, to.y));
+/**
+ * Прокладывает плавную извилистую дорогу от дочерней точки к уже подключённой
+ * точке дерева (MST). Как только тропа касается существующей дороги, она
+ * вливается в неё Т-образным перекрёстком — это математически гарантирует
+ * отсутствие замкнутых колец и петель даже на тайловой сетке.
+ */
+function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale = 1) {
+  const sx = Math.max(0, Math.min(cols - 1, Math.round(child.x)));
+  const sy = Math.max(0, Math.min(rows - 1, Math.round(child.y)));
+  const tx = Math.max(0, Math.min(cols - 1, Math.round(parent.x)));
+  const ty = Math.max(0, Math.min(rows - 1, Math.round(parent.y)));
   const dx = tx - sx;
   const dy = ty - sy;
   const dist = Math.hypot(dx, dy);
+  const startKey = `${sx},${sy}`;
+
   if (dist < 0.5) {
     markRoadTile(tiles, cols, rows, sx, sy);
-    return;
+    roadSet.add(startKey);
+    return [{ x: sx + 0.5, y: sy + 0.5 }];
   }
 
-  // Перпендикулярный вектор для плавных естественных изгибов дороги в духе HoMM3
   const nx = -dy / dist;
   const ny = dx / dist;
-  const amp = Math.min(4.8, Math.max(0.8, dist * 0.14)) * meanderScale;
+  const amp = Math.min(3.6, Math.max(0.55, dist * 0.11)) * meanderScale;
   const phase1 = Math.random() * Math.PI * 2;
   const phase2 = Math.random() * Math.PI * 2;
-  const freq1 = dist > 14 ? 2.0 : 1.0;
-  const freq2 = dist > 18 ? 3.5 : 2.0;
+  const freq1 = dist > 16 ? 2.0 : 1.0;
+  const freq2 = dist > 22 ? 3.0 : 1.5;
 
-  const steps = Math.max(6, Math.ceil(dist * 2.5));
+  const steps = Math.max(8, Math.ceil(dist * 2.8));
   let prevX = sx;
   let prevY = sy;
+  const polyPoints = [{ x: sx + 0.5, y: sy + 0.5 }];
   markRoadTile(tiles, cols, rows, prevX, prevY);
+  roadSet.add(startKey);
+  const localAdded = new Set([startKey]);
 
-  for (let i = 1; i <= steps; i++) {
+  let joinedExisting = false;
+  for (let i = 1; i <= steps && !joinedExisting; i++) {
     const t = i / steps;
-    // Плавное затухание отклонения у начала и конца, чтобы дорога точно входила в ворота/портал
     const envelope = Math.sin(t * Math.PI);
     const wave =
-      Math.sin(t * Math.PI * freq1 + phase1) * 0.65 +
-      Math.sin(t * Math.PI * freq2 + phase2) * 0.35;
+      Math.sin(t * Math.PI * freq1 + phase1) * 0.68 +
+      Math.sin(t * Math.PI * freq2 + phase2) * 0.32;
     const offset = wave * amp * envelope;
 
     const fx = sx + dx * t + nx * offset;
@@ -67,7 +85,6 @@ function carveRoad(tiles, cols, rows, from, to, meanderScale = 1) {
     const cx = Math.max(1, Math.min(cols - 2, Math.round(fx)));
     const cy = Math.max(1, Math.min(rows - 2, Math.round(fy)));
 
-    // Связываем соседние точки кардинальными шагами, чтобы дорога всегда была цельной лентой
     let stepGuard = cols + rows;
     while ((prevX !== cx || prevY !== cy) && stepGuard-- > 0) {
       if (Math.abs(cx - prevX) >= Math.abs(cy - prevY) && prevX !== cx) {
@@ -75,10 +92,73 @@ function carveRoad(tiles, cols, rows, from, to, meanderScale = 1) {
       } else if (prevY !== cy) {
         prevY += Math.sign(cy - prevY);
       }
+      const key = `${prevX},${prevY}`;
+      // Стыкуемся с уже проложенным деревом дорог без создания циклов
+      if (roadSet.has(key) && !localAdded.has(key)) {
+        polyPoints.push({ x: prevX + 0.5, y: prevY + 0.5 });
+        joinedExisting = true;
+        break;
+      }
       markRoadTile(tiles, cols, rows, prevX, prevY);
+      roadSet.add(key);
+      localAdded.add(key);
+      polyPoints.push({ x: prevX + 0.5, y: prevY + 0.5 });
     }
   }
-  markRoadTile(tiles, cols, rows, tx, ty);
+
+  if (!joinedExisting) {
+    const tKey = `${tx},${ty}`;
+    markRoadTile(tiles, cols, rows, tx, ty);
+    roadSet.add(tKey);
+    polyPoints.push({ x: tx + 0.5, y: ty + 0.5 });
+  }
+  const smoothed = [];
+  for (let i = 0; i < polyPoints.length; i++) {
+    if (i === 0 || i === polyPoints.length - 1 || i % 2 === 0) {
+      smoothed.push(polyPoints[i]);
+    }
+  }
+  return smoothed;
+}
+
+/**
+ * Алгоритм Прима: строит минимальное остовное дерево (MST) между всеми
+ * ключевыми узлами карты (вход, алтарь, замки, портал, ключевые объекты).
+ * Гарантирует ровно N-1 рёбер и отсутствие замкнутых колец.
+ */
+export function buildRoadMst(nodes) {
+  if (!nodes || nodes.length <= 1) return [];
+  const n = nodes.length;
+  const inTree = new Array(n).fill(false);
+  const minDist = new Array(n).fill(Infinity);
+  const parent = new Array(n).fill(-1);
+  minDist[0] = 0;
+  const edges = [];
+
+  for (let iter = 0; iter < n; iter++) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!inTree[i] && minDist[i] < best) {
+        best = minDist[i];
+        u = i;
+      }
+    }
+    if (u === -1) break;
+    inTree[u] = true;
+    if (parent[u] !== -1) {
+      edges.push({ fromIdx: parent[u], toIdx: u, parent: nodes[parent[u]], child: nodes[u] });
+    }
+    for (let v = 0; v < n; v++) {
+      if (inTree[v]) continue;
+      const d = Math.hypot(nodes[u].x - nodes[v].x, nodes[u].y - nodes[v].y);
+      if (d < minDist[v]) {
+        minDist[v] = d;
+        parent[v] = u;
+      }
+    }
+  }
+  return edges;
 }
 
 function paintTerrainBlob(tiles, cols, rows, cx, cy, rx, ry, type) {
@@ -98,17 +178,21 @@ function paintTerrainBlob(tiles, cols, rows, cx, cy, rx, ry, type) {
   }
 }
 
-// HoMM3-шкала проходимости: дорога = 0.75 (20 шагов/день), луг = 1.0 (15 шагов/день), лес = 1.5 (10 шагов/день)
+// HoMM3-шкала проходимости: дорога = 0.75, луг = 1.0; лес, горы и вода непроходимы
 export function getTileMoveCost(tile) {
   if (!tile) return Infinity;
-  if (tile.type === TILE_TYPES.MOUNTAIN || tile.type === TILE_TYPES.WATER) return Infinity;
+  if (tile.type === TILE_TYPES.MOUNTAIN || tile.type === TILE_TYPES.WATER || tile.type === TILE_TYPES.FOREST) return Infinity;
   if (tile.type === TILE_TYPES.ROAD) return 0.75;
-  if (tile.type === TILE_TYPES.FOREST) return 1.5;
   return 1.0;
 }
 
 export function isPassable(tile) {
-  return Boolean(tile && tile.type !== TILE_TYPES.MOUNTAIN && tile.type !== TILE_TYPES.WATER);
+  return Boolean(
+    tile &&
+      tile.type !== TILE_TYPES.MOUNTAIN &&
+      tile.type !== TILE_TYPES.WATER &&
+      tile.type !== TILE_TYPES.FOREST
+  );
 }
 
 export function revealTilesAround(expedition, cx, cy, radius = 5) {
@@ -171,10 +255,12 @@ export function getEnemyThreatInfo(group, squadPower) {
   return { label: 'Опасно', color: '#f0655d', ratio };
 }
 
-export function createDefaultHumanCastleDwellings() {
+export function createDefaultCastleDwellings(faction = DEFAULT_CASTLE_FACTION) {
+  const unitIds = getCastleUnitIds(faction);
+  const defs = getCastleDwellingsDef(faction);
   const dwellings = {};
-  for (const unitTypeId of HUMAN_CASTLE_UNIT_IDS) {
-    const def = HUMAN_CASTLE_DWELLINGS[unitTypeId];
+  for (const unitTypeId of unitIds) {
+    const def = defs[unitTypeId];
     const tpl = SUPPORT_UNIT_TYPES[unitTypeId];
     if (!def || !tpl) continue;
     dwellings[unitTypeId] = {
@@ -184,16 +270,28 @@ export function createDefaultHumanCastleDwellings() {
       unitName: tpl.name,
       unitCost: tpl.cost,
       built: false,
+      level: 0,
+      maxLevel: def.maxLevel || 3,
       stock: 0,
+      baseWeeklyGrowth: def.weeklyGrowth,
       weeklyGrowth: def.weeklyGrowth,
       buildCost: {
-        gold: def.buildCost.gold,
-        wood: def.buildCost.wood,
-        metal: def.buildCost.metal,
+        gold: def.buildCost.gold || 0,
+        wood: def.buildCost.wood || 0,
+        metal: def.buildCost.metal || 0,
+        sulfur: def.buildCost.sulfur || 0,
+        crystals: def.buildCost.crystals || 0,
+        mercury: def.buildCost.mercury || 0,
+        gems: def.buildCost.gems || 0,
       },
+      upgradeCosts: (def.upgradeCosts || []).map((c) => ({ ...c })),
     };
   }
   return dwellings;
+}
+
+export function createDefaultHumanCastleDwellings() {
+  return createDefaultCastleDwellings('human');
 }
 
 function buildEnemyGroup(powerBudget, isCastleGuard = false, castleIndex = 0) {
@@ -211,15 +309,26 @@ function buildEnemyGroup(powerBudget, isCastleGuard = false, castleIndex = 0) {
 
   let tpl;
   if (isCastleGuard) {
-    if (castleIndex === 0 && targetBudget < 95) {
-      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['skeleton', 'goblin'] };
-    } else if (targetBudget < 135) {
+    if (castleIndex === 0) {
+      // Первичный замок без «жёсткой» связки из орков и двух стрелков-культистов на раннем этапе
+      if (targetBudget < 160) {
+        tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['skeleton', 'goblin'] };
+      } else if (targetBudget < 290) {
+        tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton', 'goblin'] };
+      } else if (targetBudget < 460) {
+        tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['orc', 'skeleton', 'bandit'] };
+      } else {
+        tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'skeleton', 'cultist'] };
+      }
+    } else if (targetBudget < 165) {
       tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton'] };
-    } else if (targetBudget < 195) {
+    } else if (targetBudget < 225) {
+      tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton', 'goblin'] };
+    } else if (targetBudget < 275) {
       tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['bandit', 'skeleton', 'cultist'] };
-    } else if (targetBudget < 290) {
+    } else if (targetBudget < 330) {
       tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['orc', 'skeleton', 'cultist'] };
-    } else if (targetBudget < 460) {
+    } else if (targetBudget < 500) {
       tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'skeleton', 'cultist'] };
     } else {
       tpl = { id: 'garrison', name: 'Гарнизон замка', stacks: ['captain', 'dark_knight', 'cultist'] };
@@ -234,9 +343,8 @@ function buildEnemyGroup(powerBudget, isCastleGuard = false, castleIndex = 0) {
       ? [...tpl.stacks, tpl.stacks[0]]
       : tpl.stacks;
 
-  const statScale = Number(
-    Math.max(0.78, Math.min(1.45, 0.8 + Math.max(0, targetBudget - 90) / 1450)).toFixed(2)
-  );
+  // Сложность и бюджет отряда влияют ТОЛЬКО на численность (количество) существ — статы всегда базовые 100%
+  const statScale = 1;
   const perStackBudget = Math.max(16, targetBudget / Math.max(1, stackIds.length));
 
   const units = stackIds.map((typeId, idx) => {
@@ -332,8 +440,15 @@ export function createExpedition(
     Math.round(clonedHeroes.reduce((acc, h) => acc + h.level, 0) / Math.max(1, clonedHeroes.length))
   );
 
-  const basePowerBudget = Math.max(68, Math.round(powerInfo.total * 0.62));
-  const lootLevel = Math.max(1, avgLevel + Math.floor(Math.max(0, powerInfo.total - 200) / 180));
+  const diffId = EXPEDITION_DIFFICULTIES[extraConfig?.difficulty]
+    ? Number(extraConfig.difficulty)
+    : DEFAULT_EXPEDITION_DIFFICULTY;
+  const diffSpec = EXPEDITION_DIFFICULTIES[diffId];
+  const basePowerBudget = Math.max(68, Math.round(powerInfo.total * 0.62 * diffSpec.enemyPowerMult));
+  const lootLevel = Math.max(
+    1,
+    avgLevel + Math.floor(Math.max(0, powerInfo.total - 200) / 180) + (diffSpec.lootLevelBonus || 0)
+  );
 
   // Базовое полотно лугов (очень быстрое выделение даже для 144×144)
   const tiles = new Array(rows);
@@ -352,7 +467,7 @@ export function createExpedition(
   const lakeBlobs = Math.round(3.5 * areaScale);
 
   for (let i = 0; i < forestBlobs; i++) {
-    paintTerrainBlob(tiles, cols, rows, randInt(2, cols - 3), randInt(2, rows - 3), randInt(2, 5), randInt(2, 4), TILE_TYPES.FOREST);
+    paintTerrainBlob(tiles, cols, rows, randInt(2, cols - 3), randInt(2, rows - 3), randInt(1, 3), randInt(1, 3), TILE_TYPES.FOREST);
   }
   for (let i = 0; i < mountainBlobs; i++) {
     paintTerrainBlob(tiles, cols, rows, randInt(3, cols - 4), randInt(3, rows - 4), randInt(1, 4), randInt(1, 3), TILE_TYPES.MOUNTAIN);
@@ -369,8 +484,8 @@ export function createExpedition(
     x: randInt(Math.floor(cols * 0.82), cols - 4),
     y: randInt(Math.floor(rows * 0.25), Math.floor(rows * 0.75)),
   };
-  const altar = {
-    x: Math.min(cols - 4, start.x + randInt(5, Math.max(6, Math.floor(cols * 0.1)))),
+  const nearDwellPos = {
+    x: Math.min(cols - 4, start.x + randInt(4, Math.max(5, Math.floor(cols * 0.09)))),
     y: Math.max(3, Math.min(rows - 4, start.y + randInt(-4, 4))),
   };
 
@@ -429,20 +544,36 @@ export function createExpedition(
     desc: 'Выносит героев, опыт и все предметы, которые они несут при себе',
   });
 
-  const altarOffers = SUPPORT_TYPE_IDS.map((id) => ({
-    unitTypeId: id,
-    ...SUPPORT_UNIT_TYPES[id],
-  }));
-  placeObject(altar.x, altar.y, {
-    id: makeId('obj'),
-    type: OBJECT_TYPES.ALTAR,
-    label: 'Алтарь союзников',
-    offers: altarOffers,
+  // Вместо алтаря поддержки — стартовое жилище существ выбранной фракции (как в HoMM3)
+  const playerCastleFaction = extraConfig?.castleFaction === 'undead' ? 'undead' : DEFAULT_CASTLE_FACTION;
+  const playerFactionMeta = getCastleFactionMeta(playerCastleFaction);
+  const nearDwellType = playerFactionMeta.starterUnitId || 'militia';
+  const nearDwellDef = DWELLING_DEFS[nearDwellType] || { label: 'Казармы ополчения', weeklyGrowth: 6, startStock: 5 };
+  const nearDwellTpl = SUPPORT_UNIT_TYPES[nearDwellType];
+  placeObject(nearDwellPos.x, nearDwellPos.y, {
+    id: makeId('dwell'),
+    type: OBJECT_TYPES.DWELLING,
+    label: nearDwellDef.label,
+    unitTypeId: nearDwellType,
+    unitName: nearDwellTpl?.name || 'Ополченец',
+    unitCost: nearDwellTpl?.cost || 45,
+    stock: nearDwellDef.startStock,
+    weeklyGrowth: nearDwellDef.weeklyGrowth,
   });
+
+  const prelimGoalType =
+    mode === 'hotseat_raid'
+      ? 'hotseat_rival'
+      : extraConfig?.goal || (mode === 'raid' ? 'rival' : 'extract');
+  const prelimRivalCount =
+    prelimGoalType === 'rival'
+      ? Math.max(1, Array.isArray(extraConfig?.rivals) ? extraConfig.rivals.length : extraConfig?.rival ? 1 : 0)
+      : 0;
+  const totalCastlesToPlace = Math.max(sizeSpec.castles, prelimRivalCount > 0 ? 1 + prelimRivalCount : sizeSpec.castles);
 
   // Замки (вход всегда в (pos.x, pos.y), расчищаем площадку 3×2 над воротами для 2.5D-башен)
   const castlePositions = [];
-  for (let i = 0; i < sizeSpec.castles; i++) {
+  for (let i = 0; i < totalCastlesToPlace; i++) {
     const minX = Math.max(6, Math.floor(cols * (0.18 + (i / Math.max(1, sizeSpec.castles)) * 0.58)));
     const maxX = Math.min(cols - 5, Math.max(minX + 4, Math.floor(cols * (0.3 + (i / Math.max(1, sizeSpec.castles)) * 0.58))));
     const pos = pickPoint(Math.max(5, Math.floor(cols * 0.14)), minX, maxX);
@@ -459,35 +590,46 @@ export function createExpedition(
         }
       }
     }
+    const isStarterCastleSlot = i === 0 || (prelimRivalCount > 0 && i <= prelimRivalCount);
     const castleMult =
-      i === 0 ? 0.56 : i === 1 ? 0.78 : Math.min(1.65, 0.96 + (i - 2) * 0.16);
-    const guardBudget = Math.max(46, Math.round(powerInfo.total * castleMult));
+      isStarterCastleSlot
+        ? diffSpec.castleMult
+        : i === 1
+          ? 0.78 * diffSpec.enemyPowerMult
+          : Math.min(1.65, 0.96 + (i - 2) * 0.16) * diffSpec.enemyPowerMult;
+    const guardBudget = Math.max(40, Math.round(powerInfo.total * castleMult));
     placeObject(pos.x, pos.y, {
       id: makeId('castle'),
       type: OBJECT_TYPES.CASTLE,
       faction: 'human',
       factionName: 'Замок людей',
       label: `${CASTLE_NAMES[i % CASTLE_NAMES.length]}${i >= CASTLE_NAMES.length ? ` ${i + 1}` : ''}`,
+      owner: null,
       captured: false,
+      x: pos.x,
+      y: pos.y,
       level: 1,
-      income: 45 + (i % 3) * 15,
-      upgradeCost: 90 + (i % 3) * 25,
+      income: 45,
+      upgradeCost: 120,
+      townHall: { level: 1, maxLevel: 4 },
+      mageGuild: { level: 0, maxLevel: 5 },
       garrisonHero: null,
+      garrisonSupports: [],
       dwellings: createDefaultHumanCastleDwellings(),
       enemy: buildEnemyGroup(guardBudget, true, i),
       lootLevel: lootLevel + Math.min(3, i),
     });
   }
 
-  // Единый извилистый тракт: Старт → Алтарь → Замки → Портал выхода (без квадратных петель)
-  const orderedCastles = [...castlePositions].sort((a, b) => a.x - b.x || a.y - b.y);
-  carveRoad(tiles, cols, rows, start, altar, 0.85);
-  let prevNode = altar;
-  for (const cp of orderedCastles) {
-    carveRoad(tiles, cols, rows, prevNode, cp, 1.05);
-    prevNode = cp;
-  }
-  carveRoad(tiles, cols, rows, prevNode, portal, 1.0);
+  // Узлы для минимального остовного дерева (MST) — единая сеть дорог без колец и петель
+  const roadNodes = [
+    { x: start.x, y: start.y, kind: 'start' },
+    { x: nearDwellPos.x, y: nearDwellPos.y, kind: 'dwelling' },
+    ...castlePositions.map((cp) => ({ x: cp.x, y: cp.y, kind: 'castle' })),
+    { x: portal.x, y: portal.y, kind: 'portal' },
+  ];
+  const roadSet = new Set();
+  const roadPaths = [];
 
   // Золотые рудники — один прямо рядом со стартом, остальные по регионам
   for (let i = 0; i < sizeSpec.mines; i++) {
@@ -495,18 +637,21 @@ export function createExpedition(
       i === 0
         ? { x: Math.min(cols - 3, start.x + randInt(3, 5)), y: Math.max(2, start.y - randInt(2, 4)) }
         : pickPoint(4);
+    const mineDef = MINE_RESOURCE_DEFS[i % MINE_RESOURCE_DEFS.length];
     placeObject(pos.x, pos.y, {
       id: makeId('mine'),
       type: OBJECT_TYPES.MINE,
-      label: i === 0 ? 'Старая шахта' : 'Золотой рудник',
+      resource: mineDef.resource,
+      label: i === 0 ? 'Старая золотая шахта' : mineDef.label,
+      owner: null,
       captured: false,
-      income: 45 + (i % 3) * 15,
+      income: mineDef.resource === 'gold' ? 45 + (i % 2) * 15 : mineDef.income,
     });
-    if (i === 0) carveRoad(tiles, cols, rows, start, pos, 0.65);
+    if (i === 0) roadNodes.push({ x: pos.x, y: pos.y, kind: 'mine' });
   }
 
   // Жилища существ (HoMM3 dwellings)
-  const dwellingTypes = ['archer_servant', 'banner_guard', 'iron_squire', 'hex_acolyte'];
+  const dwellingTypes = ['archer_servant', 'swordsman', 'royal_griffin', 'banner_guard', 'iron_squire', 'hex_acolyte', 'militia'];
   for (let i = 0; i < sizeSpec.dwellings; i++) {
     const utId = dwellingTypes[i % dwellingTypes.length];
     const def = DWELLING_DEFS[utId] || { label: 'Застава', weeklyGrowth: 2, startStock: 2 };
@@ -525,7 +670,7 @@ export function createExpedition(
       stock: def.startStock,
       weeklyGrowth: def.weeklyGrowth,
     });
-    if (i === 0) carveRoad(tiles, cols, rows, start, pos, 0.65);
+    if (i === 0) roadNodes.push({ x: pos.x, y: pos.y, kind: 'dwelling' });
   }
 
   // Святилища / Обелиски / Источники
@@ -545,20 +690,70 @@ export function createExpedition(
     });
   }
 
-  // Сундуки (один гарантированно близко к старту)
+  // Сундуки (как в HoMM3: в 80% случаев предлагают 2 награды на выбор: золото, ресурсы, существа или фиксированный опыт 1→2 ур.)
+  const fixedChestXp = xpToNextLevel(1);
+  const chestCreaturePool = [
+    { typeId: 'militia', min: 3, max: 5 },
+    { typeId: 'archer_servant', min: 2, max: 3 },
+    { typeId: 'banner_guard', min: 1, max: 2 },
+    { typeId: 'iron_squire', min: 1, max: 2 },
+    { typeId: 'royal_griffin', min: 1, max: 2 },
+  ];
+  const rareKeys = ['sulfur', 'crystals', 'mercury', 'gems'];
+  const buildChestOption = (kind) => {
+    if (kind === 'gold') {
+      const amount = randInt(9, 18) * 10;
+      return { kind: 'gold', amount, label: `+${amount} золота` };
+    }
+    if (kind === 'resources') {
+      const res = {};
+      if (Math.random() < 0.55) {
+        res.wood = randInt(2, 4);
+        res.metal = randInt(1, 3);
+      } else {
+        const k1 = pick(rareKeys);
+        const k2 = pick(rareKeys.filter((k) => k !== k1));
+        res[k1] = randInt(1, 2);
+        if (Math.random() < 0.6) res[k2] = 1;
+      }
+      return { kind: 'resources', resources: res, label: 'Ресурсы' };
+    }
+    if (kind === 'creatures') {
+      const spec = pick(chestCreaturePool);
+      const count = randInt(spec.min, spec.max);
+      const tpl = SUPPORT_UNIT_TYPES[spec.typeId];
+      return {
+        kind: 'creatures',
+        unitTypeId: spec.typeId,
+        unitName: tpl?.name || 'Боец',
+        count,
+        label: `${tpl?.name || 'Боец'} ×${count}`,
+      };
+    }
+    return { kind: 'xp', amount: fixedChestXp, label: `+${fixedChestXp} опыта (1→2 ур.)` };
+  };
+  const allChestKinds = ['gold', 'resources', 'creatures', 'xp'];
   for (let i = 0; i < sizeSpec.chests; i++) {
     const pos =
       i === 0
         ? { x: Math.min(cols - 2, start.x + 2), y: Math.max(2, start.y - 1) }
         : pickPoint(2);
     if (tiles[pos.y][pos.x].object) continue;
-    const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.hypot(cols, rows);
+    const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.max(1, Math.hypot(cols, rows));
+    const isChoice = i === 0 ? true : Math.random() < 0.8;
+    const k1 = pick(allChestKinds);
+    const k2 = pick(allChestKinds.filter((k) => k !== k1));
+    const options = isChoice ? [buildChestOption(k1), buildChestOption(k2)] : null;
+    const artifact = isChoice ? null : generateItem(lootLevel + (distNorm > 0.5 ? 1 : 0));
     placeObject(pos.x, pos.y, {
       id: makeId('chest'),
       type: OBJECT_TYPES.CHEST,
-      label: i === 0 ? 'Походный сундук' : 'Сундук с добычей',
-      gold: randInt(40, 95),
-      item: generateItem(lootLevel + (distNorm > 0.5 ? 1 : 0)),
+      label: i === 0 ? 'Походный сундук' : isChoice ? 'Сундук с сокровищами' : 'Сундук с артефактом',
+      isChoice,
+      options,
+      item: artifact,
+      instantReward: null,
+      gold: 0,
       opened: false,
     });
   }
@@ -587,15 +782,15 @@ export function createExpedition(
         : pickPoint(3);
     if (tiles[pos.y][pos.x].object) continue;
     const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.hypot(cols, rows);
-    const distFactor = i === 0 ? 0.38 : 0.44 + distNorm * 0.76;
-    const group = buildEnemyGroup(Math.max(36, Math.round(powerInfo.total * distFactor)), false);
+    const distFactor = (i === 0 ? 0.38 : 0.44 + distNorm * 0.76) * diffSpec.enemyPowerMult;
+    const group = buildEnemyGroup(Math.max(32, Math.round(powerInfo.total * distFactor)), false);
     placeObject(pos.x, pos.y, {
       id: makeId('enemy'),
       type: OBJECT_TYPES.ENEMY,
       label: group.name,
       enemy: group,
       lootLevel: lootLevel + (distNorm > 0.55 ? 1 : 0),
-      goldReward: Math.round(32 + group.power * 0.45),
+      goldReward: Math.round((32 + group.power * 0.45) * diffSpec.goldRewardMult),
       cleared: false,
     });
   }
@@ -664,6 +859,7 @@ export function createExpedition(
   };
 
   let goalMeta = { type: 'extract', total: 0, defeated: 0, label: 'Выбраться через портал' };
+  const rivalFactions = [];
 
   if (mode === 'hotseat_raid' && Array.isArray(extraConfig?.p2Heroes) && extraConfig.p2Heroes.length > 0) {
     const p2Pos = findFarSpawnPoint(0, 1);
@@ -690,7 +886,7 @@ export function createExpedition(
       supportUnits: p2Supports,
       queuedPath: null,
     });
-    carveRoad(tiles, cols, rows, start, p2Pos, 0.8);
+    roadNodes.push({ x: p2Pos.x, y: p2Pos.y, kind: 'p2_start' });
     goalMeta = { type: 'hotseat_rival', total: 1, defeated: 0, label: 'Победить отряд Игрока 2' };
   } else if (goalType === 'rival') {
     const rivalList = Array.isArray(extraConfig?.rivals) && extraConfig.rivals.length > 0
@@ -698,23 +894,70 @@ export function createExpedition(
       : extraConfig?.rival
         ? [extraConfig.rival]
         : [];
+    // Подбираем каждому сопернику ближайший стартовый нейтральный замок (кроме самого ближнего к игроку!)
+    const sortedByPlayerDist = castlePositions
+      .map((cp, ci) => ({ cp, obj: tiles[cp.y]?.[cp.x]?.object, dist: Math.hypot(cp.x - start.x, cp.y - start.y) }))
+      .filter((e) => e.obj && e.obj.type === OBJECT_TYPES.CASTLE)
+      .sort((a, b) => a.dist - b.dist);
+    const reservedCastleIds = new Set(sortedByPlayerDist[0]?.obj?.id ? [sortedByPlayerDist[0].obj.id] : []);
+
     rivalList.forEach((rival, idx) => {
       if (!rival) return;
-      const rPos = findFarSpawnPoint(idx, rivalList.length);
+      const homeEntry =
+        sortedByPlayerDist
+          .slice()
+          .reverse()
+          .find((e) => !reservedCastleIds.has(e.obj.id)) || null;
+      if (homeEntry) reservedCastleIds.add(homeEntry.obj.id);
+
+      let rPos = null;
+      if (homeEntry) {
+        // Спавним бота в 2–4 клетках от его стартового НЕЙТРАЛЬНОГО замка (как игрока — первый замок нужно захватить!)
+        const candOffsets = [
+          [3, 1], [-3, 1], [1, 3], [2, 2], [-2, 2], [3, 0], [-3, 0], [0, 3], [2, -2], [-2, -2], [1, -3], [0, -3],
+        ];
+        for (const [ox, oy] of candOffsets) {
+          const tx = homeEntry.cp.x + ox;
+          const ty = homeEntry.cp.y + oy;
+          if (tx < 1 || ty < 1 || tx >= cols - 1 || ty >= rows - 1) continue;
+          if (!isPassable(tiles[ty][tx]) || tiles[ty][tx].object) continue;
+          if (Math.hypot(tx - start.x, ty - start.y) < 5) continue;
+          rPos = { x: tx, y: ty };
+          break;
+        }
+      }
+      if (!rPos) rPos = findFarSpawnPoint(idx, rivalList.length);
       if (idx === 0) rivalObjectivePos = rPos;
       revealedGoalPositions.push(rPos);
-      const rHeroes = Array.isArray(rival.heroes) ? rival.heroes : [];
-      const totalCount = Math.max(1, rHeroes.length);
+
+      const factionId = `ai_${idx}`;
+      const color = RIVAL_FACTION_COLORS[idx % RIVAL_FACTION_COLORS.length];
+      const rivalClone = clone(rival);
+      if (!Array.isArray(rivalClone.heroes)) rivalClone.heroes = [];
+      if (!Array.isArray(rivalClone.supportUnits)) rivalClone.supportUnits = [];
+      const rHeroes = rivalClone.heroes;
+      const rivalBasePower = Math.max(120, Math.round(rivalClone.power || calcSquadPower(rHeroes).total || basePowerBudget));
+      rivalClone.basePower = rivalBasePower;
+      if (homeEntry?.obj) {
+        const fairGuard = Math.max(45, Math.round(rivalBasePower * diffSpec.castleMult));
+        homeEntry.obj.enemy = buildEnemyGroup(fairGuard, true, 0);
+      }
+      const totalCount = Math.max(1, rHeroes.length + rivalClone.supportUnits.length);
+      const maxMove = BASE_MOVE_POINTS + getSquadGlobalBonuses(rHeroes).mapSpeed;
+      const objId = makeId('rival');
+
       placeObject(rPos.x, rPos.y, {
-        id: makeId('rival'),
+        id: objId,
         type: OBJECT_TYPES.ENEMY,
         isRivalHeroSquad: true,
+        rivalFactionId: factionId,
+        factionColor: color,
         goalTarget: true,
         label: `Соперник: ${rival.name}`,
-        rival: clone(rival),
+        rival: rivalClone,
         enemy: {
           name: rival.name,
-          units: [{ typeId: 'captain', count: Math.min(4, totalCount) }],
+          units: [{ typeId: 'captain', count: Math.min(4, Math.max(1, rHeroes.length)) }],
           totalCount,
           sizeLabel: getStackSizeLabel(totalCount),
           power: rival.power || basePowerBudget,
@@ -725,7 +968,36 @@ export function createExpedition(
         goldReward: Math.max(80, rival.rewardMetaGold || 100),
         cleared: false,
       });
-      if (idx === 0) carveRoad(tiles, cols, rows, start, rPos, 0.8);
+
+      rivalFactions.push({
+        id: factionId,
+        name: rival.name,
+        color,
+        alive: true,
+        defeated: false,
+        objId,
+        x: rPos.x,
+        y: rPos.y,
+        homeCastleId: homeEntry?.obj?.id || null,
+        movePoints: maxMove,
+        maxMovePoints: maxMove,
+        localGold: diffSpec.startGold,
+        wood: diffSpec.startWood,
+        metal: diffSpec.startMetal,
+        sulfur: diffSpec.startSulfur || 0,
+        crystals: diffSpec.startCrystals || 0,
+        mercury: diffSpec.startMercury || 0,
+        gems: diffSpec.startGems || 0,
+        heroes: rivalClone.heroes,
+        supportUnits: rivalClone.supportUnits,
+        rival: rivalClone,
+        castlesCaptured: 0,
+        minesCaptured: 0,
+        chestsOpened: 0,
+        lastAction: 'Готовится к захвату первого замка',
+      });
+
+      if (idx === 0) roadNodes.push({ x: rPos.x, y: rPos.y, kind: 'rival' });
     });
     goalMeta = {
       type: 'rival',
@@ -766,7 +1038,7 @@ export function createExpedition(
         goldReward: Math.round(120 + tpl.tier * 35),
         cleared: false,
       });
-      if (idx === 0) carveRoad(tiles, cols, rows, start, mPos, 0.8);
+      if (idx === 0) roadNodes.push({ x: mPos.x, y: mPos.y, kind: 'boss' });
       targetsMeta.push({ id: objId, name: tpl.name, tier: tpl.tier, killed: false });
     });
     goalMeta = {
@@ -778,12 +1050,26 @@ export function createExpedition(
     };
   }
 
+  // Строим минимальное остовное дерево (Prim MST) и прокладываем тракт без единой петли
+  const mstEdges = buildRoadMst(roadNodes);
+  for (const edge of mstEdges) {
+    const poly = carveRoadToTree(tiles, cols, rows, edge.child, edge.parent, roadSet, 0.92);
+    if (poly.length >= 2) {
+      roadPaths.push({
+        from: { x: edge.parent.x, y: edge.parent.y, kind: edge.parent.kind },
+        to: { x: edge.child.x, y: edge.child.y, kind: edge.child.kind },
+        points: poly,
+      });
+    }
+  }
+
   const expedition = {
     id: makeId('exp'),
     mode,
     hotseat: mode === 'hotseat_raid',
     hotseatTurn: mode === 'hotseat_raid' ? 'p1' : null,
     goal: goalMeta,
+    rivalFactions,
     rivalObjectivePos,
     sizeId: sizeSpec.id,
     sizeLabel: sizeSpec.label,
@@ -791,6 +1077,7 @@ export function createExpedition(
     cols,
     rows,
     tiles,
+    roadPaths,
     squads,
     activeSquadId: primarySquadId,
     // Синхронизируемые зеркала активного отряда для обратной совместимости
@@ -802,9 +1089,21 @@ export function createExpedition(
     entryPower: powerInfo.total,
     lootLevel,
     bonusMovePerm: 0,
-    localGold: 150,
-    wood: 0,
-    metal: 0,
+    difficulty: diffId,
+    difficultyName: diffSpec.name,
+    difficultyLabel: diffSpec.label,
+    difficultyColor: diffSpec.color,
+    goldRewardMult: diffSpec.goldRewardMult,
+    enemyPowerMult: diffSpec.enemyPowerMult,
+    playerCastleFaction,
+    primaryCastleId,
+    localGold: diffSpec.startGold,
+    wood: diffSpec.startWood,
+    metal: diffSpec.startMetal,
+    sulfur: diffSpec.startSulfur || 0,
+    crystals: diffSpec.startCrystals || 0,
+    mercury: diffSpec.startMercury || 0,
+    gems: diffSpec.startGems || 0,
     maxSupportUnits: Math.max(clonedSupport.length, Math.max(0, MAX_EXPEDITION_UNITS - clonedHeroes.length)),
     fieldLoot: [],
     extractSlots: [],
@@ -826,11 +1125,15 @@ export function createExpedition(
           ? `Вылазка (${sizeSpec.label}). Цель: победить отряды соперников (${goalMeta.total}).`
           : goalMeta.type === 'monsters'
             ? `Вылазка (${sizeSpec.label}). Цель: убить чудищ 7+ ур. (${goalMeta.total}).`
-            : `Карта ${sizeSpec.label}. Нед. 1, День 1. Цель: выбраться через портал.`,
+            : `Карта ${sizeSpec.label} · Сложность ${diffId}/6 (${diffSpec.name}). Нед. 1, День 1. Цель: выбраться через портал.`,
     ],
   };
 
   revealTilesAround(expedition, start.x, start.y, 7);
+  if (castlePositions[0]) {
+    // Первичный замок сразу виден на карте с первого хода
+    revealTilesAround(expedition, castlePositions[0].x, castlePositions[0].y, 4);
+  }
   if (hotseatPlayer2Start) {
     revealTilesAround(expedition, hotseatPlayer2Start.x, hotseatPlayer2Start.y, 7);
   }

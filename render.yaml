@@ -1,12 +1,14 @@
 services:
   - type: web
-    name: citadel-extraction-tactics
+    name: mercenaries-of-cheese-and-meta
     runtime: node
     plan: free
     buildCommand: npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
+      - key: APP_URL
+        value: "https://mercenaries-of-cheese-and-meta.com"
       - key: ACCESS_PASSWORD
         value: "18111990"
       - key: SESSION_SECRET

@@ -27,6 +27,7 @@ import {
   SPELL_CATALOG,
   getAuraRadius,
   getHeroActiveAuras,
+  getHeroCombatPassiveBonuses,
   getHeroUnlockedCombatSkills,
   getHeroUnlockedSpells,
   getMagicCooldown,
@@ -122,6 +123,8 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     actedThisRound: false,
     hasWaited: false,
     _waitResumed: false,
+    maxRetaliationsPerRound: 1 + getHeroCombatPassiveBonuses(hero).retaliationBonus,
+    retaliationsLeft: 1 + getHeroCombatPassiveBonuses(hero).retaliationBonus,
   };
 }
 
@@ -140,9 +143,10 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   const specRank = bestSpec.rank > 0 ? bestSpec.rank : 0;
   const specStatPct = bestSpec.rank > 0 ? bestSpec.statPct : 0;
   const specSkillBonus = bestSpec.rank > 0 ? bestSpec.skillPct : 0;
+  const specHpFlat = bestSpec.rank > 0 ? (bestSpec.hpFlat || 0) : 0;
   const specMult = 1 + specStatPct;
   const count = Math.max(1, Math.floor(Number(sup.count || 1)));
-  const unitHp = Math.round(tpl.hp * specMult);
+  const unitHp = Math.round(tpl.hp * specMult) + specHpFlat;
   const maxHp = unitHp * count;
   return {
     id: makeId('u'),
@@ -153,6 +157,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     specRank,
     specStatPct,
     specSkillBonus,
+    specHpFlat,
     specHeroName: bestSpec.heroName || '',
     specHeroLevel: bestSpec.heroLevel || 0,
     unitHp,
@@ -196,6 +201,8 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     actedThisRound: false,
     hasWaited: false,
     _waitResumed: false,
+    maxRetaliationsPerRound: 1,
+    retaliationsLeft: 1,
   };
 }
 
@@ -253,6 +260,8 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     actedThisRound: false,
     hasWaited: false,
     _waitResumed: false,
+    maxRetaliationsPerRound: 1,
+    retaliationsLeft: 1,
   };
 }
 
@@ -692,11 +701,6 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
     const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
     if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
-  if (attacker.enemyTypeId && target.team !== attacker.team) {
-    const teamHeroes = (battle?.units || []).filter((u) => u.team === target.team && u.unitKind === 'hero');
-    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [target], getCreatureSpecKeyForEnemy(attacker.enemyTypeId));
-    if (best.rank > 0) specMult *= Math.max(0.4, 1 - best.dmgInReducePct);
-  }
   const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, mult);
   return { raw, absorbed, final, penalty };
@@ -878,6 +882,11 @@ export function advanceToNextTurn(battle, initial = false, skipMarkActed = false
           u.actedThisRound = false;
           u.hasWaited = false;
           u._waitResumed = false;
+          const maxRet = u.unitKind === 'hero'
+            ? 1 + getHeroCombatPassiveBonuses(u).retaliationBonus
+            : Math.max(1, Number(u.maxRetaliationsPerRound || 1));
+          u.maxRetaliationsPerRound = maxRet;
+          u.retaliationsLeft = maxRet;
         }
         rebuildTurnQueue(battle);
         battle.log.unshift(`Раунд ${battle.round}.`);
@@ -1127,11 +1136,6 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
     if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
   }
-  if (attacker.enemyTypeId && target.team !== attacker.team) {
-    const teamHeroes = (battle?.units || []).filter((u) => u.team === target.team && u.unitKind === 'hero');
-    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [target], getCreatureSpecKeyForEnemy(attacker.enemyTypeId));
-    if (best.rank > 0) specMult *= Math.max(0.4, 1 - best.dmgInReducePct);
-  }
   const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0) * specMult;
   const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, effectiveMult);
 
@@ -1253,6 +1257,54 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   return { raw, absorbed, final, penalty, killedUnits };
 }
 
+function triggerCounterAttackIfEligible(battle, attacker, defender) {
+  if (!attacker || !defender || !attacker.alive || !defender.alive) return 0;
+  if (attacker.team === defender.team) return 0;
+  if (hexDistance(attacker, defender) > 1) return 0;
+  const left = Math.max(0, Math.floor(Number(defender.retaliationsLeft ?? 0)));
+  if (left <= 0) return 0;
+  defender.retaliationsLeft = left - 1;
+  const extraCounter = defender.unitKind === 'hero'
+    ? getHeroCombatPassiveBonuses(defender).extraCounterHits
+    : 0;
+  const hits = 1 + extraCounter;
+  let performed = 0;
+  for (let i = 0; i < hits; i++) {
+    if (!attacker.alive || !defender.alive) break;
+    performStrike(
+      battle,
+      defender,
+      attacker,
+      1.0,
+      i === 0 ? 'контрудар' : `контрудар (${i + 1})`,
+      { isRetaliation: true, color: '#f2c27a' }
+    );
+    performed += 1;
+  }
+  return performed;
+}
+
+function executeAttackWithSpeed(battle, attacker, target, mult = 1.0, label = 'атака', opts = {}) {
+  const extraHits = attacker.unitKind === 'hero'
+    ? getHeroCombatPassiveBonuses(attacker).extraAttackHits
+    : 0;
+  const totalHits = 1 + extraHits;
+  for (let i = 0; i < totalHits; i++) {
+    if (!target.alive) break;
+    const hitLabel = i === 0 ? label : `${label} (уд. ${i + 1})`;
+    performStrike(battle, attacker, target, mult, hitLabel, opts);
+  }
+  if (target.alive && !opts.isRanged && !opts.useMagic && hasDualWieldAttack(attacker)) {
+    performStrike(battle, attacker, target, 0.45, 'второй удар', {
+      useOffHand: true,
+      color: '#ffd996',
+    });
+  }
+  if (!opts.isRanged && !opts.useMagic && !opts.isRetaliation) {
+    triggerCounterAttackIfEligible(battle, attacker, target);
+  }
+}
+
 export function performMove(battle, q, r) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive) return false;
@@ -1297,13 +1349,7 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
     battle.log.unshift(`${unit.name} подходит к ${target.name} и атакует.`);
   }
 
-  performStrike(battle, unit, target, 1.0, 'ближняя атака');
-  if (target.alive && hasDualWieldAttack(unit)) {
-    performStrike(battle, unit, target, 0.45, 'второй удар', {
-      useOffHand: true,
-      color: '#ffd996',
-    });
-  }
+  executeAttackWithSpeed(battle, unit, target, 1.0, 'ближняя атака');
   advanceToNextTurn(battle);
   return true;
 }
@@ -1338,7 +1384,7 @@ export function performBasicAttack(battle, targetId, approachHex = null) {
       to: { q: target.q, r: target.r },
       color: projColor,
     });
-    performStrike(battle, unit, target, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+    executeAttackWithSpeed(battle, unit, target, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
       isRanged: true,
       useMagic: isMagic,
       eventType: 'ranged_hit',
@@ -1751,6 +1797,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
     if (skill.id === 'taunt_strike') {
       const rank = Math.max(1, skill.rank || 1);
       performStrike(battle, unit, target, 1.4 + (rank - 1) * 0.12, skill.name);
+      triggerCounterAttackIfEligible(battle, unit, target);
       unit.buffs = unit.buffs.filter((b) => b.type !== 'taunt');
       unit.buffs.push({
         id: makeId('b'),
@@ -1817,6 +1864,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
         eventType: 'attack',
         color: '#f2ca6b',
       });
+      triggerCounterAttackIfEligible(battle, unit, target);
     } else if (tpl.skillType === 'heal_ally') {
       const stackScale = Math.max(1, getAliveStackCount(unit));
       const baseHeal = Math.round(((tpl.mag || tpl.atk || 10) * (tpl.healMult || 2.0) * Math.sqrt(stackScale)) * (1 + specBonus));
@@ -1971,20 +2019,14 @@ export function runEnemyAiTurn(battle) {
           to: { q: closest.q, r: closest.r },
           color: isArrow ? '#f2d9a0' : isMagic ? '#7ec4ff' : '#b77af7',
         });
-        performStrike(battle, unit, closest, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
+        executeAttackWithSpeed(battle, unit, closest, isMagic ? 1.15 : 1.0, isArrow ? 'выстрел' : 'сгусток магии', {
           isRanged: true,
           useMagic: isMagic,
           eventType: 'ranged_hit',
           color: isArrow ? '#fff3cf' : isMagic ? '#a8d8ff' : '#e2b8ff',
         });
       } else {
-        performStrike(battle, unit, closest, 1.0, 'атака');
-        if (closest.alive && hasDualWieldAttack(unit)) {
-          performStrike(battle, unit, closest, 0.45, 'второй удар', {
-            useOffHand: true,
-            color: '#ffd996',
-          });
-        }
+        executeAttackWithSpeed(battle, unit, closest, 1.0, 'атака');
       }
     } else {
       battle.log.unshift(`${unit.name} сближается.`);
@@ -2065,7 +2107,9 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
   }
 
   const droppedItems = [];
-  if (victory) {
+  // Предметы выпадают ТОЛЬКО за штурм замков, PvP и дуэли с соперниками (не за бродячих монстров на карте)
+  const canDropItems = battle.mode === 'map_castle' || battle.mode === 'pvp' || battle.mode === 'raid_duel';
+  if (victory && canDropItems) {
     const count = battle.mode === 'map_castle' ? 2 : 1 + (Math.random() < 0.45 ? 1 : 0);
     for (let i = 0; i < count; i++) {
       const bonusLv = battle.mode === 'map_castle' ? 1 : 0;
