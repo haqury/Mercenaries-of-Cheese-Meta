@@ -521,7 +521,13 @@ export const AURA_MODES = {
   damage: { id: 'damage', name: 'Стихийная аура', color: '#f0894a' },
 };
 
-export const AURA_UPKEEP_MP = 1;
+export const AURA_UPKEEP_MP_PER_LEVEL = 2;
+export const AURA_UPKEEP_MP = AURA_UPKEEP_MP_PER_LEVEL;
+
+export function getAuraUpkeepMp(auraPerk, forcedRank = null) {
+  const rank = Math.max(1, Math.floor(Number(forcedRank ?? auraPerk?.rank ?? 1)));
+  return AURA_UPKEEP_MP_PER_LEVEL * rank;
+}
 
 const AURA_TIER_ROMAN = ['', 'I', 'II', 'III'];
 
@@ -554,7 +560,7 @@ function makeStatBuffAura(id, family, buffStat, tierRank, color) {
     buffStat,
     element: isAtk ? 'fire' : 'water',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
     color,
     radius,
     tierRank,
@@ -575,7 +581,7 @@ function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
     debuffStat,
     element: isAtk ? 'dark' : 'ice',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
     color,
     radius,
     tierRank,
@@ -595,7 +601,7 @@ function makeElementalDamageAura(id, element, tierRank, customLabel = null) {
     mode: 'damage',
     element,
     name: `${baseName} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Врагам в радиусе ${radius} гекс. и владельцу ауры в начале их хода: 6 + 4×ур. + 0.25×МАГ урона (${el.name}, с учётом сопр.; >100% лечит; ур. 1: 10 + 0.25×МАГ). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    desc: `Врагам в радиусе ${radius} гекс. и владельцу ауры в начале их хода: 6 + 4×ур. + 0.25×МАГ урона (${el.name}, с учётом сопр.; >100% лечит; ур. 1: 10 + 0.25×МАГ). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
     color: el.color,
     radius,
     tierRank,
@@ -1389,6 +1395,11 @@ export function getPerkUpgradeCost(hero, branchId) {
     const meta = GLOBAL_SKILL_CATALOG[key];
     return Math.max(1, Math.floor(Number(meta?.cost || 1)));
   }
+  if (branchId.startsWith('aura:')) {
+    const key = branchId.slice(5);
+    const meta = AURA_CATALOG[key];
+    return Math.max(1, Math.floor(Number(meta?.tierRank || 1)));
+  }
   if (branchId.startsWith('spec:')) {
     const key = branchId.slice(5);
     const meta = getCreatureSpecMeta(key);
@@ -1549,7 +1560,7 @@ export function setPerkOption(hero, branchId, field, value) {
   return false;
 }
 
-export function getHeroActiveAuras(heroOrUnit) {
+export function getHeroUnlockedAuras(heroOrUnit) {
   const p = heroOrUnit?.perks;
   if (!p) return [];
   if (p.auras) {
@@ -1563,6 +1574,15 @@ export function getHeroActiveAuras(heroOrUnit) {
     return [{ ...AURA_CATALOG[id], mode: p.aura.mode, element: p.aura.element || 'fire', rank: p.aura.rank }];
   }
   return [];
+}
+
+export function getHeroActiveAuras(heroOrUnit) {
+  const unlocked = getHeroUnlockedAuras(heroOrUnit);
+  if (Array.isArray(heroOrUnit?.enabledAuraIds)) {
+    const enabled = new Set(heroOrUnit.enabledAuraIds);
+    return unlocked.filter((a) => enabled.has(a.id));
+  }
+  return unlocked;
 }
 
 export function getHeroUnlockedSpells(heroOrUnit) {

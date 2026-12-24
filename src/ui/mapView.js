@@ -61,6 +61,7 @@ import {
   getAbilityRequirement,
   formatAuraEffectText,
   getAuraRadius,
+  getAuraUpkeepMp,
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
@@ -731,7 +732,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       const au = AURA_CATALOG[id];
       const lv = p.auras?.[au.id] || 0;
       const effNow = formatAuraEffectText(au, Math.max(1, lv));
-      const effNote = lv > 0 ? `сейчас: ${effNow}` : `на ур.1: ${effNow}`;
+      const upkeepNow = getAuraUpkeepMp(au, Math.max(1, lv));
+      const effNote = lv > 0 ? `сейчас: ${effNow}, ${upkeepNow} MP/ход` : `на ур.1: ${effNow}, ${upkeepNow} MP/ход`;
       return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (${effNote})`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
     }).join('');
     const globalBody = GLOBAL_SKILL_IDS.map((id) => {

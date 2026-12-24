@@ -11,11 +11,11 @@ import {
   ENEMY_TEMPLATES,
   EXPEDITION_DIFFICULTIES,
   EXPEDITION_DIFFICULTY_IDS,
+  INITIAL_TAVERN_SLOTS,
   ITEM_SLOTS,
   MAP_SIZES,
   MAP_SIZE_IDS,
   MAX_ACTIVE_SQUAD,
-  MAX_TAVERN_SLOTS,
   MONSTER_TARGET_IDS,
   ROLES,
   SHOP_REFRESH_PRICE,
@@ -45,8 +45,8 @@ import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderItemIconSvg } from './gearIcons.js';
 
 export function getSlotPrice(save) {
-  const extra = Math.max(0, (save.tavernSlots || 7) - 7);
-  return Math.round(BASE_SLOT_PRICE + extra * 25);
+  const extra = Math.max(0, Math.floor(Number(save?.tavernSlots ?? INITIAL_TAVERN_SLOTS)) - INITIAL_TAVERN_SLOTS);
+  return Math.round(BASE_SLOT_PRICE * (2 ** extra));
 }
 
 export function getHirePrice(save) {
@@ -261,7 +261,7 @@ function renderZoneModalContent(zoneId, app) {
     const hasSquadRoom = squadCount < MAX_ACTIVE_SQUAD;
     const reserveHeroes = save.heroes.filter((h) => !save.activeHeroIds.includes(h.id));
     const hasReserveRoom = reserveHeroes.length < save.tavernSlots;
-    const canBuySlot = save.tavernSlots < MAX_TAVERN_SLOTS && save.metaGold >= slotPrice;
+    const canBuySlot = save.metaGold >= slotPrice;
     const totalHeroes = save.heroes?.length || 0;
     const maxTotalHeroes = MAX_ACTIVE_SQUAD + (save.tavernSlots || 0);
     const canHireMoreTotal = totalHeroes < maxTotalHeroes;
@@ -371,7 +371,7 @@ function renderZoneModalContent(zoneId, app) {
           </div>
           <div class="inn-right-foot">
             <button type="button" class="btn-sm" data-action="buy-slot" ${canBuySlot ? '' : 'disabled'}>
-              ${save.tavernSlots >= MAX_TAVERN_SLOTS ? `Резерв ${save.tavernSlots}/${MAX_TAVERN_SLOTS}` : `+1 резерв (${slotPrice})`}
+              +1 резерв (${slotPrice})
             </button>
             <button type="button" class="btn-primary" data-action="hire-hero" ${canHireHero ? '' : 'disabled'}>
               ${canHireMoreTotal ? `Нанять (${hirePrice} зол.) · ${totalHeroes}/${maxTotalHeroes}` : `Лимит героев ${maxTotalHeroes}/${maxTotalHeroes}`}

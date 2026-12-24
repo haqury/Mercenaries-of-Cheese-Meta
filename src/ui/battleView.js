@@ -1,4 +1,4 @@
-import { ELEMENTS, ELEMENT_IDS, getCreatureTypeMeta } from '../logic/constants.js';
+import { BELT_SIZE, ELEMENTS, ELEMENT_IDS, getCreatureTypeMeta } from '../logic/constants.js';
 import {
   canCastMagicSpell,
   canUnitUseRanged,
@@ -11,6 +11,7 @@ import {
   getRangedPenalty,
   getReachableForActive,
   getUnitAt,
+  getUnitAuraUpkeep,
   getUnitById,
   getUnitHexesAt,
   getValidAttackTargets,
@@ -23,9 +24,12 @@ import {
 import { isCombatAnimating, stepCombatAnimator } from '../combat.js';
 import { hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
 import {
+  formatAuraEffectText,
   getAuraRadius,
+  getAuraUpkeepMp,
   getHeroActiveAuras,
   getHeroExplosiveMagicSpec,
+  getHeroUnlockedAuras,
   getHeroUnlockedCombatSkills,
   getHeroUnlockedRanged,
   getHeroUnlockedSpells,
@@ -64,6 +68,16 @@ function renderSpellSigilSvg(spell) {
     glyph = '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/>';
   }
   return `<svg viewBox="0 0 24 24" width="20" height="20" fill="${esc(col)}" stroke="${esc(col)}" stroke-linejoin="round">${glyph}</svg>`;
+}
+
+function renderAbilitySigilSvg(kind, color = '#7ee0a8') {
+  let glyph = '<path d="M14.5 3.5l6 6L9 21H3v-6L14.5 3.5z" fill="none" stroke-width="2"/><path d="M12.5 5.5l6 6" stroke-width="1.8"/>';
+  if (kind === 'ranged') {
+    glyph = '<path d="M5 19L19 5M13 5h6v6" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 11c2-5 5-7 9-7" fill="none" stroke-width="1.8" stroke-linecap="round"/>';
+  } else if (kind === 'aura') {
+    glyph = '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5" fill="none" stroke-width="1.6" stroke-dasharray="3 2.5"/>';
+  }
+  return `<svg viewBox="0 0 24 24" width="20" height="20" fill="${esc(color)}" stroke="${esc(color)}" stroke-linejoin="round">${glyph}</svg>`;
 }
 
 function renderInspectCardHtml(battle, inspected, active) {
@@ -184,12 +198,16 @@ export function renderBattleView(container, app, actions) {
   }
 
   const isHeroActive = Boolean(active && active.unitKind === 'hero' && (isHotseat || active.team === 'ally'));
+  const isSupportActive = Boolean(active && active.unitKind === 'support' && (isHotseat || active.team === 'ally'));
+  const isPlayerUnit = Boolean(active && !battle.finished && (isHotseat || active.team === 'ally'));
   const unlockedCombatSkills = isHeroActive ? getHeroUnlockedCombatSkills(active) : [];
   const activeCombatSkill =
     unlockedCombatSkills.find((s) => s.id === battle.activeCombatSkillId) || unlockedCombatSkills[0] || null;
+  const hasSupportSkill = Boolean(isSupportActive && active.skillName);
+  const hasSupportPassiveAura = Boolean(isSupportActive && active.skillType === 'passive_aura');
   const canSupportSkill = Boolean(
     isPlayerTurn &&
-      active.unitKind === 'support' &&
+      isSupportActive &&
       active.skillName &&
       active.cooldown === 0 &&
       getValidSkillTargets(battle, active).length > 0
@@ -205,7 +223,20 @@ export function renderBattleView(container, app, actions) {
     unlockedSpells.find((s) => s.id === battle.activeSpellId) || unlockedSpells[0] || null;
   const quickSpells = isHeroActive
     ? Array.from({ length: QUICK_SPELL_SLOTS }, (_, i) => active.quickSpells?.[i] || null)
-    : [];
+    : Array(QUICK_SPELL_SLOTS).fill(null);
+  const beltSlots = isHeroActive && Array.isArray(active.belt)
+    ? Array.from({ length: BELT_SIZE }, (_, i) => active.belt[i] || null)
+    : Array(BELT_SIZE).fill(null);
+  const unlockedAuras = isHeroActive ? getHeroUnlockedAuras(active) : [];
+  const activeAuras = isHeroActive ? getHeroActiveAuras(active) : [];
+  const activeAuraIds = new Set(activeAuras.map((a) => a.id));
+  const auraUpkeep = isHeroActive ? getUnitAuraUpkeep(active) : 0;
+  const canFlee = Boolean(!isHotseat && battle.mode !== 'pvp' && battle.mode !== 'pvp_hotseat');
+  const totalBookCount =
+    unlockedSpells.length +
+    unlockedCombatSkills.length +
+    unlockedRanged.length +
+    (hasSupportSkill || hasSupportPassiveAura ? 1 : 0);
 
   const inspectedUnit = app.inspectedBattleUnitId
     ? getUnitById(battle, app.inspectedBattleUnitId)
@@ -228,52 +259,225 @@ export function renderBattleView(container, app, actions) {
                 ? `${activePlayerPrefix}Дальний бой: выберите врага (штраф от дистанции и укрытий) · ПКМ — осмотр юнита`
                 : `${activePlayerPrefix}Ближний бой: ведите курсор вокруг врага, чтобы выбрать гекс удара · ПКМ — осмотр`;
 
+  const spellbookCombatCards = isHeroActive
+    ? unlockedCombatSkills
+        .map((sk) => {
+          const isSel = battle.modeAction === 'skill' && activeCombatSkill?.id === sk.id;
+          const cd = active.cooldown || 0;
+          const mpCost = sk.mpCost || 0;
+          const canUse = Boolean(
+            isPlayerTurn &&
+              cd === 0 &&
+              ((active.maxMp || 0) === 0 || (active.mp || 0) >= mpCost) &&
+              getValidSkillTargets(battle, active, sk.id).length > 0
+          );
+          return `
+            <div class="spellbook-card spellbook-card-static ${isSel ? 'selected' : ''}">
+              <div class="spellbook-card-head">
+                <span class="spellbook-sigil">${renderAbilitySigilSvg('combat', sk.color || '#7ee0a8')}</span>
+                <div style="min-width:0;flex:1;">
+                  <div class="spellbook-name">${esc(sk.name)} <span class="muted">ур. ${sk.rank || 1}</span></div>
+                  <div class="spellbook-meta tabular">
+                    ${mpCost > 0 ? `<span class="sapphire">${mpCost} MP</span>` : '<span class="emerald">0 MP</span>'}${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+              <div class="spellbook-desc">${esc(sk.desc || '')}</div>
+              <div class="spellbook-card-foot">
+                <button type="button" class="btn-xs ${isSel ? 'btn-active' : 'btn-emerald'}" data-combat-skill="${esc(sk.id)}" ${canUse && !animLocked ? '' : 'disabled'}>Выбрать</button>
+                <span class="muted" style="font-size:10px;">Боевой навык</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('')
+    : hasSupportPassiveAura
+      ? `
+        <div class="spellbook-card spellbook-card-static">
+          <div class="spellbook-card-head">
+            <span class="spellbook-sigil">${renderAbilitySigilSvg('aura', '#dfb350')}</span>
+            <div style="min-width:0;flex:1;">
+              <div class="spellbook-name">Аура знамени <span class="gold" style="font-size:10px;">R${active.auraRadius || 1}</span></div>
+              <div class="spellbook-meta"><span class="gold">Пассивная</span></div>
+            </div>
+          </div>
+          <div class="spellbook-desc">${esc(active.skillDesc || '')}</div>
+          <div class="spellbook-card-foot">
+            <span class="emerald" style="font-size:10.5px;">Действует автоматически</span>
+          </div>
+        </div>
+      `
+      : hasSupportSkill
+        ? `
+          <div class="spellbook-card spellbook-card-static ${battle.modeAction === 'skill' ? 'selected' : ''}">
+            <div class="spellbook-card-head">
+              <span class="spellbook-sigil">${renderAbilitySigilSvg('combat', '#7ee0a8')}</span>
+              <div style="min-width:0;flex:1;">
+                <div class="spellbook-name">${esc(active.skillName)}</div>
+                <div class="spellbook-meta tabular">
+                  ${active.cooldown > 0 ? `<span class="crimson">кд ${active.cooldown}</span>` : '<span class="emerald">Готово</span>'}
+                </div>
+              </div>
+            </div>
+            <div class="spellbook-desc">${esc(active.skillDesc || '')}</div>
+            <div class="spellbook-card-foot">
+              <button type="button" class="btn-xs ${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSupportSkill && !animLocked ? '' : 'disabled'}>Выбрать</button>
+              <span class="muted" style="font-size:10px;">Навык существа</span>
+            </div>
+          </div>
+        `
+        : '';
+
+  const spellbookRangedCards = unlockedRanged
+    .map((r) => {
+      const isSel = battle.modeAction === 'ranged' && selectedRanged?.id === r.id;
+      const canUse = Boolean(isPlayerTurn && getValidRangedTargets(battle, active, r.id).length > 0);
+      return `
+        <div class="spellbook-card spellbook-card-static ${isSel ? 'selected' : ''}">
+          <div class="spellbook-card-head">
+            <span class="spellbook-sigil">${renderAbilitySigilSvg('ranged', '#f0b35a')}</span>
+            <div style="min-width:0;flex:1;">
+              <div class="spellbook-name">${esc(r.name)} <span class="muted">ур. ${r.rank}</span></div>
+              <div class="spellbook-meta"><span class="gold">Дальний бой</span></div>
+            </div>
+          </div>
+          <div class="spellbook-desc">${esc(r.desc || '')}</div>
+          <div class="spellbook-card-foot">
+            <button type="button" class="btn-xs ${isSel ? 'btn-active' : 'btn-emerald'}" data-ranged-mode="${esc(r.id)}" ${canUse && !animLocked ? '' : 'disabled'}>Выбрать</button>
+            <span class="muted" style="font-size:10px;">Способность стрельбы</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const spellbookSpellCards = unlockedSpells
+    .map((sp) => {
+      const cost = getMagicMpCost(sp);
+      const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
+      const canUse = Boolean(
+        isPlayerTurn &&
+          cd === 0 &&
+          ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
+          canCastMagicSpell(battle, active, sp.id)
+      );
+      return `
+        <div class="spellbook-card ${battle.modeAction === 'magic' && selectedSpell?.id === sp.id ? 'selected' : ''}" draggable="true" data-drag-spell="${esc(sp.id)}">
+          <div class="spellbook-card-head">
+            <span class="spellbook-sigil">${renderSpellSigilSvg(sp)}</span>
+            <div style="min-width:0;flex:1;">
+              <div class="spellbook-name">${esc(sp.name)} <span class="gold" style="font-size:10px;">р.${sp.tierRank || 1}</span> <span class="muted">ур. ${sp.rank}</span></div>
+              <div class="spellbook-meta tabular">
+                <span class="sapphire">${cost} MP</span>${sp.element && ELEMENTS[sp.element] ? ` · <span style="color:${esc(ELEMENTS[sp.element].color)}">${esc(ELEMENTS[sp.element].name)}</span>` : ''}${sp.areaRadius ? ` · <span class="muted">R${sp.areaRadius}</span>` : ''}${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="spellbook-desc">${esc(sp.desc || '')}</div>
+          <div class="spellbook-card-foot">
+            <button type="button" class="btn-xs btn-emerald" data-cast-spell="${esc(sp.id)}" ${canUse && !animLocked ? '' : 'disabled'}>Выбрать</button>
+            <span class="muted" style="font-size:10px;">⇄ тяните на панель</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
   const spellbookHtml =
-    app.spellbookOpen && isHeroActive
+    app.spellbookOpen && isPlayerUnit
       ? `
       <div class="spellbook-backdrop" data-action="close-spellbook-bg">
-        <div class="spellbook-modal" role="dialog" aria-label="Книга заклинаний">
+        <div class="spellbook-modal" role="dialog" aria-label="Книга заклинаний и способностей">
           <div class="panel-head">
-            <h3 class="panel-title">Книга заклинаний — ${esc(active.name)}</h3>
+            <h3 class="panel-title">Книга способностей и заклинаний — ${esc(active.name)}</h3>
             <button type="button" class="btn-xs" data-action="close-spellbook">✕</button>
           </div>
           <div class="muted" style="font-size:11.5px;margin-bottom:6px;">
-            Перетащите заклинание на быструю панель внизу или нажмите для применения в бою.
+            Выберите способность или заклинание. Заклинания можно перетащить на быструю панель внизу.
+          </div>
+          <div class="spellbook-sections scroll-y">
+            ${
+              spellbookCombatCards
+                ? `<div class="spellbook-section-title">Боевые способности</div>
+                   <div class="spellbook-grid">${spellbookCombatCards}</div>`
+                : ''
+            }
+            ${
+              spellbookRangedCards
+                ? `<div class="spellbook-section-title">Дальний бой</div>
+                   <div class="spellbook-grid">${spellbookRangedCards}</div>`
+                : ''
+            }
+            ${
+              spellbookSpellCards
+                ? `<div class="spellbook-section-title">Заклинания</div>
+                   <div class="spellbook-grid">${spellbookSpellCards}</div>`
+                : ''
+            }
+            ${
+              !spellbookCombatCards && !spellbookRangedCards && !spellbookSpellCards
+                ? `<div class="muted" style="padding:18px;text-align:center;">У бойца пока нет доступных способностей или заклинаний.</div>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>`
+      : '';
+
+  const auraPanelHtml =
+    app.auraPanelOpen && isHeroActive
+      ? `
+      <div class="spellbook-backdrop" data-action="close-aura-panel-bg">
+        <div class="spellbook-modal" role="dialog" aria-label="Ауры героя">
+          <div class="panel-head">
+            <h3 class="panel-title">Ауры — ${esc(active.name)}</h3>
+            <button type="button" class="btn-xs" data-action="close-aura-panel">✕</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:11.5px;">
+            <span class="tabular">
+              <span class="sapphire">MP: ${active.mp || 0}/${active.maxMp || 0}</span> ·
+              <span class="gold">Расход: ${auraUpkeep} MP/ход</span> ·
+              <span class="muted">Не тратит ход</span>
+            </span>
+            <span style="display:flex;gap:6px;">
+              <button type="button" class="btn-xs btn-emerald" data-action="auras-all-on" ${isPlayerTurn && !animLocked && unlockedAuras.length > 0 ? '' : 'disabled'}>Включить все</button>
+              <button type="button" class="btn-xs" data-action="auras-all-off" ${isPlayerTurn && !animLocked && activeAuras.length > 0 ? '' : 'disabled'}>Выключить все</button>
+            </span>
           </div>
           <div class="spellbook-grid scroll-y">
             ${
-              unlockedSpells.length
-                ? unlockedSpells
-                    .map((sp) => {
-                      const cost = getMagicMpCost(sp);
-                      const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
-                      const canUse = Boolean(
-                        isPlayerTurn &&
-                          cd === 0 &&
-                          ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
-                          canCastMagicSpell(battle, active, sp.id)
-                      );
+              unlockedAuras.length
+                ? unlockedAuras
+                    .map((au) => {
+                      const isOn = activeAuraIds.has(au.id);
+                      const cost = getAuraUpkeepMp(au);
+                      const canEnable = isOn || (active.mp || 0) >= auraUpkeep + cost;
+                      const effText = formatAuraEffectText(au, au.rank);
+                      const scopeLabel = au.mode === 'buff' ? 'Союзники' : au.mode === 'debuff' ? 'Враги' : 'Враги и владелец';
                       return `
-                        <div class="spellbook-card ${battle.modeAction === 'magic' && selectedSpell?.id === sp.id ? 'selected' : ''}" draggable="true" data-drag-spell="${esc(sp.id)}">
+                        <div class="spellbook-card ${isOn ? 'selected' : ''}">
                           <div class="spellbook-card-head">
-                            <span class="spellbook-sigil">${renderSpellSigilSvg(sp)}</span>
+                            <span class="spellbook-sigil" style="border-color:${esc(au.color || '#d2b46a')};">
+                              <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${esc(au.color || '#d2b46a')};box-shadow:0 0 8px ${esc(au.color || '#d2b46a')};"></span>
+                            </span>
                             <div style="min-width:0;flex:1;">
-                              <div class="spellbook-name">${esc(sp.name)} <span class="gold" style="font-size:10px;">р.${sp.tierRank || 1}</span> <span class="muted">ур. ${sp.rank}</span></div>
+                              <div class="spellbook-name">${esc(au.name)} <span class="gold" style="font-size:10px;">р.${au.tierRank || 1}</span> <span class="muted">ур. ${au.rank}</span></div>
                               <div class="spellbook-meta tabular">
-                                <span class="sapphire">${cost} MP</span>${sp.element && ELEMENTS[sp.element] ? ` · <span style="color:${esc(ELEMENTS[sp.element].color)}">${esc(ELEMENTS[sp.element].name)}</span>` : ''}${sp.areaRadius ? ` · <span class="muted">R${sp.areaRadius}</span>` : ''}${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+                                <span class="sapphire">${cost} MP/ход</span> · <span style="color:${esc(au.color || '#e5d8a8')}">${esc(effText)}</span> · <span class="muted">${scopeLabel}</span>
                               </div>
                             </div>
                           </div>
-                          <div class="spellbook-desc">${esc(sp.desc || '')}</div>
+                          <div class="spellbook-desc">${esc(au.desc || '')}</div>
                           <div class="spellbook-card-foot">
-                            <button type="button" class="btn-xs btn-emerald" data-cast-spell="${esc(sp.id)}" ${canUse && !animLocked ? '' : 'disabled'}>Выбрать</button>
-                            <span class="muted" style="font-size:10px;">⇄ тяните на панель</span>
+                            <button type="button" class="btn-xs ${isOn ? 'btn-active' : 'btn-emerald'}" data-toggle-aura="${esc(au.id)}" ${isPlayerTurn && !animLocked && canEnable ? '' : 'disabled'}>
+                              ${isOn ? 'Выключить' : 'Включить'}
+                            </button>
+                            <span class="${isOn ? 'emerald' : 'muted'}" style="font-size:10.5px;">${isOn ? 'Активна' : canEnable ? 'Выключена' : 'Недостаточно MP'}</span>
                           </div>
                         </div>
                       `;
                     })
                     .join('')
-                : `<div class="muted" style="padding:18px;text-align:center;">У героя пока нет открытых заклинаний. Изучите школу магии в окне героя.</div>`
+                : `<div class="muted" style="padding:18px;text-align:center;">У героя пока нет изученных аур.</div>`
             }
           </div>
         </div>
@@ -320,6 +524,7 @@ export function renderBattleView(container, app, actions) {
           <div id="battle-hover-tip" class="map-hover-tip" style="display:none;"></div>
           ${inspectedUnit && inspectedUnit.alive ? renderInspectCardHtml(battle, inspectedUnit, active) : ''}
           ${spellbookHtml}
+          ${auraPanelHtml}
         </div>
         <aside class="battle-log-pane">
           <div class="panel-head">
@@ -333,168 +538,143 @@ export function renderBattleView(container, app, actions) {
       </div>
 
       <div class="battle-bottom-bar">
-        <div class="battle-unit-brief">
-          <div class="battle-unit-title">
-            ${
+        <div class="battle-bottom-row">
+          <div class="battle-unit-brief">
+            <div class="battle-unit-title" title="${
               active
-                ? `${esc(active.name)}${(active.unitKind === 'support' || active.isStack) && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${esc(active.roleName)})`
+                ? esc(`${active.name}${(active.unitKind === 'support' || active.isStack) && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${active.roleName})`)
                 : 'Бой завершён'
+            }">
+              ${
+                active
+                  ? `${esc(active.name)}${(active.unitKind === 'support' || active.isStack) && active.unitHp > 0 ? ` ×${getAliveStackCount(active)}` : ''} (${esc(active.roleName)})`
+                  : 'Бой завершён'
+              }
+            </div>
+            ${
+              active && activeStats
+                ? `<div class="battle-unit-stats tabular">
+                     ОЗ ${active.hp}/${active.maxHp}${(active.maxMp || 0) > 0 ? ` · <span class="sapphire">MP ${active.mp}/${active.maxMp}</span>` : ''} · СИЛ ${activeStats.atk} · СТР ${activeStats.ranged ?? activeStats.atk} · ЗАЩ ${activeStats.def} · СКР ${activeStats.spd}
+                   </div>`
+                : `<div class="battle-unit-stats">&nbsp;</div>`
             }
           </div>
-          ${
-            active && activeStats
-              ? `<div class="battle-unit-stats tabular">
-                   ОЗ ${active.hp}/${active.maxHp}${(active.maxMp || 0) > 0 ? ` · <span class="sapphire">MP ${active.mp}/${active.maxMp}</span>` : ''} · СИЛ ${activeStats.atk} · СТР ${activeStats.ranged ?? activeStats.atk} · ЗАЩ ${activeStats.def} · СКР ${activeStats.spd}
-                 </div>`
-              : ''
-          }
-        </div>
 
-        <div class="battle-actions">
-          <div class="battle-stance-toggle" role="group" aria-label="Тип атаки">
+          <div class="battle-actions">
+            <div class="battle-stance-toggle" role="group" aria-label="Тип атаки">
+              <button
+                type="button"
+                class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'melee' && isPlayerTurn ? 'btn-active' : ''}"
+                data-stance="melee"
+                ${isPlayerTurn && !animLocked ? '' : 'disabled'}
+                title="Ближняя атака: выберите гекс подхода вокруг врага и атакуйте за один ход"
+              >
+                Ближняя
+              </button>
+              <button
+                type="button"
+                class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'ranged' && isPlayerTurn ? 'btn-active' : ''}"
+                data-stance="ranged"
+                ${isPlayerTurn && activeCanRanged && !animLocked ? '' : 'disabled'}
+                title="${activeCanRanged ? 'Дальняя атака через всю карту (урон зависит от расстояния и укрытий)' : 'Текущее оружие не позволяет вести дальнюю атаку'}"
+              >
+                Дальняя
+              </button>
+            </div>
             <button
               type="button"
-              class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'melee' && isPlayerTurn ? 'btn-active' : ''}"
-              data-stance="melee"
-              ${isPlayerTurn && !animLocked ? '' : 'disabled'}
-              title="Ближняя атака: выберите гекс подхода вокруг врага и атакуйте за один ход"
+              class="battle-skill-sub battle-btn-fixed battle-btn-auras tabular ${app.auraPanelOpen && isHeroActive ? 'btn-active' : ''}"
+              data-action="toggle-aura-panel"
+              ${isHeroActive && unlockedAuras.length > 0 && !animLocked ? '' : 'disabled'}
+              title="${isHeroActive && unlockedAuras.length > 0 ? `Включить или выключить ауры героя (не тратит ход; ${auraUpkeep} MP/ход)` : 'У текущего бойца нет изученных аур'}"
             >
-              Ближняя
+              Ауры (${activeAuras.length}/${unlockedAuras.length})
             </button>
             <button
               type="button"
-              class="btn-xs ${battle.modeAction === 'move_attack' && stance === 'ranged' && isPlayerTurn ? 'btn-active' : ''}"
-              data-stance="ranged"
-              ${isPlayerTurn && activeCanRanged && !animLocked ? '' : 'disabled'}
-              title="${activeCanRanged ? 'Дальняя атака через всю карту (урон зависит от расстояния и укрытий)' : 'Текущее оружие не позволяет вести дальнюю атаку'}"
+              class="battle-skill-sub battle-btn-fixed battle-btn-book tabular ${app.spellbookOpen && isPlayerUnit ? 'btn-active' : ''}"
+              data-action="toggle-spellbook"
+              ${isPlayerUnit && !animLocked ? '' : 'disabled'}
+              title="Открыть книгу способностей и заклинаний"
             >
-              Дальняя
+              Книга (${totalBookCount})
+            </button>
+            <button
+              type="button"
+              class="battle-btn-fixed battle-btn-wait"
+              data-action="wait"
+              ${isPlayerTurn && !animLocked && !active?.hasWaited ? '' : 'disabled'}
+              title="Подождать (W): отложить ход до конца раунда (после остальных бойцов, в обратном порядке скорости)"
+            >
+              Подождать
+            </button>
+            <button
+              type="button"
+              class="battle-btn-fixed battle-btn-defend"
+              data-action="defend"
+              ${isPlayerTurn && !animLocked ? '' : 'disabled'}
+            >
+              Оборона
             </button>
           </div>
-          ${
-            isHeroActive
-              ? unlockedCombatSkills
-                  .map((sk) => {
-                    const isSel = battle.modeAction === 'skill' && activeCombatSkill?.id === sk.id;
-                    const canUse = Boolean(
-                      isPlayerTurn &&
-                        (active.cooldown || 0) === 0 &&
-                        ((active.maxMp || 0) === 0 || (active.mp || 0) >= (sk.mpCost || 0)) &&
-                        getValidSkillTargets(battle, active, sk.id).length > 0
-                    );
-                    return `<button type="button" class="${isSel ? 'btn-active' : 'btn-emerald'}" data-combat-skill="${esc(sk.id)}" ${canUse && !animLocked ? '' : 'disabled'} title="${esc(sk.desc || '')}">
-                      ${esc(sk.short || sk.name)}${sk.rank > 1 ? ` (${sk.rank})` : ''}${active.cooldown > 0 ? ` [${active.cooldown}]` : ''}
-                    </button>`;
-                  })
-                  .join('')
-              : active && active.unitKind === 'support' && active.skillType === 'passive_aura'
-                ? `<span class="mono gold" style="font-size:11.5px;padding:4px 8px;border:1px solid rgba(223,179,80,0.45);border-radius:4px;" title="${esc(active.skillDesc || '')}">
-                     Аура знамени (R${active.auraRadius || 1})
-                   </span>`
-              : active && active.unitKind === 'support' && active.skillName
-                ? `<button type="button" class="${battle.modeAction === 'skill' ? 'btn-active' : 'btn-emerald'}" data-action="mode-skill" ${canSupportSkill && !animLocked ? '' : 'disabled'} title="${esc(active.skillDesc || '')}">
-                     ${esc(active.skillName)}${active.cooldown > 0 ? ` (${active.cooldown})` : ''}
-                   </button>`
-                : ''
-          }
-          ${unlockedRanged
-            .map((r) => {
-              const isSelected = battle.modeAction === 'ranged' && selectedRanged?.id === r.id;
-              const canUse = Boolean(isPlayerTurn && getValidRangedTargets(battle, active, r.id).length > 0);
-              return `
-                <button
-                  type="button"
-                  class="battle-skill-sub ${isSelected ? 'btn-active' : ''}"
-                  data-ranged-mode="${esc(r.id)}"
-                  ${canUse && !animLocked ? '' : 'disabled'}
-                  title="${esc(r.desc)}"
-                >
-                  ${esc(r.short || r.name)} (${r.rank})
-                </button>
-              `;
-            })
-            .join('')}
-          ${
-            isHeroActive
-              ? `<button type="button" class="battle-skill-sub ${app.spellbookOpen ? 'btn-active' : ''}" data-action="toggle-spellbook" ${!animLocked ? '' : 'disabled'} title="Открыть книгу заклинаний героя">
-                   Книга (${unlockedSpells.length})
-                 </button>`
-              : ''
-          }
+
+          <div class="battle-quick-spells ${isHeroActive ? '' : 'is-inactive'}" aria-label="Быстрая панель заклинаний">
+            ${quickSpells
+              .map((spId, idx) => {
+                const sp = isHeroActive && spId ? spellMap.get(spId) : null;
+                if (!sp) {
+                  return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="${isHeroActive ? 'Перетащите сюда заклинание из книги' : 'Доступно только герою'}"><span>${idx + 1}</span></div>`;
+                }
+                const cost = getMagicMpCost(sp);
+                const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
+                const isSel = battle.modeAction === 'magic' && selectedSpell?.id === sp.id;
+                const canUse = Boolean(
+                  isPlayerTurn &&
+                    cd === 0 &&
+                    ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
+                    canCastMagicSpell(battle, active, sp.id)
+                );
+                return `
+                  <button
+                    type="button"
+                    class="quick-spell-slot filled ${isSel ? 'selected' : ''}"
+                    data-quick-spell-slot="${idx}"
+                    data-quick-spell-id="${esc(sp.id)}"
+                    ${canUse && !animLocked ? '' : 'disabled'}
+                    title="${esc(`${sp.name} (${cost} MP) — ПКМ очистить слот`)}"
+                  >
+                    ${renderSpellSigilSvg(sp)}
+                    <span class="qs-cost tabular">${cd > 0 ? cd : cost}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="battle-belt ${isHeroActive ? '' : 'is-inactive'}" aria-label="Пояс расходников">
+            ${beltSlots
+              .map((item, idx) =>
+                isHeroActive && item
+                  ? `<button type="button" class="battle-belt-btn" data-use-belt="${idx}" ${isPlayerTurn && !animLocked ? '' : 'disabled'} title="${esc(item.name + ' — ' + (item.desc || ''))}">
+                       ${renderConsumableIconSvg(item)}
+                     </button>`
+                  : `<span class="battle-belt-btn empty" title="${isHeroActive ? 'Пустая ячейка пояса' : 'Доступно только герою'}"></span>`
+              )
+              .join('')}
+          </div>
+
           <button
             type="button"
-            data-action="wait"
-            ${isPlayerTurn && !animLocked && !active?.hasWaited ? '' : 'disabled'}
-            title="Подождать (W): отложить ход до конца раунда (после остальных бойцов, в обратном порядке скорости)"
+            class="btn-danger battle-btn-fixed battle-btn-flee"
+            data-action="flee"
+            ${canFlee && isPlayerTurn && !animLocked ? '' : 'disabled'}
+            title="${canFlee ? 'Сбежать с поля боя: все существа погибнут, живые герои укроются в лазарете замка' : 'Побег недоступен в PvP'}"
           >
-            Подождать
+            Сбежать
           </button>
-          <button type="button" data-action="defend" ${isPlayerTurn && !animLocked ? '' : 'disabled'}>
-            Оборона
-          </button>
-          ${
-            !isHotseat && battle.mode !== 'pvp' && battle.mode !== 'pvp_hotseat'
-              ? `<button type="button" class="btn-danger" data-action="flee" ${isPlayerTurn && !animLocked ? '' : 'disabled'} title="Сбежать с поля боя: все существа погибнут, живые герои укроются в лазарете замка">
-                   Сбежать
-                 </button>`
-              : ''
-          }
         </div>
 
-        ${
-          isHeroActive
-            ? `<div class="battle-quick-spells" aria-label="Быстрая панель заклинаний">
-                 ${quickSpells
-                   .map((spId, idx) => {
-                     const sp = spId ? spellMap.get(spId) : null;
-                     if (!sp) {
-                       return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="Перетащите сюда заклинание из книги"><span>${idx + 1}</span></div>`;
-                     }
-                     const cost = getMagicMpCost(sp);
-                     const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
-                     const isSel = battle.modeAction === 'magic' && selectedSpell?.id === sp.id;
-                     const canUse = Boolean(
-                       isPlayerTurn &&
-                         cd === 0 &&
-                         ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
-                         canCastMagicSpell(battle, active, sp.id)
-                     );
-                     return `
-                       <button
-                         type="button"
-                         class="quick-spell-slot filled ${isSel ? 'selected' : ''}"
-                         data-quick-spell-slot="${idx}"
-                         data-quick-spell-id="${esc(sp.id)}"
-                         ${canUse && !animLocked ? '' : 'disabled'}
-                         title="${esc(`${sp.name} (${cost} MP) — ПКМ очистить слот`)}"
-                       >
-                         ${renderSpellSigilSvg(sp)}
-                         <span class="qs-cost tabular">${cd > 0 ? cd : cost}</span>
-                       </button>
-                     `;
-                   })
-                   .join('')}
-               </div>`
-            : ''
-        }
-
-        ${
-          isHeroActive && Array.isArray(active.belt)
-            ? `<div class="battle-belt" aria-label="Пояс расходников">
-                 ${active.belt
-                   .map((item, idx) =>
-                     item
-                       ? `<button type="button" class="battle-belt-btn" data-use-belt="${idx}" ${isPlayerTurn && !animLocked ? '' : 'disabled'} title="${esc(item.name + ' — ' + (item.desc || ''))}">
-                            ${renderConsumableIconSvg(item)}
-                          </button>`
-                       : `<span class="battle-belt-btn empty" title="Пустая ячейка пояса"></span>`
-                   )
-                   .join('')}
-               </div>`
-            : ''
-        }
-
-        <div class="battle-hint">${esc(hintText)}</div>
+        <div class="battle-hint" title="${esc(hintText)}">${esc(hintText)}</div>
       </div>
     </div>
   `;
@@ -521,17 +701,38 @@ export function renderBattleView(container, app, actions) {
       if (battle.hoverStancePreview === stVal) battle.hoverStancePreview = null;
     });
   });
-  container.querySelector('[data-action="mode-skill"]')?.addEventListener('click', () => actions.setBattleMode('skill'));
+  container.querySelector('[data-action="mode-skill"]')?.addEventListener('click', () => {
+    actions.toggleSpellbook(false);
+    actions.setBattleMode('skill');
+  });
   container.querySelectorAll('[data-combat-skill]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.setBattleMode('skill', { skillId: btn.getAttribute('data-combat-skill') }));
+    btn.addEventListener('click', () => {
+      const skId = btn.getAttribute('data-combat-skill');
+      actions.toggleSpellbook(false);
+      actions.setBattleMode('skill', { skillId: skId });
+    });
   });
   container.querySelectorAll('[data-ranged-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.setBattleMode('ranged', { rangedMode: btn.getAttribute('data-ranged-mode') }));
+    btn.addEventListener('click', () => {
+      const rMode = btn.getAttribute('data-ranged-mode');
+      actions.toggleSpellbook(false);
+      actions.setBattleMode('ranged', { rangedMode: rMode });
+    });
   });
   container.querySelector('[data-action="toggle-spellbook"]')?.addEventListener('click', () => actions.toggleSpellbook());
   container.querySelector('[data-action="close-spellbook"]')?.addEventListener('click', () => actions.toggleSpellbook(false));
   container.querySelector('[data-action="close-spellbook-bg"]')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) actions.toggleSpellbook(false);
+  });
+  container.querySelector('[data-action="toggle-aura-panel"]')?.addEventListener('click', () => actions.toggleAuraPanel());
+  container.querySelector('[data-action="close-aura-panel"]')?.addEventListener('click', () => actions.toggleAuraPanel(false));
+  container.querySelector('[data-action="close-aura-panel-bg"]')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) actions.toggleAuraPanel(false);
+  });
+  container.querySelector('[data-action="auras-all-on"]')?.addEventListener('click', () => actions.setAllBattleAuras(true));
+  container.querySelector('[data-action="auras-all-off"]')?.addEventListener('click', () => actions.setAllBattleAuras(false));
+  container.querySelectorAll('[data-toggle-aura]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleBattleAura(btn.getAttribute('data-toggle-aura')));
   });
   container.querySelector('[data-action="close-inspect"]')?.addEventListener('click', () => actions.inspectBattleUnit(null));
   container.querySelector('[data-action="wait"]')?.addEventListener('click', () => actions.battleWait());
@@ -597,7 +798,8 @@ export function renderBattleView(container, app, actions) {
   const onKeyDown = (e) => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     if (e.key === 'Escape') {
-      if (app.spellbookOpen) actions.toggleSpellbook(false);
+      if (app.auraPanelOpen) actions.toggleAuraPanel(false);
+      else if (app.spellbookOpen) actions.toggleSpellbook(false);
       else if (app.inspectedBattleUnitId) actions.inspectBattleUnit(null);
     } else if (e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') {
       if (isPlayerTurn && !animLocked && !active?.hasWaited) {

@@ -9,7 +9,6 @@ import {
   MAX_ACTIVE_SQUAD,
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
-  MAX_TAVERN_SLOTS,
   OBJECT_TYPES,
   RESOURCE_META,
   ROLES,
@@ -34,6 +33,8 @@ import {
   performUseConsumable,
   performWait,
   runEnemyAiTurn,
+  setAllUnitAuras,
+  toggleUnitAura,
 } from './logic/battle.js';
 import { calcSquadPower } from './logic/formulas.js';
 import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
@@ -191,6 +192,7 @@ const app = {
   battle: null,
   battleOptions: { showGrid: true, showMoveOnHover: true, speed: 1 },
   spellbookOpen: false,
+  auraPanelOpen: false,
   inspectedBattleUnitId: null,
   combatAnimator: createCombatAnimator(1),
   mapTravel: { active: false, renderX: 0, renderY: 0, hopLift: 0, facing: 1 },
@@ -412,6 +414,7 @@ function finalizeBattleNow() {
   }
 
   app.spellbookOpen = false;
+  app.auraPanelOpen = false;
   app.inspectedBattleUnitId = null;
   app.summary = summary;
   app.screen = 'SUMMARY';
@@ -1320,16 +1323,12 @@ const actions = {
   },
 
   buyTavernSlot() {
-    if (app.save.tavernSlots >= MAX_TAVERN_SLOTS) {
-      showToast(`Максимум мест в резерве таверны: ${MAX_TAVERN_SLOTS}.`);
-      return;
-    }
     const price = getSlotPrice(app.save);
     if (app.save.metaGold < price) return;
     app.save.metaGold -= price;
     app.save.tavernSlots += 1;
     sfx.coin();
-    showToast(`Куплено +1 место в резерве таверны (${app.save.tavernSlots}/${MAX_TAVERN_SLOTS}).`);
+    showToast(`Куплено +1 место в резерве таверны (всего: ${app.save.tavernSlots}).`);
     saveProgress();
     render();
   },
@@ -3395,6 +3394,44 @@ const actions = {
   toggleSpellbook(force = null) {
     sfx.click();
     app.spellbookOpen = force === null ? !app.spellbookOpen : Boolean(force);
+    if (app.spellbookOpen) app.auraPanelOpen = false;
+    render();
+  },
+
+  toggleAuraPanel(force = null) {
+    sfx.click();
+    app.auraPanelOpen = force === null ? !app.auraPanelOpen : Boolean(force);
+    if (app.auraPanelOpen) app.spellbookOpen = false;
+    render();
+  },
+
+  toggleBattleAura(auraId) {
+    if (!app.battle || !auraId) return;
+    const active = getActiveUnit(app.battle);
+    if (!active || active.unitKind !== 'hero') return;
+    const res = toggleUnitAura(app.battle, active.id, auraId);
+    if (!res.ok) {
+      if (res.reason) showToast(res.reason, true);
+      return;
+    }
+    sfx.click();
+    render();
+  },
+
+  setAllBattleAuras(enabled) {
+    if (!app.battle) return;
+    const active = getActiveUnit(app.battle);
+    if (!active || active.unitKind !== 'hero') return;
+    const res = setAllUnitAuras(app.battle, active.id, Boolean(enabled));
+    if (enabled && res.skipped > 0) {
+      showToast(
+        res.changed > 0
+          ? `Включено аур: ${res.changed}. Не хватило MP для ${res.skipped}.`
+          : 'Недостаточно MP для включения аур.',
+        res.changed === 0
+      );
+    }
+    sfx.click();
     render();
   },
 

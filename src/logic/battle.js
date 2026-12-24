@@ -34,10 +34,11 @@ import {
   COMBAT_SKILL_CATALOG,
   RANGED_MODES,
   SPELL_CATALOG,
-  AURA_UPKEEP_MP,
   getAuraEffectNumbers,
   getAuraRadius,
+  getAuraUpkeepMp,
   getHeroActiveAuras,
+  getHeroUnlockedAuras,
   getHeroCombatPassiveBonuses,
   getHeroExplosiveMagicSpec,
   getHeroMagicAttackRange,
@@ -200,6 +201,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     cooldown: 0,
     magicCooldown: 0,
     auraSuspended: false,
+    enabledAuraIds: [],
     buffs: [],
     debuffs: [],
     defending: false,
@@ -959,21 +961,103 @@ function addXpRecord(battle, heroId, field, amount) {
   rec.totalXp += amount;
 }
 
+export function getUnitAuraUpkeep(unit) {
+  if (!unit) return 0;
+  return getHeroActiveAuras(unit).reduce((sum, aura) => sum + getAuraUpkeepMp(aura), 0);
+}
+
+export function toggleUnitAura(battle, unitId, auraId, force = null) {
+  const unit = getUnitById(battle, unitId);
+  if (!unit || !unit.alive || unit.unitKind !== 'hero') {
+    return { ok: false, reason: 'Ауры доступны только живому герою.' };
+  }
+  const unlocked = getHeroUnlockedAuras(unit);
+  const aura = unlocked.find((a) => a.id === auraId);
+  if (!aura) {
+    return { ok: false, reason: 'Аура не изучена.' };
+  }
+  if (!Array.isArray(unit.enabledAuraIds)) unit.enabledAuraIds = [];
+  const isOn = unit.enabledAuraIds.includes(auraId);
+  const wantOn = force === null ? !isOn : Boolean(force);
+  if (wantOn === isOn) {
+    return { ok: true, enabled: isOn, aura };
+  }
+  if (!wantOn) {
+    unit.enabledAuraIds = unit.enabledAuraIds.filter((id) => id !== auraId);
+    battle.log.unshift(`${unit.name}: аура «${aura.name}» выключена.`);
+    return { ok: true, enabled: false, aura };
+  }
+  const cost = getAuraUpkeepMp(aura);
+  const currentUpkeep = getUnitAuraUpkeep(unit);
+  if ((unit.mp || 0) < currentUpkeep + cost) {
+    return {
+      ok: false,
+      reason: `Недостаточно MP для «${aura.name}» (нужно ${currentUpkeep + cost} MP/ход, доступно ${unit.mp || 0}).`,
+    };
+  }
+  unit.enabledAuraIds.push(auraId);
+  unit.auraSuspended = false;
+  battle.log.unshift(`${unit.name}: аура «${aura.name}» включена (${cost} MP/ход).`);
+  return { ok: true, enabled: true, aura };
+}
+
+export function setAllUnitAuras(battle, unitId, enabled) {
+  const unit = getUnitById(battle, unitId);
+  if (!unit || !unit.alive || unit.unitKind !== 'hero') {
+    return { ok: false, changed: 0, skipped: 0 };
+  }
+  if (!Array.isArray(unit.enabledAuraIds)) unit.enabledAuraIds = [];
+  if (!enabled) {
+    const changed = unit.enabledAuraIds.length;
+    unit.enabledAuraIds = [];
+    if (changed > 0) battle.log.unshift(`${unit.name}: все ауры выключены.`);
+    return { ok: true, changed, skipped: 0 };
+  }
+  const unlocked = getHeroUnlockedAuras(unit);
+  let changed = 0;
+  let skipped = 0;
+  let totalCost = getUnitAuraUpkeep(unit);
+  for (const aura of unlocked) {
+    if (unit.enabledAuraIds.includes(aura.id)) continue;
+    const cost = getAuraUpkeepMp(aura);
+    if ((unit.mp || 0) >= totalCost + cost) {
+      unit.enabledAuraIds.push(aura.id);
+      totalCost += cost;
+      changed += 1;
+    } else {
+      skipped += 1;
+    }
+  }
+  if (changed > 0) {
+    unit.auraSuspended = false;
+    battle.log.unshift(`${unit.name}: включено аур — ${changed} (${totalCost} MP/ход).`);
+  }
+  return { ok: skipped === 0 || changed > 0, changed, skipped };
+}
+
 /**
  * Применяет тик аур стихийного/физического урона (и учёт ослаблений ауры) в начале хода бойца.
  */
 function applyAuraTicksOnTurnStart(battle, unit) {
-  // Небольшое восстановление MP в начале хода и поддержание активных аур (1 MP суммарно)
-  if (unit.unitKind === 'hero' && (unit.maxMp || 0) > 0) {
-    unit.mp = Math.min(unit.maxMp, (unit.mp || 0) + 2);
-    if (getHeroActiveAuras(unit).length > 0) {
-      const upkeep = AURA_UPKEEP_MP;
-      if (unit.mp >= upkeep) {
-        unit.mp -= upkeep;
-        unit.auraSuspended = false;
-      } else {
-        unit.auraSuspended = true;
+  // В тактическом бою пассивный реген MP отключён.
+  // Поддержание каждой включённой ауры стоит 2 MP/ход за её уровень.
+  if (unit.unitKind === 'hero') {
+    unit.auraSuspended = false;
+    const activeAuras = getHeroActiveAuras(unit);
+    if (activeAuras.length > 0 && Array.isArray(unit.enabledAuraIds)) {
+      const nextEnabled = [];
+      for (const aura of activeAuras) {
+        const cost = getAuraUpkeepMp(aura);
+        if ((unit.mp || 0) >= cost) {
+          unit.mp = Math.max(0, (unit.mp || 0) - cost);
+          nextEnabled.push(aura.id);
+        } else {
+          battle.log.unshift(
+            `${unit.name}: аура «${aura.name}» отключена (недостаточно MP: ${unit.mp || 0}/${cost}).`
+          );
+        }
       }
+      unit.enabledAuraIds = nextEnabled;
     }
   }
 
@@ -2546,9 +2630,6 @@ export function performDefend(battle) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive) return false;
   unit.defending = true;
-  if ((unit.maxMp || 0) > 0) {
-    unit.mp = Math.min(unit.maxMp, (unit.mp || 0) + 4);
-  }
   battle.events.push({
     type: 'buff',
     casterId: unit.id,

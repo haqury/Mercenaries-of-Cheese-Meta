@@ -35,6 +35,7 @@ import {
   getAbilityRequirement,
   formatAuraEffectText,
   getAuraRadius,
+  getAuraUpkeepMp,
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
@@ -373,7 +374,8 @@ export function renderHeroView(container, app, actions) {
     const lv = p.auras?.[au.id] || 0;
     const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
     const effNow = formatAuraEffectText(au, Math.max(1, lv));
-    const radNote = lv > 0 ? `Сейчас: ${effNow} · R${rad} (ранг ${au.tierRank || 1})` : `На ур. 1: ${effNow} · R${rad} (ранг ${au.tierRank || 1})`;
+    const upkeepNow = getAuraUpkeepMp(au, Math.max(1, lv));
+    const radNote = lv > 0 ? `Сейчас: ${effNow} · R${rad} · ${upkeepNow} MP/ход (ранг ${au.tierRank || 1})` : `На ур. 1: ${effNow} · R${rad} · ${upkeepNow} MP/ход (ранг ${au.tierRank || 1})`;
     return renderPerkRow({
       branchId: `aura:${au.id}`,
       title: au.name,

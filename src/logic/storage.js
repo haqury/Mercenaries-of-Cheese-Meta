@@ -1,4 +1,4 @@
-import { INITIAL_TAVERN_SLOTS, MAX_TAVERN_SLOTS, STARTING_META_GOLD, STORAGE_KEY } from './constants.js';
+import { INITIAL_TAVERN_SLOTS, STARTING_META_GOLD, STORAGE_KEY } from './constants.js';
 import { createStarterRoster } from './heroes.js';
 import { createConsumable, generateShopStock } from './items.js';
 import { generatePvpRivals } from './pvp.js';
@@ -50,7 +50,7 @@ export function loadSave() {
       ...createInitialSave(),
       ...parsed,
     });
-    merged.tavernSlots = Math.min(MAX_TAVERN_SLOTS, Math.max(INITIAL_TAVERN_SLOTS, Number(merged.tavernSlots || INITIAL_TAVERN_SLOTS)));
+    merged.tavernSlots = Math.max(INITIAL_TAVERN_SLOTS, Math.floor(Number(merged.tavernSlots || INITIAL_TAVERN_SLOTS)));
     if (!Array.isArray(merged.shopStock) || merged.shopStock.length === 0) {
       const avgLv = merged.heroes.reduce((a, h) => a + (h.level || 1), 0) / Math.max(1, merged.heroes.length);
       merged.shopStock = generateShopStock(avgLv);
