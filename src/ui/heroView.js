@@ -48,6 +48,7 @@ import {
   MOUNT_TYPES,
   OFFHAND_LABELS,
   WEAPON_LABELS,
+  getAvailableAppearanceRolesForHero,
   isEquippedRealItem,
   isTwoHandedWeapon,
   normalizeHeroProgressionAndStorage,
@@ -558,12 +559,27 @@ export function renderHeroView(container, app, actions) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn-sm btn-ghost" data-action="prev-hero" ${save.heroes.length <= 1 ? 'disabled' : ''}>‹ Пред.</button>
-          <span class="muted tabular" style="font-size:12px;">${heroIdx + 1}/${save.heroes.length}</span>
-          <button type="button" class="btn-sm btn-ghost" data-action="next-hero" ${save.heroes.length <= 1 ? 'disabled' : ''}>След. ›</button>
+          ${(() => {
+            const squadHeroes = save.heroes.filter((h) => save.activeHeroIds.includes(h.id));
+            const squadIdx = squadHeroes.findIndex((h) => h.id === hero.id);
+            const canCycleSquad = squadIdx !== -1 && squadHeroes.length > 1;
+            const label = squadIdx !== -1 ? `${squadIdx + 1}/${squadHeroes.length}` : 'Резерв';
+            return `
+              <button type="button" class="btn-sm btn-ghost" data-action="prev-hero" ${canCycleSquad ? '' : 'disabled'}>‹ Пред.</button>
+              <span class="muted tabular" style="font-size:12px;">${label}</span>
+              <button type="button" class="btn-sm btn-ghost" data-action="next-hero" ${canCycleSquad ? '' : 'disabled'}>След. ›</button>
+            `;
+          })()}
           <button type="button" class="btn-sm ${isInSquad ? 'btn-active' : 'btn-primary'}" data-action="toggle-squad" ${hero.postedInCastle ? 'disabled' : ''}>
             ${isInSquad ? 'В отряде ✓' : 'Взять в отряд'}
           </button>
+          <button
+            type="button"
+            class="btn-sm btn-danger"
+            data-action="dismiss-hero"
+            title="${hero.postedInCastle ? 'Сначала снимите героя с поста в замке' : save.heroes.length <= 1 ? 'Нельзя уволить последнего героя' : 'Уволить наёмника'}"
+            ${hero.postedInCastle || save.heroes.length <= 1 ? 'disabled' : ''}
+          >Уволить</button>
         </div>
       </div>
 
@@ -576,8 +592,25 @@ export function renderHeroView(container, app, actions) {
             </div>
 
             <div class="doll-preview-wrap">
-              <canvas id="hero-doll-canvas" width="220" height="250" data-action="cycle-appearance" title="Кликните, чтобы сменить внешность" style="cursor:pointer;"></canvas>
-              <button type="button" class="btn-xs btn-ghost" data-action="cycle-appearance" style="margin-top:-4px;font-size:10.5px;opacity:0.85;">Клик по портрету — внешность</button>
+              ${(() => {
+                const availAppearances = getAvailableAppearanceRolesForHero(hero);
+                const canCycleAppearance = availAppearances.length > 1;
+                return `
+                  <canvas
+                    id="hero-doll-canvas"
+                    width="220"
+                    height="250"
+                    ${canCycleAppearance ? 'data-action="cycle-appearance" title="Кликните, чтобы сменить внешность" style="cursor:pointer;"' : 'title="Для текущего оружия доступна только одна внешность"'}
+                  ></canvas>
+                  <button
+                    type="button"
+                    class="btn-xs btn-ghost"
+                    data-action="cycle-appearance"
+                    style="margin-top:-4px;font-size:10.5px;opacity:${canCycleAppearance ? '0.85' : '0.45'};"
+                    ${canCycleAppearance ? '' : 'disabled'}
+                  >${canCycleAppearance ? `Внешность (${availAppearances.length})` : 'Одна внешность для оружия'}</button>
+                `;
+              })()}
               <div class="doll-stats-strip tabular">
                 <span title="Здоровье">HP <strong>${stats.hp}</strong></span>
                 <span title="Сила (ближний бой)">СИЛ <strong>${stats.atk}</strong></span>
@@ -754,6 +787,7 @@ export function renderHeroView(container, app, actions) {
   container.querySelector('[data-action="prev-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(-1));
   container.querySelector('[data-action="next-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(1));
   container.querySelector('[data-action="toggle-squad"]')?.addEventListener('click', () => actions.toggleActiveHero(hero.id));
+  container.querySelector('[data-action="dismiss-hero"]')?.addEventListener('click', () => actions.dismissHero(hero.id));
   container.querySelectorAll('[data-action="cycle-appearance"]').forEach((el) => {
     el.addEventListener('click', () => actions.cycleHeroAppearance(hero.id));
   });

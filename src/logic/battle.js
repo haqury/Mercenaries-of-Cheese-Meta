@@ -6,6 +6,7 @@ import {
   HEX_ROWS,
   MAX_EXPEDITION_UNITS,
   ROLES,
+  SUPPORT_UNIT_TYPES,
   getCreatureSpecKeyForEnemy,
   getCreatureTemplate,
   getCreatureTypeMeta,
@@ -295,7 +296,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
 function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null) {
   const isObj = entry && typeof entry === 'object';
   const tplId = isObj ? entry.typeId : entry;
-  const tpl = ENEMY_TEMPLATES[tplId] || ENEMY_TEMPLATES.goblin;
+  const tpl = ENEMY_TEMPLATES[tplId] || SUPPORT_UNIT_TYPES[tplId] || ENEMY_TEMPLATES.goblin;
   const rawCount = isObj ? Number(entry.count || 1) : 1;
   const count = Math.max(1, Math.floor(rawCount));
   const statScale =
@@ -314,7 +315,7 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     name: tpl.name,
     short: tpl.short,
     role: 'enemy',
-    roleName: tpl.tier === 3 ? 'Элита' : 'Существо',
+    roleName: tpl.tier >= 6 ? 'Элита' : 'Существо',
     unitKind: 'enemy',
     isStack: true,
     unitHp,
@@ -648,7 +649,10 @@ export function createBattleState(config) {
       const isWide = WIDE_CREATURE_IDS.has(tplId);
       const width = isWide ? 2 : 1;
       const tailDx = isWide ? 1 : 0;
-      const isRanged = tplId === 'cultist' || tplId === 'lich_archon';
+      const isRanged =
+        tplId === 'cultist' ||
+        tplId === 'lich_archon' ||
+        (ENEMY_TEMPLATES[tplId]?.range || SUPPORT_UNIT_TYPES[tplId]?.range || 1) > 1;
       const preferredCols = isWide
         ? (isRanged ? [HEX_COLS - 2, HEX_COLS - 3, HEX_COLS - 4] : [HEX_COLS - 3, HEX_COLS - 2, HEX_COLS - 4])
         : isRanged

@@ -1610,6 +1610,7 @@ export const MONSTER_TARGET_IDS = ['elder_dragon', 'lich_archon', 'void_behemoth
 // Единый реестр специализаций для всех существ игры
 export function getCreatureSpecKeyForEnemy(enemyId) {
   if (enemyId === 'skeleton') return 'ud_skeleton';
+  if (SUPPORT_UNIT_TYPES[enemyId]) return enemyId;
   return `enemy_${enemyId}`;
 }
 

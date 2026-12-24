@@ -16,7 +16,6 @@ import {
   MAP_SIZE_IDS,
   MAX_ACTIVE_SQUAD,
   MAX_TAVERN_SLOTS,
-  MAX_TOTAL_HEROES,
   MONSTER_TARGET_IDS,
   ROLES,
   SHOP_REFRESH_PRICE,
@@ -262,7 +261,8 @@ function renderZoneModalContent(zoneId, app) {
     const hasReserveRoom = reserveHeroes.length < save.tavernSlots;
     const canBuySlot = save.tavernSlots < MAX_TAVERN_SLOTS && save.metaGold >= slotPrice;
     const totalHeroes = save.heroes?.length || 0;
-    const canHireMoreTotal = totalHeroes < MAX_TOTAL_HEROES;
+    const maxTotalHeroes = MAX_ACTIVE_SQUAD + (save.tavernSlots || 0);
+    const canHireMoreTotal = totalHeroes < maxTotalHeroes;
     const canHireHero = canHireMoreTotal && (hasSquadRoom || hasReserveRoom) && save.metaGold >= hirePrice;
     const tab = app.innkeeperTab === 'units' ? 'units' : 'heroes';
 
@@ -347,9 +347,18 @@ function renderZoneModalContent(zoneId, app) {
                             </div>
                             ${posted ? '<div class="sapphire" style="font-size:10.5px;">На посту в замке</div>' : ''}
                           </div>
-                          <button type="button" class="btn-xs ${canAdd ? 'btn-emerald' : ''}" data-squad-toggle-hero="${esc(h.id)}" ${canAdd ? '' : 'disabled'}>
-                            ${posted ? 'На посту' : 'В отряд'}
-                          </button>
+                          <div style="display:flex;align-items:center;gap:6px;flex:none;">
+                            <button type="button" class="btn-xs ${canAdd ? 'btn-emerald' : ''}" data-squad-toggle-hero="${esc(h.id)}" ${canAdd ? '' : 'disabled'}>
+                              ${posted ? 'На посту' : 'В отряд'}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn-xs btn-ghost"
+                              data-dismiss-hero="${esc(h.id)}"
+                              title="${posted ? 'Сначала снимите героя с поста в замке' : totalHeroes <= 1 ? 'Нельзя уволить последнего героя' : 'Уволить наёмника'}"
+                              ${posted || totalHeroes <= 1 ? 'disabled' : ''}
+                            >✕</button>
+                          </div>
                         </div>
                       `;
                     })
@@ -361,7 +370,7 @@ function renderZoneModalContent(zoneId, app) {
               ${save.tavernSlots >= MAX_TAVERN_SLOTS ? `Резерв ${save.tavernSlots}/${MAX_TAVERN_SLOTS}` : `+1 резерв (${slotPrice})`}
             </button>
             <button type="button" class="btn-primary" data-action="hire-hero" ${canHireHero ? '' : 'disabled'}>
-              ${canHireMoreTotal ? `Нанять (${hirePrice} зол.) · ${totalHeroes}/${MAX_TOTAL_HEROES}` : `Лимит героев ${MAX_TOTAL_HEROES}/${MAX_TOTAL_HEROES}`}
+              ${canHireMoreTotal ? `Нанять (${hirePrice} зол.) · ${totalHeroes}/${maxTotalHeroes}` : `Лимит героев ${maxTotalHeroes}/${maxTotalHeroes}`}
             </button>
           </div>
         `
@@ -1039,6 +1048,9 @@ export function renderTavernView(container, app, actions) {
 
   container.querySelectorAll('[data-squad-toggle-hero]').forEach((btn) => {
     btn.addEventListener('click', () => actions.toggleActiveHero(btn.getAttribute('data-squad-toggle-hero')));
+  });
+  container.querySelectorAll('[data-dismiss-hero]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.dismissHero(btn.getAttribute('data-dismiss-hero')));
   });
   container.querySelectorAll('[data-servant-adj]').forEach((btn) => {
     btn.addEventListener('click', () => {

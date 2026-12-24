@@ -152,6 +152,17 @@ export function openHireHeroModal({
     joinSquad: hasSquadRoom,
   };
 
+  const presetToRole = (presetId) => {
+    if (presetId === 'sledopyt') return 'archer';
+    if (presetId === 'charodey') return 'healer';
+    return 'warrior';
+  };
+
+  const initialPresetId = presets[0]?.id || 'ratnik';
+  state.presetId = initialPresetId;
+  state.roleId = presetToRole(initialPresetId);
+  state.name = pickRandomName(state.roleId, usedNames);
+
   const backdrop = document.createElement('div');
   backdrop.id = 'hire-modal-backdrop';
   backdrop.className = 'modal-backdrop';
@@ -166,38 +177,11 @@ export function openHireHeroModal({
     const curPreset = presets.find((p) => p.id === state.presetId) || presets[0];
 
     const stepBody = `
-      <div class="hire-appearance-strip">
-        ${roleIds
-          .map((roleId) => {
-            const role = roles[roleId];
-            if (!role) return '';
-            const selected = state.roleId === roleId;
-            return `
-              <button
-                type="button"
-                class="hire-appearance-tile ${selected ? 'selected' : ''}"
-                data-pick-role="${esc(role.id)}"
-                aria-label="Образ"
-              >
-                <canvas class="hire-appearance-canvas" width="92" height="110" data-hire-portrait="${esc(role.id)}"></canvas>
-              </button>
-            `;
-          })
-          .join('')}
-      </div>
-      <div class="hire-variant-dots" role="group" aria-label="Вариант">
-        ${[0, 1, 2, 3, 4]
-          .map(
-            (seed) =>
-              `<button type="button" class="hire-variant-dot ${state.portraitSeed === seed ? 'active' : ''}" data-pick-seed="${seed}" aria-label="${seed + 1}"></button>`
-          )
-          .join('')}
-      </div>
       <div class="hire-preset-grid scroll-y">
         ${presets
           .map((pr) => {
             const selected = state.presetId === pr.id;
-            const st = computePreviewStats(curRole, pr);
+            const st = computePreviewStats(roles[presetToRole(pr.id)] || curRole, pr);
             return `
               <button type="button" class="hire-option-card ${selected ? 'selected' : ''}" data-pick-preset="${esc(pr.id)}">
                 <div class="hire-option-top">
@@ -260,16 +244,6 @@ export function openHireHeroModal({
 
     backdrop.querySelector('[data-action="cancel"]').addEventListener('click', close);
 
-    backdrop.querySelectorAll('[data-pick-role]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextRole = btn.getAttribute('data-pick-role');
-        if (nextRole && nextRole !== state.roleId) {
-          state.roleId = nextRole;
-          state.name = pickRandomName(nextRole, usedNames);
-        }
-        renderModal();
-      });
-    });
     backdrop.querySelector('#hire-hero-name')?.addEventListener('input', (e) => {
       state.name = e.target.value;
     });
@@ -277,15 +251,11 @@ export function openHireHeroModal({
       state.name = pickRandomName(state.roleId, [...usedNames, state.name]);
       renderModal();
     });
-    backdrop.querySelectorAll('[data-pick-seed]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.portraitSeed = Number(btn.getAttribute('data-pick-seed'));
-        renderModal();
-      });
-    });
     backdrop.querySelectorAll('[data-pick-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.presetId = btn.getAttribute('data-pick-preset');
+        const nextPresetId = btn.getAttribute('data-pick-preset');
+        state.presetId = nextPresetId;
+        state.roleId = presetToRole(nextPresetId);
         renderModal();
       });
     });
@@ -307,13 +277,6 @@ export function openHireHeroModal({
       close();
       if (onSelect) onSelect(payload);
     });
-
-    if (drawPortrait) {
-      backdrop.querySelectorAll('[data-hire-portrait]').forEach((canvas) => {
-        const roleId = canvas.getAttribute('data-hire-portrait');
-        drawPortrait(canvas, { id: `preview_${roleId}`, role: roleId, portraitSeed: state.portraitSeed, level: 1 });
-      });
-    }
   };
 
   renderModal();

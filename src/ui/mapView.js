@@ -644,23 +644,56 @@ function renderSquadMenuModalHtml(exp, squad, app) {
     const meleeCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'melee');
     const rangedCombatSkills = Object.values(COMBAT_SKILL_CATALOG).filter((s) => s.group === 'ranged');
 
+    const openMapSections = app.openMapProgSections || {};
+    const renderMapSection = (id, title, badgeText, bodyHtml) => {
+      if (!bodyHtml.trim()) return '';
+      const isOpen = openMapSections[id] !== false;
+      return `
+        <div class="prog-accordion ${isOpen ? 'open' : 'collapsed'}" data-map-prog-section="${esc(id)}">
+          <button type="button" class="homm-sec-toggle prog-acc-head" data-toggle-map-prog="${esc(id)}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <span class="prog-acc-title">
+              <span class="prog-acc-caret">${isOpen ? '▾' : '▸'}</span>
+              <strong>${esc(title)}</strong>
+            </span>
+            <span class="homm-sec-meta tabular">${esc(badgeText)}</span>
+          </button>
+          ${isOpen ? `<div class="prog-acc-body homm-skills-list">${bodyHtml}</div>` : ''}
+        </div>
+      `;
+    };
+
     const chosenRaceId = p.raceId && RACE_CATALOG[p.raceId] ? p.raceId : null;
-    const skillRowsHtml = [
-      ...RACE_IDS.map((id) => {
-        const r = RACE_CATALOG[id];
-        const isChosen = chosenRaceId === id;
-        return renderHeroProgRow(
-          selHero,
-          { branchId: `race:${id}`, title: `Раса: ${r.name}`, desc: r.desc, rank: isChosen ? 1 : 0, accentColor: r.color, tierRank: 1 },
-          showUnavailable
-        );
-      }),
+    const meleeRanksSum =
+      meleeCombatSkills.reduce((a, sk) => a + Number(p.combatSkills?.[sk.id] || 0), 0) +
+      Object.values(p.meleeSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
+    const rangedRanksSum =
+      rangedCombatSkills.reduce((a, sk) => a + Number(p.combatSkills?.[sk.id] || 0), 0) +
+      Object.values(p.rangedSkills || {}).reduce((a, v) => a + Number(v || 0), 0);
+    const spellsRanksSum =
+      Object.values(p.magicPassives || {}).reduce((a, v) => a + Number(v || 0), 0) +
+      Object.values(p.spells || {}).reduce((a, v) => a + Number(v || 0), 0);
+    const aurasRanksSum = Object.values(p.auras || {}).reduce((a, v) => a + Number(v || 0), 0);
+    const globalRanksSum = GLOBAL_SKILL_IDS.reduce((a, id) => a + Number(p.globalSkills?.[id] || 0), 0);
+    const specsRanksSum = ALL_CREATURE_SPEC_IDS.reduce((a, id) => a + Number(p.creatureSpecs?.[id] || 0), 0);
+
+    const racesBody = RACE_IDS.map((id) => {
+      const r = RACE_CATALOG[id];
+      const isChosen = chosenRaceId === id;
+      return renderHeroProgRow(
+        selHero,
+        { branchId: `race:${id}`, title: `Раса: ${r.name}`, desc: r.desc, rank: isChosen ? 1 : 0, accentColor: r.color, tierRank: 1 },
+        showUnavailable
+      );
+    }).join('');
+    const meleeBody = [
       ...meleeCombatSkills.map((sk) =>
         renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
       ),
       ...Object.values(MELEE_DEBUFF_MODES).map((m) =>
         renderHeroProgRow(selHero, { branchId: `melee:${m.id}`, title: m.name, desc: m.desc, rank: p.meleeSkills?.[m.id] || 0, accentColor: m.color, tierRank: m.tierRank || 1 }, showUnavailable)
       ),
+    ].join('');
+    const rangedBody = [
       ...rangedCombatSkills.map((sk) =>
         renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
       ),
@@ -669,6 +702,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const areaNote = getRangedModeBase(m) === 'line' ? `линия ${sz} г.` : `радиус ${sz} г.`;
         return renderHeroProgRow(selHero, { branchId: `ranged:${m.id}`, title: m.name, desc: `${m.desc} (${areaNote})`, rank: p.rangedSkills?.[m.id] || 0, tierRank: m.tierRank || 1 }, showUnavailable);
       }),
+    ].join('');
+    const spellsBody = [
       ...MAGIC_PASSIVE_IDS.map((id) => {
         const mp = MAGIC_PASSIVE_CATALOG[id];
         const lv = p.magicPassives?.[id] || 0;
@@ -684,37 +719,47 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const name = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
         return renderHeroProgRow(selHero, { branchId: `spell:${sp.id}`, title: name, desc: sp.desc, rank: lv, accentColor: sp.color, tierRank: sp.tierRank || 1 }, showUnavailable);
       }),
-      ...AURA_IDS.map((id) => {
-        const au = AURA_CATALOG[id];
-        const lv = p.auras?.[au.id] || 0;
-        const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
-        return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (фикс. радиус ${rad} г.)`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
-      }),
-      ...GLOBAL_SKILL_IDS.map((id) => {
-        const sk = GLOBAL_SKILL_CATALOG[id];
-        const lv = p.globalSkills?.[id] || 0;
-        const unitSuffix = sk.unit || '';
-        const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}${unitSuffix}` : `на ур.1 +${sk.perRank}${unitSuffix}`;
-        return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
-      }),
-      ...ALL_CREATURE_SPEC_IDS.map((id) => {
-        const meta = getCreatureSpecMeta(id);
-        if (!meta) return '';
-        const lv = p.creatureSpecs?.[id] || 0;
-        const hLv = Math.max(1, Number(selHero.level || 1));
-        const statPct = Math.round((lv || 1) * (6 + hLv * 2));
-        const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
-        const rankNum = meta.tierRank || meta.creatureLevel || 1;
-        const lvEff = lv || 1;
-        const outPctStr = Number((lvEff * (1.5 + hLv * 0.25) * rankNum).toFixed(1));
-        const hpFlat = lvEff * 2 * rankNum;
-        const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
-        const desc =
-          meta.kind === 'wandering'
-            ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · +${outPctStr}% урон · +${hpFlat} HP`
-            : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}%, +${hpFlat} HP` : `+${statPct}%, +${hpFlat} HP на ур.1`}`;
-        return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
-      }),
+    ].join('');
+    const aurasBody = AURA_IDS.map((id) => {
+      const au = AURA_CATALOG[id];
+      const lv = p.auras?.[au.id] || 0;
+      const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
+      return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (фикс. радиус ${rad} г.)`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
+    }).join('');
+    const globalBody = GLOBAL_SKILL_IDS.map((id) => {
+      const sk = GLOBAL_SKILL_CATALOG[id];
+      const lv = p.globalSkills?.[id] || 0;
+      const unitSuffix = sk.unit || '';
+      const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}${unitSuffix}` : `на ур.1 +${sk.perRank}${unitSuffix}`;
+      return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
+    }).join('');
+    const specsBody = ALL_CREATURE_SPEC_IDS.map((id) => {
+      const meta = getCreatureSpecMeta(id);
+      if (!meta) return '';
+      const lv = p.creatureSpecs?.[id] || 0;
+      const hLv = Math.max(1, Number(selHero.level || 1));
+      const statPct = Math.round((lv || 1) * (6 + hLv * 2));
+      const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
+      const rankNum = meta.tierRank || meta.creatureLevel || 1;
+      const lvEff = lv || 1;
+      const outPctStr = Number((lvEff * (1.5 + hLv * 0.25) * rankNum).toFixed(1));
+      const hpFlat = lvEff * 2 * rankNum;
+      const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
+      const desc =
+        meta.kind === 'wandering'
+          ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · +${outPctStr}% урон · +${hpFlat} HP`
+          : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}%, +${hpFlat} HP` : `+${statPct}%, +${hpFlat} HP на ур.1`}`;
+      return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
+    }).join('');
+
+    const skillSectionsHtml = [
+      renderMapSection('races', 'Способности рас (только одна)', chosenRaceId ? `Выбрана: ${RACE_CATALOG[chosenRaceId].name}` : 'Тип: Живое', racesBody),
+      renderMapSection('melee', 'Ближний и стандартный бой', `Уровней: ${meleeRanksSum}`, meleeBody),
+      renderMapSection('ranged', 'Дальний бой', `Уровней: ${rangedRanksSum}`, rangedBody),
+      renderMapSection('spells', 'Заклинания', `Уровней: ${spellsRanksSum}`, spellsBody),
+      renderMapSection('auras', 'Ауры', `Уровней: ${aurasRanksSum}`, aurasBody),
+      renderMapSection('global', 'Глобальная карта', `Уровней: ${globalRanksSum}`, globalBody),
+      renderMapSection('specs', 'Специализация по существам', `Уровней: ${specsRanksSum}`, specsBody),
     ].join('');
 
     rightPaneHtml = `
@@ -772,9 +817,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
             : ''
         }
 
-        <div class="homm-sec-label" style="margin-top:8px;">Способности, магия и специализации</div>
-        <div class="homm-skills-list">
-          ${skillRowsHtml || `<div class="muted" style="font-size:12px;padding:12px;text-align:center;">Изученных навыков пока нет. Нажмите «Показать все».</div>`}
+        <div class="prog-accordion-list" style="margin-top:8px;">
+          ${skillSectionsHtml || `<div class="muted" style="font-size:12px;padding:12px;text-align:center;">Изученных навыков пока нет. Нажмите «Показать все».</div>`}
         </div>
       </div>
     `;
@@ -2147,76 +2191,6 @@ export function renderMapView(container, app, actions) {
 
         ${contextualHtml ? `<div class="sidebar-section homm3-context-box">${contextualHtml}</div>` : ''}
 
-        <div class="homm3-roster-wrap">
-          <div class="homm3-sub-head">
-            <span>ОТРЯД · ${esc(activeSquad.name)}</span>
-            <span class="tabular gold">${activeSquad.heroes.length + activeSquad.supportUnits.length}/${MAX_EXPEDITION_UNITS}</span>
-          </div>
-          <div class="sidebar-section scroll-y homm3-roster-scroll">
-            <div class="homm3-roster-list">
-              ${getSquadSlots(activeSquad)
-                .filter(Boolean)
-                .map((slot) => {
-                  if (slot.kind === 'hero') {
-                    const h = slot.data;
-                    const free = h.perkPoints || 0;
-                    const hStats = getHeroTotalStats(h);
-                    const hHpNow = getHeroCurrentHp(h, hStats.hp);
-                    const hMpNow = getHeroCurrentMp(h, hStats.mp);
-                    const hpPct = Math.max(0, Math.min(100, Math.round((hHpNow / Math.max(1, hStats.hp)) * 100)));
-                    const hpColor = hpPct >= 70 ? '#4ea86d' : hpPct >= 40 ? '#d9a441' : '#cf564f';
-                    const open = app.mapPerkHeroId === h.id;
-                    return `
-                      <div class="homm3-unit-wrap">
-                        <div class="homm3-unit-row ${open ? 'is-open' : ''}">
-                          <button type="button" class="homm3-portrait-btn" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="hero:${esc(h.id)}" title="Открыть героя «${esc(h.name)}»">
-                            <canvas width="38" height="44" data-sidebar-hero-canvas="${esc(h.id)}"></canvas>
-                          </button>
-                          <div class="homm3-unit-info" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="hero:${esc(h.id)}" title="Открыть героя">
-                            <div class="homm3-unit-name-row">
-                              <strong class="homm3-unit-name">${esc(h.name)}</strong>
-                              <span class="homm3-lv-tag tabular">ур.${h.level}</span>
-                            </div>
-                            <div class="homm3-unit-sub tabular">ОЗ ${hHpNow}/${hStats.hp} · MP ${hMpNow}/${hStats.mp}</div>
-                            <div class="homm3-hp-bar" title="Здоровье ${hHpNow}/${hStats.hp} (${hpPct}%)">
-                              <div class="homm3-hp-fill" style="width:${hpPct}%;background:${hpColor};"></div>
-                            </div>
-                          </div>
-                          <button type="button" class="homm3-action-btn ${free > 0 ? 'has-points' : open ? 'is-active' : ''}" data-map-toggle-perk="${esc(h.id)}" title="${free > 0 ? `Свободно очков: ${free}` : 'Перки героя'}">
-                            ${free > 0 ? `+${free}` : 'П'}
-                          </button>
-                        </div>
-                        ${open ? renderPerkDrawerHtml(h, 'map') : ''}
-                      </div>
-                    `;
-                  }
-                  const su = slot.data;
-                  const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
-                  const bestSpec = getSquadBestCreatureSpec(activeSquad.heroes || [], su.typeId);
-                  const specPct = Math.round((bestSpec.statPct || 0) * 100);
-                  return `
-                    <div class="homm3-unit-wrap">
-                      <div class="homm3-unit-row homm3-support-row">
-                        <button type="button" class="homm3-portrait-btn" style="border-color:${esc(tpl.color || '#c89a44')}88;" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="support:${esc(su.id)}" title="Осмотр «${esc(tpl.name)}»">
-                          <canvas width="38" height="44" data-sidebar-support-canvas="${esc(su.typeId)}"></canvas>
-                          <span class="homm3-stack-badge tabular">×${Number(su.count || 1)}</span>
-                        </button>
-                        <div class="homm3-unit-info" data-open-squad-menu="${esc(activeSquad.id)}" data-open-squad-unit="support:${esc(su.id)}" title="Осмотр стека">
-                          <div class="homm3-unit-name-row">
-                            <strong class="homm3-unit-name" style="color:${esc(tpl.color || '#f2ca6b')};">${esc(tpl.name)}</strong>
-                          </div>
-                          <div class="homm3-unit-sub">${esc(tpl.skillName || tpl.role || 'существо')}${specPct > 0 ? ` · <span class="emerald">+${specPct}%</span>` : ''}</div>
-                        </div>
-                        <button type="button" class="homm3-dismiss-btn" data-dismiss-support="${esc(su.id)}" title="Отпустить стек">×</button>
-                      </div>
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>
-          </div>
-        </div>
-
         <div class="map-footer homm3-footer">
           ${
             exp.log[0]
@@ -2395,6 +2369,9 @@ export function renderMapView(container, app, actions) {
   });
   container.querySelector('[data-action="toggle-map-stats"]')?.addEventListener('click', () => {
     actions.toggleMapHeroStats?.();
+  });
+  container.querySelectorAll('[data-toggle-map-prog]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.toggleMapProgSection?.(btn.getAttribute('data-toggle-map-prog')));
   });
   container.querySelectorAll('[data-modal-invest-stat]').forEach((btn) => {
     btn.addEventListener('click', () => {

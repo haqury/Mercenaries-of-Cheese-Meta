@@ -925,3 +925,23 @@ export function resolveSelectedServantStacks(activeHeroes, reserve, activeServan
   }
   return stacks;
 }
+
+/**
+ * Возвращает список ролей (внешних образов), которые реально доступны
+ * для текущего оружия героя (соответствует resolveHeroWeaponSpriteKey в sprites.js).
+ */
+export function getAvailableAppearanceRolesForHero(hero) {
+  const wt = hero?.mainHand?.weaponType || '';
+  const curRole =
+    hero?.role === 'healer' || hero?.role === 'archer' || hero?.role === 'buffer'
+      ? hero.role
+      : 'warrior';
+  if (wt === 'staff' || wt === 'wand') return ['healer', 'buffer'];
+  if (wt === 'sword') return ['warrior'];
+  if (wt === 'bow') return ['archer'];
+  if (wt === 'axe' || wt === 'dagger' || wt === 'horse' || wt === 'wolf' || wt === 'bear') {
+    return [curRole];
+  }
+  return ['warrior', 'healer', 'archer', 'buffer'];
+}
+

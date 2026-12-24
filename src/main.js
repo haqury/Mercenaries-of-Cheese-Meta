@@ -10,7 +10,6 @@ import {
   MAX_EXPEDITION_UNITS,
   MAX_EXTRACT_SLOTS,
   MAX_TAVERN_SLOTS,
-  MAX_TOTAL_HEROES,
   OBJECT_TYPES,
   RESOURCE_META,
   ROLES,
@@ -102,6 +101,7 @@ import {
   createEmptyCreatureReserve,
   equipItemOnDoll,
   getActiveSquadSlotCount,
+  getAvailableAppearanceRolesForHero,
   getHeroSpecSlots,
   investHeroStat,
   isEquippedRealItem,
@@ -143,6 +143,16 @@ const app = {
   chestFilter: 'all',
   openProgSections: {
     stats: true,
+    races: true,
+    melee: true,
+    ranged: true,
+    spells: true,
+    auras: true,
+    specs: true,
+    global: true,
+  },
+  openMapProgSections: {
+    races: true,
     melee: true,
     ranged: true,
     spells: true,
@@ -151,6 +161,7 @@ const app = {
     global: true,
   },
   tavernZoneModal: null, // 'table' | 'counter' | 'recruiter' | 'merchant' | 'board' | 'chest' | null
+  tavernZoneHistory: [],
   hotseatDraft: null, // { kind: 'tournament' | 'raid', p1HeroIds: [], p2HeroIds: [] } | null
   innkeeperTab: 'heroes', // 'heroes' | 'units'
   inspectedTavernServant: null,
@@ -562,6 +573,7 @@ function render() {
         app.focusedHeroId = null;
         app.inspectedHeroId = null;
         app.tavernZoneModal = null;
+        app.tavernZoneHistory = [];
         app.expandedPerkHeroId = null;
         app.mapPerkHeroId = null;
         app.garrisonPickHeroId = null;
@@ -945,6 +957,7 @@ const actions = {
     app.inspectedTavernServant = typeId || null;
     if (typeId && app.tavernZoneModal !== 'recruiter' && app.tavernZoneModal !== 'counter') {
       app.tavernZoneModal = null;
+      app.tavernZoneHistory = [];
     }
     render();
   },
@@ -1016,15 +1029,31 @@ const actions = {
 
   openTavernZone(zoneId) {
     sfx.click();
-    app.tavernZoneModal = zoneId || null;
+    if (!zoneId) {
+      if (Array.isArray(app.tavernZoneHistory) && app.tavernZoneHistory.length > 0) {
+        const prev = app.tavernZoneHistory.pop();
+        app.tavernZoneModal = prev || null;
+      } else {
+        app.tavernZoneModal = null;
+      }
+      if (app.tavernZoneModal !== 'board') app.hotseatDraft = null;
+      render();
+      return;
+    }
+    if (app.tavernZoneModal && app.tavernZoneModal !== zoneId) {
+      if (!Array.isArray(app.tavernZoneHistory)) app.tavernZoneHistory = [];
+      app.tavernZoneHistory.push(app.tavernZoneModal);
+    }
+    app.tavernZoneModal = zoneId;
     if (zoneId !== 'board') app.hotseatDraft = null;
-    if (zoneId) app.inspectedTavernServant = null;
+    app.inspectedTavernServant = null;
     render();
   },
 
   openHeroScreen(heroId) {
     sfx.click();
     app.tavernZoneModal = null;
+    app.tavernZoneHistory = [];
     app.inspectedTavernServant = null;
     app.inspectedHeroId = heroId;
     app.focusedHeroId = heroId;
@@ -1039,10 +1068,11 @@ const actions = {
   },
 
   cycleInspectedHero(delta) {
-    const heroes = app.save.heroes;
-    if (!heroes.length) return;
-    const idx = Math.max(0, heroes.findIndex((h) => h.id === app.inspectedHeroId));
-    const next = (idx + delta + heroes.length) % heroes.length;
+    const heroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (heroes.length <= 1) return;
+    const curIdx = heroes.findIndex((h) => h.id === app.inspectedHeroId);
+    if (curIdx === -1) return;
+    const next = (curIdx + delta + heroes.length) % heroes.length;
     sfx.click();
     app.inspectedHeroId = heroes[next].id;
     app.focusedHeroId = heroes[next].id;
@@ -1229,6 +1259,9 @@ const actions = {
     }
     sfx.coin();
     showToast(`Нанят в резерв: ${res.name} (-${res.price} зол.).`);
+    if (Array.isArray(app.tavernZoneHistory) && app.tavernZoneHistory.length > 0) {
+      app.tavernZoneModal = app.tavernZoneHistory.pop() || null;
+    }
     saveProgress();
     render();
   },
@@ -1307,6 +1340,7 @@ const actions = {
     if (!rival) return;
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     app.tavernZoneModal = null;
+    app.tavernZoneHistory = [];
     sfx.click();
     app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
     app.battle = createBattleState({
@@ -1372,6 +1406,7 @@ const actions = {
     const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
     const sizeId = MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID;
     app.tavernZoneModal = null;
+    app.tavernZoneHistory = [];
     app.hotseatDraft = null;
     sfx.click();
     app.expedition = createExpedition(activeHeroes, servantStacks, sizeId, {
@@ -1499,6 +1534,7 @@ const actions = {
 
     app.hotseatDraft = null;
     app.tavernZoneModal = null;
+    app.tavernZoneHistory = [];
     sfx.click();
 
     if (draft.kind === 'raid') {
@@ -1551,9 +1587,10 @@ const actions = {
     const reserveCount = app.save.heroes.filter((h) => !activeIds.includes(h.id)).length;
     const hasSquadRoom = getActiveSquadSlotCount(app.save) < MAX_ACTIVE_SQUAD;
     const hasReserveRoom = reserveCount < app.save.tavernSlots;
+    const maxTotalHeroes = MAX_ACTIVE_SQUAD + (app.save.tavernSlots || 0);
 
-    if ((app.save.heroes?.length || 0) >= MAX_TOTAL_HEROES) {
-      showToast(`Достигнут лимит героев (${MAX_TOTAL_HEROES}: 1 стартовый + ${MAX_TOTAL_HEROES - 1} нанятых).`);
+    if ((app.save.heroes?.length || 0) >= maxTotalHeroes) {
+      showToast(`Достигнут лимит героев (${maxTotalHeroes}: отряд ${MAX_ACTIVE_SQUAD} + резерв ${app.save.tavernSlots || 0}).`);
       return;
     }
     if (!hasSquadRoom && !hasReserveRoom) {
@@ -1604,7 +1641,6 @@ const actions = {
     }
 
     app.focusedHeroId = hero.id;
-    app.tavernZoneModal = null;
     sfx.coin();
     showToast(
       placedInSquad
@@ -1613,6 +1649,76 @@ const actions = {
     );
     saveProgress();
     render();
+  },
+
+  dismissHero(heroId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    if (app.save.heroes.length <= 1) {
+      showToast('Нельзя уволить последнего героя.');
+      return;
+    }
+    if (hero.postedInCastle) {
+      showToast('Сначала снимите героя с поста в замке.');
+      return;
+    }
+    openConfirmModal({
+      title: `Уволить наёмника «${hero.name}»?`,
+      body: 'Герой будет удалён навсегда. Все надетые предметы, а также содержимое пояса и рюкзака вернутся в общий сундук таверны.',
+      confirmText: 'Уволить',
+      cancelText: 'Отмена',
+      danger: true,
+      onConfirm: () => {
+        const idx = app.save.heroes.findIndex((h) => h.id === heroId);
+        if (idx === -1 || app.save.heroes.length <= 1) return;
+        const target = app.save.heroes[idx];
+        const returned = [];
+        for (const slotKey of ['helmet', 'armor', 'boots', 'gloves', 'mainHand', 'offHand']) {
+          if (isEquippedRealItem(target[slotKey])) {
+            returned.push(target[slotKey]);
+            target[slotKey] = null;
+          }
+        }
+        if (target.equipment && typeof target.equipment === 'object') {
+          for (const k of Object.keys(target.equipment)) {
+            if (target.equipment[k]) {
+              returned.push(target.equipment[k]);
+              target.equipment[k] = null;
+            }
+          }
+        }
+        for (const it of target.belt || []) {
+          if (it) returned.push(it);
+        }
+        for (const it of target.backpack || []) {
+          if (it) returned.push(it);
+        }
+        if (returned.length > 0) {
+          if (!Array.isArray(app.save.inventory)) app.save.inventory = [];
+          app.save.inventory.push(...returned);
+        }
+        app.save.heroes.splice(idx, 1);
+        app.save.activeHeroIds = app.save.activeHeroIds.filter((id) => id !== heroId);
+        clampActiveServants(app.save);
+
+        const fallback = app.save.heroes.find((h) => app.save.activeHeroIds.includes(h.id)) || app.save.heroes[0] || null;
+        if (app.focusedHeroId === heroId) app.focusedHeroId = fallback?.id || null;
+        if (app.inspectedHeroId === heroId) {
+          app.inspectedHeroId = fallback?.id || null;
+          if (app.screen === 'HERO' && !app.inspectedHeroId) {
+            app.screen = 'TAVERN';
+          }
+        }
+        sfx.click();
+        showToast(
+          returned.length > 0
+            ? `Уволен: ${target.name}. В сундук возвращено предметов: ${returned.length}.`
+            : `Уволен: ${target.name}.`
+        );
+        saveProgress();
+        render();
+      },
+    });
   },
 
   equipItem(itemId) {
@@ -1644,8 +1750,13 @@ const actions = {
   cycleHeroAppearance(heroId) {
     const hero = app.save.heroes.find((h) => h.id === heroId);
     if (!hero) return;
-    const curIdx = ROLE_IDS.indexOf(hero.role);
-    const nextRole = ROLE_IDS[(curIdx + 1) % ROLE_IDS.length];
+    const allowedRoles = getAvailableAppearanceRolesForHero(hero);
+    if (allowedRoles.length <= 1) {
+      showToast('Для текущего оружия доступна только одна внешность.');
+      return;
+    }
+    const curIdx = allowedRoles.indexOf(hero.role);
+    const nextRole = allowedRoles[(curIdx + 1) % allowedRoles.length];
     hero.role = nextRole;
     hero.portraitSeed = ((hero.portraitSeed || 0) + 1) % 5;
     sfx.click();
@@ -1755,6 +1866,14 @@ const actions = {
   toggleMapHeroStats() {
     sfx.click();
     app.mapHeroStatsOpen = app.mapHeroStatsOpen === false ? true : false;
+    render();
+  },
+  toggleMapProgSection(sectionId) {
+    if (!sectionId) return;
+    sfx.click();
+    if (!app.openMapProgSections) app.openMapProgSections = {};
+    const cur = app.openMapProgSections[sectionId] !== false;
+    app.openMapProgSections = { ...app.openMapProgSections, [sectionId]: !cur };
     render();
   },
 
