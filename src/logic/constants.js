@@ -332,16 +332,16 @@ export const STAT_LABELS = {
 export const INVESTABLE_STATS = [
   { id: 'hp', name: 'HP', desc: '+25 к здоровью', perPoint: 25 },
   { id: 'atk', name: 'Сила', desc: '+2 к Силе (+10% к физ. урону оружия)', perPoint: 2 },
-  { id: 'def', name: 'Защита', desc: '+2 к снижению входящего урона', perPoint: 2 },
+  { id: 'def', name: 'Защита', desc: '+2 к защите (снижение входящего урона)', perPoint: 2 },
   { id: 'ranged', name: 'Стрельба', desc: '+2 к Стрельбе (+10% к урону лука)', perPoint: 2 },
   { id: 'mag', name: 'Сила магии', desc: '+2 к Силе магии (+10% к маг. урону и заклинаниям)', perPoint: 2 },
   { id: 'mp', name: 'MP', desc: '+12 к запасу маны для магии и аур', perPoint: 12 },
-  { id: 'res_water', name: 'Сопр. воде', desc: '+10% к сопр. воде (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'water' },
-  { id: 'res_earth', name: 'Сопр. земле', desc: '+10% к сопр. земле (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'earth' },
-  { id: 'res_air', name: 'Сопр. воздуху', desc: '+10% к сопр. воздуху (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'air' },
-  { id: 'res_fire', name: 'Сопр. огню', desc: '+10% к сопр. огню (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'fire' },
-  { id: 'res_light', name: 'Сопр. свету', desc: '+10% к сопр. свету (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'light' },
-  { id: 'res_dark', name: 'Сопр. тьме', desc: '+10% к сопр. тьме (>100% лечит, >200% бонус)', perPoint: 10, isResist: true, element: 'dark' },
+  { id: 'res_water', name: 'Сопр. воде', desc: '+5% к сопр. воде (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'water' },
+  { id: 'res_earth', name: 'Сопр. земле', desc: '+5% к сопр. земле (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'earth' },
+  { id: 'res_air', name: 'Сопр. воздуху', desc: '+5% к сопр. воздуху (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'air' },
+  { id: 'res_fire', name: 'Сопр. огню', desc: '+5% к сопр. огню (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'fire' },
+  { id: 'res_light', name: 'Сопр. свету', desc: '+5% к сопр. свету (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'light' },
+  { id: 'res_dark', name: 'Сопр. тьме', desc: '+5% к сопр. тьме (>100% лечит, >200% бонус)', perPoint: 5, isResist: true, element: 'dark' },
 ];
 
 export const CONSUMABLE_TEMPLATES = {

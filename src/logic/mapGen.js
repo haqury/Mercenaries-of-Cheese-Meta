@@ -447,8 +447,8 @@ export function createExpedition(
     ? Number(extraConfig.difficulty)
     : DEFAULT_EXPEDITION_DIFFICULTY;
   const diffSpec = EXPEDITION_DIFFICULTIES[diffId];
-  // Компенсирующий коэффициент, т.к. рейтинг отряда теперь учитывает ВСЕ предметы (экипировка + пояс + рюкзак)
-  const ENEMY_RATING_SCALE = 0.72;
+  // Повышенный масштаб сложности: компенсирует плоское снижение урона от защиты и даёт более плотные отряды врагов
+  const ENEMY_RATING_SCALE = 1.05;
   const scaledSquadPower = Math.max(80, Math.round(powerInfo.total * ENEMY_RATING_SCALE));
   const basePowerBudget = Math.max(68, Math.round(scaledSquadPower * 0.62 * diffSpec.enemyPowerMult));
   const lootLevel = Math.max(

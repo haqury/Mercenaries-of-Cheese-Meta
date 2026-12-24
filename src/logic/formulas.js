@@ -45,12 +45,12 @@ export function getHeroInvestedBonusStats(hero) {
     ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * (INVEST_PER_POINT.ranged || 2),
     mag: Math.max(0, Math.floor(Number(b.mag || 0))) * (INVEST_PER_POINT.mag || 2),
     mp: Math.max(0, Math.floor(Number(b.mp || 0))) * (INVEST_PER_POINT.mp || 12),
-    res_water: Math.max(0, Math.floor(Number(b.res_water || 0))) * (INVEST_PER_POINT.res_water || 10),
-    res_earth: Math.max(0, Math.floor(Number(b.res_earth || 0))) * (INVEST_PER_POINT.res_earth || 10),
-    res_air: Math.max(0, Math.floor(Number(b.res_air || 0))) * (INVEST_PER_POINT.res_air || 10),
-    res_fire: Math.max(0, Math.floor(Number(b.res_fire || 0))) * (INVEST_PER_POINT.res_fire || 10),
-    res_light: Math.max(0, Math.floor(Number(b.res_light || 0))) * (INVEST_PER_POINT.res_light || 10),
-    res_dark: Math.max(0, Math.floor(Number(b.res_dark || 0))) * (INVEST_PER_POINT.res_dark || 10),
+    res_water: Math.max(0, Math.floor(Number(b.res_water || 0))) * (INVEST_PER_POINT.res_water || 5),
+    res_earth: Math.max(0, Math.floor(Number(b.res_earth || 0))) * (INVEST_PER_POINT.res_earth || 5),
+    res_air: Math.max(0, Math.floor(Number(b.res_air || 0))) * (INVEST_PER_POINT.res_air || 5),
+    res_fire: Math.max(0, Math.floor(Number(b.res_fire || 0))) * (INVEST_PER_POINT.res_fire || 5),
+    res_light: Math.max(0, Math.floor(Number(b.res_light || 0))) * (INVEST_PER_POINT.res_light || 5),
+    res_dark: Math.max(0, Math.floor(Number(b.res_dark || 0))) * (INVEST_PER_POINT.res_dark || 5),
   };
 }
 
@@ -297,16 +297,17 @@ export function calcSquadPower(heroes, extraUnits = []) {
 }
 
 /**
- * Расчёт урона и поглощённого урона (с учётом защиты, бафов и дебафов).
+ * Расчёт урона и поглощённого урона: процентная защита DEF / (DEF + 50) с лимитом 99.9%.
  */
 export function calcDamage(attackerAtk, defenderDef, skillMultiplier = 1.0, variance = 0.08) {
   const rawBase = Math.max(4, attackerAtk * skillMultiplier);
   const jitter = 1 + (Math.random() * 2 - 1) * variance;
   const raw = Math.max(4, Math.round(rawBase * jitter));
 
-  const mitigationRatio = Math.min(0.78, Math.max(0, defenderDef / (defenderDef + 50)));
+  const safeDef = Math.max(0, Number(defenderDef || 0));
+  const mitigationRatio = Math.min(0.999, Math.max(0, safeDef / (safeDef + 50)));
   const absorbed = Math.round(raw * mitigationRatio);
-  const final = Math.max(2, raw - absorbed);
+  const final = Math.max(1, raw - absorbed);
 
   return { raw, absorbed, final };
 }
