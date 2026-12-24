@@ -565,6 +565,12 @@ export function renderHeroView(container, app, actions) {
               <span class="hero-role-tag" style="color:${esc(role.color)};">${esc(role.name)}</span>
               ${renderTypeBadgeHtml(heroTypeMeta)}
               <span class="muted tabular" style="font-size:13px;">Ур. ${hero.level} · Сила <strong class="gold">${power}</strong></span>
+              <button
+                type="button"
+                class="btn-xs btn-emerald"
+                data-action="instant-level-up"
+                title="Мгновенно повысить уровень героя (+1 уровень, +4 очка развития)"
+              >+1 Ур.</button>
             </div>
             <div class="xp-bar" style="width:220px;margin-top:3px;"><div style="width:${xpPct}%;"></div></div>
           </div>
@@ -798,6 +804,7 @@ export function renderHeroView(container, app, actions) {
   container.querySelector('[data-action="prev-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(-1));
   container.querySelector('[data-action="next-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(1));
   container.querySelector('[data-action="toggle-squad"]')?.addEventListener('click', () => actions.toggleActiveHero(hero.id));
+  container.querySelector('[data-action="instant-level-up"]')?.addEventListener('click', () => actions.instantLevelUp(hero.id));
   container.querySelector('[data-action="dismiss-hero"]')?.addEventListener('click', () => actions.dismissHero(hero.id));
   container.querySelectorAll('[data-action="cycle-appearance"]').forEach((el) => {
     el.addEventListener('click', () => actions.cycleHeroAppearance(hero.id));

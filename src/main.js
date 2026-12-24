@@ -36,7 +36,7 @@ import {
   setAllUnitAuras,
   toggleUnitAura,
 } from './logic/battle.js';
-import { calcSquadPower } from './logic/formulas.js';
+import { applyHeroXp, calcSquadPower, xpToNextLevel } from './logic/formulas.js';
 import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
 import { generateShopStock } from './logic/items.js';
 import { triggerBuildingRevealFlash } from './castleScene.js';
@@ -1203,6 +1203,19 @@ const actions = {
     sfx.buff();
     saveProgress();
     render();
+  },
+
+  instantLevelUp(heroId) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    const needed = Math.max(1, xpToNextLevel(hero.level) - (hero.xp || 0));
+    const res = applyHeroXp(hero, needed);
+    sfx.buff();
+    saveProgress();
+    render();
+    if (res.levelsGained > 0) {
+      showToast(`${hero.name}: уровень повышен до ${res.newLevel} (+${res.levelsGained * 4} оч. развития).`);
+    }
   },
 
   heroUnequipDollSlot(heroId, slotKey) {
