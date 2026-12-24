@@ -1458,7 +1458,6 @@ export function endExpeditionTurn(expedition) {
   let mercuryIncome = 0;
   let gemsIncome = 0;
   let bonusMove = expedition.bonusMovePerm || 0;
-  let healPct = 0;
 
   for (const c of castles) {
     ensureCastleState(c, expedition);
@@ -1469,7 +1468,6 @@ export function endExpeditionTurn(expedition) {
       income += 22 + c.garrisonHero.level * 8;
     }
     if (c.level >= 2 || c.townHall.level >= 2) bonusMove += 1;
-    healPct += 0.12 * c.level + (c.garrisonHero ? 0.06 : 0);
   }
   for (const m of mines) {
     const resKey = m.resource || 'gold';
@@ -1535,15 +1533,14 @@ export function endExpeditionTurn(expedition) {
     const maxHp = Math.max(1, stats.hp);
     const maxMp = Math.max(0, stats.mp);
     const gb = getHeroGlobalSkillBonuses(h);
-    const castleHeal = healPct > 0 ? Math.round(maxHp * healPct) : 0;
-    const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + castleHeal + extraHp);
+    const nextHp = Math.min(maxHp, getHeroCurrentHp(h, maxHp) + gb.hpRegen + extraHp);
     const nextMp = Math.min(maxMp, getHeroCurrentMp(h, maxMp) + gb.mpRegen + extraMp);
     h.currentHp = nextHp;
     h.currentHpRatio = nextHp / maxHp;
     h.currentMp = nextMp;
   };
 
-  // Восстанавливаем очки хода и применяем регенерацию от навыков/замков/Гильдии магов/Лазарета!
+  // Восстанавливаем очки хода и применяем регенерацию от глобальных навыков, а также от Гильдии магов/Лазарета внутри замка.
   for (const sq of expedition.squads || []) {
     const sqMaxMove = BASE_MOVE_POINTS + Math.min(6, bonusMove) + getSquadGlobalBonuses(sq.heroes || []).mapSpeed;
     sq.maxMovePoints = sqMaxMove;
@@ -1596,7 +1593,7 @@ export function endExpeditionTurn(expedition) {
     crystalsIncome,
     mercuryIncome,
     gemsIncome,
-    healPct,
+    healPct: 0,
     newWeek,
     date,
     hotseatNextPlayer: expedition.hotseat ? 'p1' : null,
