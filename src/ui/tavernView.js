@@ -89,7 +89,7 @@ function renderZoneModalContent(zoneId, app) {
       goalType === 'rival'
         ? `Соперники: ${rivalCount}`
         : goalType === 'monsters'
-          ? `Чудища 7+: ${totalMonsters}`
+          ? `1 отряд чудищ 7+ (×${totalMonsters})`
           : 'Выбраться';
     const deploySummary =
       servantStacks.length > 0
@@ -218,11 +218,12 @@ function renderZoneModalContent(zoneId, app) {
                           <div class="qty-stepper tabular">
                             <button type="button" class="btn-xs" data-exp-monster-adj="${esc(mid)}:-1" ${cnt > 0 ? '' : 'disabled'}>−</button>
                             <strong class="${cnt > 0 ? 'emerald' : 'muted'}">${cnt}</strong>
-                            <button type="button" class="btn-xs" data-exp-monster-adj="${esc(mid)}:1" ${totalMonsters < 4 ? '' : 'disabled'}>+</button>
+                            <button type="button" class="btn-xs" data-exp-monster-adj="${esc(mid)}:1">+</button>
                           </div>
                         </div>
                       `;
                     }).join('')}
+                    <div class="muted" style="font-size:11px;">Все выбранные существа соберутся в 1 отряд-цель (количество не ограничено).</div>
                     ${totalMonsters === 0 ? `<div class="crimson" style="font-size:11px;">Выберите хотя бы одно чудище 7+ уровня.</div>` : ''}
                   </div>
                 `

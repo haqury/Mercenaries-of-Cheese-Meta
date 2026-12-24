@@ -1130,47 +1130,67 @@ export function createExpedition(
       label: rivalList.length === 1 ? 'Победить соперника' : `Победить соперников (${rivalList.length})`,
     };
   } else if (goalType === 'monsters') {
-    const rawTargets = Array.isArray(extraConfig?.monsterTargets) && extraConfig.monsterTargets.length > 0
-      ? extraConfig.monsterTargets
-      : ['elder_dragon'];
-    const targetsMeta = [];
-    rawTargets.forEach((enemyTypeId, idx) => {
-      const tpl = ENEMY_TEMPLATES[enemyTypeId] || ENEMY_TEMPLATES.elder_dragon;
-      const mPos = findFarSpawnPoint(idx, rawTargets.length);
-      revealedGoalPositions.push(mPos);
-      const objId = makeId('boss');
-      const monsterGroup = {
-        name: `${tpl.name} (ур.${tpl.tier})`,
-        units: [{ typeId: tpl.id, count: 1 }],
-        totalCount: 1,
-        sizeLabel: `ур. ${tpl.tier}`,
-        statScale: 1,
-        scale: 1,
-        isBossMonster: true,
-      };
-      monsterGroup.power = calcEnemyGroupPower(monsterGroup);
-      placeObject(mPos.x, mPos.y, {
-        id: objId,
-        type: OBJECT_TYPES.ENEMY,
-        isMonsterTarget: true,
-        goalTarget: true,
-        monsterTier: tpl.tier,
-        monsterTypeId: tpl.id,
-        label: `${tpl.name} (ур.${tpl.tier})`,
-        enemy: monsterGroup,
-        lootLevel: Math.max(lootLevel, tpl.tier),
-        goldReward: Math.round(120 + tpl.tier * 35),
-        cleared: false,
-      });
-      if (idx === 0) roadNodes.push({ x: mPos.x, y: mPos.y, kind: 'boss' });
-      targetsMeta.push({ id: objId, name: tpl.name, tier: tpl.tier, killed: false });
+    const countsMap = new Map();
+    if (extraConfig?.monsterCounts && typeof extraConfig.monsterCounts === 'object') {
+      for (const [mid, rawCnt] of Object.entries(extraConfig.monsterCounts)) {
+        const cnt = Math.max(0, Math.floor(Number(rawCnt || 0)));
+        if (cnt > 0 && ENEMY_TEMPLATES[mid]) countsMap.set(mid, cnt);
+      }
+    } else if (Array.isArray(extraConfig?.monsterTargets) && extraConfig.monsterTargets.length > 0) {
+      for (const mid of extraConfig.monsterTargets) {
+        if (ENEMY_TEMPLATES[mid]) countsMap.set(mid, (countsMap.get(mid) || 0) + 1);
+      }
+    }
+    if (countsMap.size === 0) countsMap.set('elder_dragon', 1);
+
+    const units = Array.from(countsMap.entries()).map(([typeId, count]) => ({ typeId, count }));
+    const totalCount = units.reduce((acc, u) => acc + u.count, 0);
+    let maxTier = 7;
+    let goldReward = 0;
+    for (const u of units) {
+      const tpl = ENEMY_TEMPLATES[u.typeId] || ENEMY_TEMPLATES.elder_dragon;
+      if ((tpl.tier || 7) > maxTier) maxTier = tpl.tier;
+      goldReward += (120 + (tpl.tier || 7) * 35) * u.count;
+    }
+    const singleTpl = units.length === 1 ? ENEMY_TEMPLATES[units[0].typeId] || ENEMY_TEMPLATES.elder_dragon : null;
+    const squadLabel = singleTpl
+      ? `${singleTpl.name} ×${units[0].count} (ур.${singleTpl.tier})`
+      : `Отряд чудищ ×${totalCount} (ур.${maxTier})`;
+
+    const mPos = findFarSpawnPoint(0, 1);
+    revealedGoalPositions.push(mPos);
+    const objId = makeId('boss');
+    const monsterGroup = {
+      name: squadLabel,
+      units,
+      totalCount,
+      sizeLabel: `×${totalCount} · ур. ${maxTier}`,
+      statScale: 1,
+      scale: 1,
+      isBossMonster: true,
+    };
+    monsterGroup.power = calcEnemyGroupPower(monsterGroup);
+    placeObject(mPos.x, mPos.y, {
+      id: objId,
+      type: OBJECT_TYPES.ENEMY,
+      isMonsterTarget: true,
+      goalTarget: true,
+      monsterTier: maxTier,
+      monsterTypeId: units[0].typeId,
+      label: squadLabel,
+      enemy: monsterGroup,
+      lootLevel: Math.max(lootLevel, maxTier),
+      goldReward: Math.round(goldReward),
+      cleared: false,
     });
+    roadNodes.push({ x: mPos.x, y: mPos.y, kind: 'boss' });
     goalMeta = {
       type: 'monsters',
-      total: targetsMeta.length,
+      total: 1,
       defeated: 0,
-      targets: targetsMeta,
-      label: 'Убийство чудищ (7+ ур.)',
+      totalCreatures: totalCount,
+      targets: [{ id: objId, name: squadLabel, tier: maxTier, count: totalCount, killed: false }],
+      label: 'Убийство чудищ (1 отряд 7+ ур.)',
     };
   }
 
@@ -1249,7 +1269,7 @@ export function createExpedition(
         : goalMeta.type === 'rival'
           ? `Вылазка (${sizeSpec.label}). Цель: победить отряды соперников (${goalMeta.total}).`
           : goalMeta.type === 'monsters'
-            ? `Вылазка (${sizeSpec.label}). Цель: убить чудищ 7+ ур. (${goalMeta.total}).`
+            ? `Вылазка (${sizeSpec.label}). Цель: победить 1 отряд чудищ 7+ ур. (существ: ${goalMeta.totalCreatures || 1}).`
             : `Карта ${sizeSpec.label} · Сложность ${diffId}/6 (${diffSpec.name}). Нед. 1, День 1. Цель: выбраться через портал.`,
     ],
   };

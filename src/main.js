@@ -357,11 +357,12 @@ function finalizeBattleNow() {
             if (tMeta) tMeta.killed = true;
             const g = app.expedition.goal;
             if (g.defeated >= g.total) {
-              const metaBonus = Math.round(g.total * 90 + app.expedition.localGold * 0.25);
+              const creatureCount = Math.max(1, Number(g.totalCreatures || g.total || 1));
+              const metaBonus = Math.round(creatureCount * 90 + app.expedition.localGold * 0.25);
               app.save.metaGold += metaBonus;
               app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
               summary.expeditionComplete = true;
-              summary.title = `Охота завершена! Все чудища 7+ ур. повержены`;
+              summary.title = `Охота завершена! Отряд чудищ 7+ ур. повержен`;
               summary.goldReward += metaBonus;
               saveProgress();
             } else {
@@ -1423,10 +1424,8 @@ const actions = {
       monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
     };
     const counts = { ...(prev.monsterCounts || {}) };
-    const totalNow = Object.values(counts).reduce((a, b) => a + Math.max(0, Number(b || 0)), 0);
-    const cur = Math.max(0, Number(counts[enemyId] || 0));
+    const cur = Math.max(0, Math.floor(Number(counts[enemyId] || 0)));
     const next = Math.max(0, cur + Number(delta || 0));
-    if (delta > 0 && totalNow >= 4) return;
     counts[enemyId] = next;
     app.expeditionGoal = { ...prev, type: 'monsters', monsterCounts: counts };
     sfx.click();
@@ -1929,17 +1928,21 @@ const actions = {
       extraConfig.rivals = Array.from({ length: count }, (_, i) => combined[i % combined.length]).filter(Boolean);
       showToast(`Вылазка (${MAP_SIZES[sizeId].label}): победите соперников (${extraConfig.rivals.length}).`);
     } else if (extraConfig.goal === 'monsters') {
-      const targets = [];
+      const counts = {};
+      let totalMonsters = 0;
       for (const [mid, cnt] of Object.entries(goalCfg.monsterCounts || {})) {
         const n = Math.max(0, Math.floor(Number(cnt || 0)));
-        for (let i = 0; i < n; i++) targets.push(mid);
+        if (n > 0) {
+          counts[mid] = n;
+          totalMonsters += n;
+        }
       }
-      if (targets.length === 0) {
+      if (totalMonsters === 0) {
         showToast('Выберите хотя бы одно чудище 7+ уровня.');
         return;
       }
-      extraConfig.monsterTargets = targets;
-      showToast(`Вылазка (${MAP_SIZES[sizeId].label}): убийство чудищ 7+ ур. (${targets.length}).`);
+      extraConfig.monsterCounts = counts;
+      showToast(`Вылазка (${MAP_SIZES[sizeId].label}): 1 отряд чудищ 7+ ур. (существ: ${totalMonsters}).`);
     } else if (servantStacks.length > 0) {
       const totalServants = servantStacks.reduce((a, s) => a + s.count, 0);
       showToast(`Карта ${MAP_SIZES[sizeId].label}. С отрядом выходят существа: ${totalServants} (${servantStacks.length} стек.).`);

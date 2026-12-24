@@ -1937,7 +1937,7 @@ export function renderMapView(container, app, actions) {
                      </div>`
                   : exp.goal?.type === 'monsters'
                     ? `<div class="map-res-pill" style="border-color:rgba(240,101,93,0.7);">
-                         <strong class="crimson">Чудища 7+: ${exp.goal.defeated || 0}/${exp.goal.total || 1}</strong>
+                         <strong class="crimson">Чудища 7+: ${exp.goal.defeated || 0}/${exp.goal.total || 1}${exp.goal.totalCreatures ? ` (×${exp.goal.totalCreatures})` : ''}</strong>
                        </div>`
                     : `<div class="map-res-pill" style="border-color:rgba(78,168,109,0.5);">
                          <strong class="emerald">Цель: портал</strong>
