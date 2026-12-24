@@ -6,6 +6,7 @@ import {
   DEFAULT_MAP_SIZE_ID,
   DWELLING_DEFS,
   EXPEDITION_DIFFICULTIES,
+  EXPEDITION_DIFFICULTY_IDS,
   ENEMY_GROUPS,
   ENEMY_TEMPLATES,
   MAP_SIZES,
@@ -909,8 +910,12 @@ export function createExpedition(
     });
   }
 
-  // Бродячие отряды обычных существ-стеков
-  for (let i = 0; i < sizeSpec.enemies; i++) {
+  // Бродячие отряды обычных существ-стеков (на сложностях выше 1 их больше)
+  const wanderingEnemyCount = Math.max(
+    diffId,
+    Math.round(sizeSpec.enemies * (diffSpec.enemyCountMult || 1))
+  );
+  for (let i = 0; i < wanderingEnemyCount; i++) {
     const pos =
       i === 0
         ? { x: Math.min(cols - 3, start.x + 4), y: start.y }
@@ -1057,7 +1062,12 @@ export function createExpedition(
     return best;
   };
 
-  let goalMeta = { type: 'extract', total: 0, defeated: 0, label: 'Выбраться через портал' };
+  let goalMeta = {
+    type: 'extract',
+    total: diffId,
+    defeated: 0,
+    label: `Выбраться через портал (боёв: ${diffId})`,
+  };
   const rivalFactions = [];
 
   if (mode === 'hotseat_raid' && Array.isArray(extraConfig?.p2Heroes) && extraConfig.p2Heroes.length > 0) {
@@ -1312,6 +1322,7 @@ export function createExpedition(
     difficultyName: diffSpec.name,
     difficultyLabel: diffSpec.label,
     difficultyColor: diffSpec.color,
+    requiredBattlesToExtract: diffId,
     goldRewardMult: diffSpec.goldRewardMult,
     enemyPowerMult: diffSpec.enemyPowerMult,
     playerCastleFaction,
@@ -1345,7 +1356,7 @@ export function createExpedition(
           ? `Вылазка (${sizeSpec.label}). Цель: победить отряды соперников (${goalMeta.total}).`
           : goalMeta.type === 'monsters'
             ? `Вылазка (${sizeSpec.label}). Цель: победить 1 отряд чудищ 7+ ур. (существ: ${goalMeta.totalCreatures || 1}).`
-            : `Карта ${sizeSpec.label} · Сложность ${diffId}/6 (${diffSpec.name}). Нед. 1, День 1. Цель: выбраться через портал.`,
+            : `Карта ${sizeSpec.label} · Сложность ${diffId}/${EXPEDITION_DIFFICULTY_IDS.length} (${diffSpec.name}). Нед. 1, День 1. Цель: победить в боях (${diffId}) и выбраться через портал.`,
     ],
   };
 

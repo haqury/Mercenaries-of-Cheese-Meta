@@ -521,10 +521,15 @@ export const AURA_MODES = {
   damage: { id: 'damage', name: 'Стихийная аура', color: '#f0894a' },
 };
 
+export const AURA_UPKEEP_FLAT_MP = 1;
 export const AURA_UPKEEP_MP_PER_LEVEL = 2;
-export const AURA_UPKEEP_MP = AURA_UPKEEP_MP_PER_LEVEL;
+export const AURA_UPKEEP_MP = AURA_UPKEEP_FLAT_MP;
 
 export function getAuraUpkeepMp(auraPerk, forcedRank = null) {
+  const mode = auraPerk?.mode || (auraPerk?.id ? AURA_CATALOG[auraPerk.id]?.mode : null);
+  if (mode === 'buff' || mode === 'debuff') {
+    return AURA_UPKEEP_FLAT_MP;
+  }
   const rank = Math.max(1, Math.floor(Number(forcedRank ?? auraPerk?.rank ?? 1)));
   return AURA_UPKEEP_MP_PER_LEVEL * rank;
 }
@@ -560,7 +565,7 @@ function makeStatBuffAura(id, family, buffStat, tierRank, color) {
     buffStat,
     element: isAtk ? 'fire' : 'water',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
+    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход.`,
     color,
     radius,
     tierRank,
@@ -581,7 +586,7 @@ function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
     debuffStat,
     element: isAtk ? 'dark' : 'ice',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
+    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход.`,
     color,
     radius,
     tierRank,

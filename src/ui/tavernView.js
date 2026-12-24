@@ -119,12 +119,12 @@ function renderZoneModalContent(zoneId, app) {
             }).join('')}
           </div>
           <div class="muted" style="font-size:11px;">
-            Замков: ${selectedSize.castles} · Шахт: ${selectedSize.mines} · Жилищ: ${selectedSize.dwellings} · Отрядов врагов: ${selectedSize.enemies}
+            Замков: ${selectedSize.castles} · Шахт: ${selectedSize.mines} · Жилищ: ${selectedSize.dwellings} · Отрядов врагов: ${Math.max(selectedDiff.id, Math.round(selectedSize.enemies * (selectedDiff.enemyCountMult || 1)))}
           </div>
         </div>
         <div class="map-size-picker">
           <div class="map-size-label">
-            Сложность: <strong style="color:${selectedDiff.color};">${selectedDiff.id}/6 · ${esc(selectedDiff.name)} (${esc(selectedDiff.label)})</strong>
+            Сложность: <strong style="color:${selectedDiff.color};">${selectedDiff.id}/${EXPEDITION_DIFFICULTY_IDS.length} · ${esc(selectedDiff.name)} (${esc(selectedDiff.label)})</strong>
           </div>
           <div class="difficulty-grid">
             ${EXPEDITION_DIFFICULTY_IDS.map((id) => {
@@ -146,7 +146,8 @@ function renderZoneModalContent(zoneId, app) {
             }).join('')}
           </div>
           <div class="muted" style="font-size:11px;">
-            Враги (кол-во): <strong style="color:${selectedDiff.color};">${Math.round(selectedDiff.enemyPowerMult * 100)}%</strong> ·
+            Враги: <strong style="color:${selectedDiff.color};">${Math.round(selectedDiff.enemyPowerMult * 100)}%</strong> сила / <strong>${Math.round((selectedDiff.enemyCountMult || 1) * 100)}%</strong> отрядов ·
+            Боёв для выхода: <strong>${selectedDiff.id}</strong> ·
             Золото: <strong>${Math.round(selectedDiff.goldRewardMult * 100)}%</strong> ·
             Старт: ${selectedDiff.startGold}з${selectedDiff.startWood > 0 ? ` ${selectedDiff.startWood}д` : ''}${selectedDiff.startMetal > 0 ? ` ${selectedDiff.startMetal}м` : ''}${selectedDiff.lootLevelBonus > 0 ? ` · Добыча +${selectedDiff.lootLevelBonus} ур.` : ''}
           </div>
@@ -178,7 +179,7 @@ function renderZoneModalContent(zoneId, app) {
           <div class="map-size-label">Цель вылазки: <strong class="gold">${esc(goalBtnText)}</strong></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn-sm ${goalType === 'extract' ? 'btn-active' : 'btn-ghost'}" data-exp-goal="extract">
-              Выбраться
+              Выбраться (боёв: ${selectedDiff.id})
             </button>
             <button type="button" class="btn-sm ${goalType === 'rival' ? 'btn-active' : 'btn-ghost'}" data-exp-goal="rival">
               Победить соперников

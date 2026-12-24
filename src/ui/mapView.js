@@ -2,6 +2,7 @@ import {
   ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
   BELT_SIZE,
+  EXPEDITION_DIFFICULTY_IDS,
   EXPEDITION_RESOURCE_KEYS,
   INVESTABLE_STATS,
   ITEM_SLOTS,
@@ -20,6 +21,10 @@ import { calcHeroPower, calcSquadPower, getHeroCreatureType, getHeroCurrentHp, g
 import { formatItemStats } from '../logic/items.js';
 import { formatEnemyGroupComposition, getCalendarDate, getEnemyThreatInfo } from '../logic/mapGen.js';
 import {
+  CASTLE_HEAL_STEP_COST,
+  CASTLE_HEAL_STEP_HP,
+  CASTLE_MP_STEP_AMOUNT,
+  CASTLE_MP_STEP_COST,
   checkResourceCost,
   ensureCastleState,
   getActiveSquad,
@@ -1055,14 +1060,16 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
   if (selectedKey === 'mage_guild') {
     const mg = getMageGuildInfo(castleObj);
     const canUp = Boolean(mg.next && checkResourceCost(exp, mg.next.upgradeCost).ok);
+    const isBuilt = mg.current.level > 0;
+    const castleHeroes = getCastleHealableHeroes(exp, castleObj);
     return `
       <div class="castle-inspector-card">
         <div class="castle-insp-head">
           <div class="castle-insp-title-row">
-            <strong class="sapphire">${mg.current.level > 0 ? esc(mg.current.name) : 'Гильдия магов'}</strong>
+            <strong class="sapphire">${isBuilt ? esc(mg.current.name) : 'Гильдия магов'}</strong>
             <span class="castle-lv-badge tabular">Ур. ${mg.current.level}/${mg.maxLevel}</span>
           </div>
-          <div class="muted" style="font-size:11.5px;">Восстанавливает ману всем героям, закончившим ход в замке (в гарнизоне или на клетке замка).</div>
+          <div class="muted" style="font-size:11.5px;">Восстанавливает ману героям в замке каждый ход и позволяет восстановить +${CASTLE_MP_STEP_AMOUNT} MP за ${CASTLE_MP_STEP_COST} зол.</div>
         </div>
         <div class="castle-insp-stats tabular">
           <div class="castle-stat-line"><span>Текущий реген MP:</span><strong class="sapphire">+${mg.current.mpRegen} MP/ход</strong></div>
@@ -1070,13 +1077,43 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
         </div>
         ${mg.next ? `
           <div class="castle-insp-cost">
-            <span class="muted" style="font-size:10.5px;">Стоимость ${mg.current.level > 0 ? 'улучшения' : 'постройки'}:</span>
+            <span class="muted" style="font-size:10.5px;">Стоимость ${isBuilt ? 'улучшения' : 'постройки'}:</span>
             ${renderResCostPills(mg.next.upgradeCost, exp)}
           </div>
           <button type="button" class="btn-sm btn-primary" data-upgrade-mage-guild="${esc(castleObj.id)}" ${canUp ? '' : 'disabled'}>
-            ${mg.current.level > 0 ? `Улучшить до ур. ${mg.next.level}` : 'Построить Гильдию магов I'}
+            ${isBuilt ? `Улучшить до ур. ${mg.next.level}` : 'Построить Гильдию магов I'}
           </button>
         ` : ''}
+
+        <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;">
+          <div class="soft" style="font-size:11.5px;font-weight:700;margin-bottom:6px;">Восстановление маны (+${CASTLE_MP_STEP_AMOUNT} MP за ${CASTLE_MP_STEP_COST} зол.)</div>
+          ${
+            !isBuilt
+              ? '<div class="muted" style="font-size:11px;">Постройте гильдию магов, чтобы восстанавливать ману героям.</div>'
+              : castleHeroes.length === 0
+                ? '<div class="muted" style="font-size:11px;">В замке сейчас нет героев.</div>'
+                : castleHeroes
+                    .map((entry) => {
+                      const canAfford = (exp.localGold || 0) >= CASTLE_MP_STEP_COST;
+                      return `
+                        <div class="castle-stat-line" style="align-items:center;gap:6px;margin-bottom:4px;">
+                          <span style="font-size:11.5px;">
+                            <strong>${esc(entry.hero.name)}</strong>
+                            <span class="muted">(${entry.curMp}/${entry.maxMp} MP)</span>
+                          </span>
+                          ${
+                            entry.maxMp <= 0
+                              ? '<span class="muted" style="font-size:11px;">Нет MP</span>'
+                              : entry.missingMp > 0
+                                ? `<button type="button" class="btn-xs btn-primary" data-restore-mp-castle="${esc(castleObj.id)}:${esc(entry.hero.id)}" ${canAfford ? '' : 'disabled'}>+${CASTLE_MP_STEP_AMOUNT} MP (${CASTLE_MP_STEP_COST}з)</button>`
+                                : '<span class="sapphire" style="font-size:11px;">Полная MP</span>'
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')
+          }
+        </div>
       </div>
     `;
   }
@@ -1094,7 +1131,7 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
             <strong class="emerald">${isBuilt ? esc(inf.current.name) : 'Лазарет'}</strong>
             <span class="castle-lv-badge tabular">Ур. ${inf.current.level}/${inf.maxLevel}</span>
           </div>
-          <div class="muted" style="font-size:11.5px;">+10 реген HP/ход за уровень для героев в замке, полное исцеление (1 HP = 1 зол.) и воскрешение павших или сбежавших героев.</div>
+          <div class="muted" style="font-size:11.5px;">+10 реген HP/ход за уровень для героев в замке, лечение +${CASTLE_HEAL_STEP_HP} HP за ${CASTLE_HEAL_STEP_COST} зол. и воскрешение павших или сбежавших героев.</div>
         </div>
         <div class="castle-insp-stats tabular">
           <div class="castle-stat-line"><span>Текущий реген HP:</span><strong class="emerald">+${inf.current.hpRegen} HP/ход</strong></div>
@@ -1111,7 +1148,7 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
         ` : ''}
 
         <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;">
-          <div class="soft" style="font-size:11.5px;font-weight:700;margin-bottom:6px;">Исцеление героев в замке (1 HP = 1 зол.)</div>
+          <div class="soft" style="font-size:11.5px;font-weight:700;margin-bottom:6px;">Исцеление героев в замке (+${CASTLE_HEAL_STEP_HP} HP за ${CASTLE_HEAL_STEP_COST} зол.)</div>
           ${
             !isBuilt
               ? '<div class="muted" style="font-size:11px;">Постройте лазарет, чтобы лечить героев.</div>'
@@ -1119,7 +1156,7 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
                 ? '<div class="muted" style="font-size:11px;">В замке сейчас нет героев.</div>'
                 : healable
                     .map((entry) => {
-                      const canAfford = (exp.localGold || 0) >= entry.cost;
+                      const canAfford = (exp.localGold || 0) >= CASTLE_HEAL_STEP_COST;
                       return `
                         <div class="castle-stat-line" style="align-items:center;gap:6px;margin-bottom:4px;">
                           <span style="font-size:11.5px;">
@@ -1127,8 +1164,8 @@ function renderCastleBuildingInspectorHtml(exp, activeSquad, castleObj, selected
                             <span class="muted">(${entry.curHp}/${entry.maxHp} HP)</span>
                           </span>
                           ${
-                            entry.cost > 0
-                              ? `<button type="button" class="btn-xs btn-emerald" data-heal-hero-castle="${esc(castleObj.id)}:${esc(entry.hero.id)}" ${canAfford ? '' : 'disabled'}>Лечить (${entry.cost}з)</button>`
+                            entry.missingHp > 0
+                              ? `<button type="button" class="btn-xs btn-emerald" data-heal-hero-castle="${esc(castleObj.id)}:${esc(entry.hero.id)}" ${canAfford ? '' : 'disabled'}>+${CASTLE_HEAL_STEP_HP} HP (${CASTLE_HEAL_STEP_COST}з)</button>`
                               : '<span class="emerald" style="font-size:11px;">Полное HP</span>'
                           }
                         </div>
@@ -1924,14 +1961,22 @@ export function renderMapView(container, app, actions) {
       </div>
     `;
   } else if (currentObj && currentObj.type === OBJECT_TYPES.PORTAL) {
+    const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
+    const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
+    const canExtract = doneBattles >= reqBattles;
     contextualHtml = `
       <div class="action-card">
         <div class="sapphire" style="font-weight:700;">Портал выхода</div>
         <div class="soft" style="font-size:12px;">
           Сохранит опыт, уровни, перки и всё снаряжение при себе у каждого героя (включая разделённые отряды и гарнизоны).
         </div>
-        <button type="button" class="btn-sm btn-emerald" data-action="extract-portal">
-          Выйти через портал
+        ${
+          canExtract
+            ? `<div class="emerald tabular" style="font-size:12px;font-weight:600;">Условие выполнено: боёв ${doneBattles}/${reqBattles}.</div>`
+            : `<div class="crimson tabular" style="font-size:12px;font-weight:600;">Портал запечатан: нужно боёв ${doneBattles}/${reqBattles} (по 1 бою за уровень сложности).</div>`
+        }
+        <button type="button" class="btn-sm btn-emerald" data-action="extract-portal" ${canExtract ? '' : 'disabled'}>
+          ${canExtract ? 'Выйти через портал' : `Портал запечатан (${doneBattles}/${reqBattles})`}
         </button>
       </div>
     `;
@@ -1974,7 +2019,7 @@ export function renderMapView(container, app, actions) {
               exp.difficulty
                 ? `<div class="map-res-pill" title="Сложность вылазки: ${esc(exp.difficultyName || '')} (${Math.round((exp.enemyPowerMult || 1) * 100)}% враги, ${Math.round((exp.goldRewardMult || 1) * 100)}% золото)">
                      <span class="map-res-label">Сл.</span>
-                     <strong class="tabular" style="color:${esc(exp.difficultyColor || '#f2ca6b')};">${exp.difficulty}/6</strong>
+                     <strong class="tabular" style="color:${esc(exp.difficultyColor || '#f2ca6b')};">${exp.difficulty}/${EXPEDITION_DIFFICULTY_IDS.length}</strong>
                    </div>`
                 : ''
             }
@@ -1994,9 +2039,14 @@ export function renderMapView(container, app, actions) {
                     ? `<div class="map-res-pill" style="border-color:rgba(240,101,93,0.7);">
                          <strong class="crimson">Чудища 7+: ${exp.goal.defeated || 0}/${exp.goal.total || 1}${exp.goal.totalCreatures ? ` (×${exp.goal.totalCreatures})` : ''}</strong>
                        </div>`
-                    : `<div class="map-res-pill" style="border-color:rgba(78,168,109,0.5);">
-                         <strong class="emerald">Цель: портал</strong>
-                       </div>`
+                    : (() => {
+                        const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
+                        const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
+                        const ready = doneBattles >= reqBattles;
+                        return `<div class="map-res-pill" style="border-color:${ready ? 'rgba(78,168,109,0.75)' : 'rgba(240,179,90,0.65)'};" title="Для выхода через портал нужно провести по 1 бою за каждый уровень сложности">
+                                  <strong class="${ready ? 'emerald' : 'gold'} tabular">Портал: ${doneBattles}/${reqBattles} боёв</strong>
+                                </div>`;
+                      })()
             }
           </div>
         </div>
@@ -2649,6 +2699,12 @@ export function renderMapView(container, app, actions) {
     btn.addEventListener('click', () => {
       const [castleId, heroId] = btn.getAttribute('data-heal-hero-castle').split(':');
       actions.healCastleHero(castleId, heroId);
+    });
+  });
+  container.querySelectorAll('[data-restore-mp-castle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [castleId, heroId] = btn.getAttribute('data-restore-mp-castle').split(':');
+      actions.restoreCastleHeroMp(castleId, heroId);
     });
   });
   container.querySelectorAll('[data-resurrect-hero]').forEach((btn) => {

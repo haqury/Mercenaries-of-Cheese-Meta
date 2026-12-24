@@ -975,12 +975,17 @@ export function upgradeInfirmary(expedition, castleObj) {
   return { ok: true, infirmary: next };
 }
 
+export const CASTLE_HEAL_STEP_HP = 10;
+export const CASTLE_HEAL_STEP_COST = 30;
+export const CASTLE_MP_STEP_AMOUNT = 10;
+export const CASTLE_MP_STEP_COST = 30;
+
 export function getHeroHealCost(hero) {
   if (!hero) return 0;
   const stats = getHeroTotalStats(hero);
   const maxHp = Math.max(1, stats.hp);
   const curHp = getHeroCurrentHp(hero, maxHp);
-  return Math.max(0, Math.round(maxHp - curHp));
+  return Math.max(0, Math.round(maxHp - curHp)) > 0 ? CASTLE_HEAL_STEP_COST : 0;
 }
 
 export function getCastleHealableHeroes(expedition, castleObj) {
@@ -993,8 +998,22 @@ export function getCastleHealableHeroes(expedition, castleObj) {
     const stats = getHeroTotalStats(h);
     const maxHp = Math.max(1, stats.hp);
     const curHp = getHeroCurrentHp(h, maxHp);
-    const missing = Math.max(0, Math.round(maxHp - curHp));
-    list.push({ hero: h, curHp, maxHp, cost: missing, locationLabel });
+    const missingHp = Math.max(0, Math.round(maxHp - curHp));
+    const maxMp = Math.max(0, stats.mp || 0);
+    const curMp = getHeroCurrentMp(h, maxMp);
+    const missingMp = Math.max(0, Math.round(maxMp - curMp));
+    list.push({
+      hero: h,
+      curHp,
+      maxHp,
+      missingHp,
+      cost: missingHp > 0 ? CASTLE_HEAL_STEP_COST : 0,
+      curMp,
+      maxMp,
+      missingMp,
+      mpCost: missingMp > 0 ? CASTLE_MP_STEP_COST : 0,
+      locationLabel,
+    });
   };
   if (castleObj.garrisonHero) {
     pushHero(castleObj.garrisonHero, 'Гарнизон');
@@ -1018,15 +1037,39 @@ export function healHeroInCastle(expedition, castleObj, heroId) {
   }
   const entry = getCastleHealableHeroes(expedition, castleObj).find((e) => e.hero.id === heroId);
   if (!entry) return { ok: false, reason: 'Герой не найден в замке.' };
-  if (entry.cost <= 0) return { ok: false, reason: 'У героя уже полное здоровье.' };
-  if ((expedition.localGold || 0) < entry.cost) {
-    return { ok: false, reason: `Нужно ${entry.cost} зол. карты (1 HP = 1 зол.).` };
+  if (entry.missingHp <= 0) return { ok: false, reason: 'У героя уже полное здоровье.' };
+  if ((expedition.localGold || 0) < CASTLE_HEAL_STEP_COST) {
+    return { ok: false, reason: `Нужно ${CASTLE_HEAL_STEP_COST} зол. карты (+${CASTLE_HEAL_STEP_HP} HP).` };
   }
-  expedition.localGold -= entry.cost;
-  entry.hero.currentHp = entry.maxHp;
-  entry.hero.currentHpRatio = 1;
-  expedition.log.unshift(`Лазарет («${castleObj.label}»): ${entry.hero.name} полностью исцелён (+${entry.cost} HP за ${entry.cost} зол.).`);
-  return { ok: true, hero: entry.hero, cost: entry.cost, healed: entry.cost };
+  expedition.localGold -= CASTLE_HEAL_STEP_COST;
+  const healed = Math.min(CASTLE_HEAL_STEP_HP, entry.missingHp);
+  const nextHp = Math.min(entry.maxHp, entry.curHp + healed);
+  entry.hero.currentHp = nextHp;
+  entry.hero.currentHpRatio = nextHp / entry.maxHp;
+  expedition.log.unshift(`Лазарет («${castleObj.label}»): ${entry.hero.name} исцелён (+${healed} HP за ${CASTLE_HEAL_STEP_COST} зол.).`);
+  return { ok: true, hero: entry.hero, cost: CASTLE_HEAL_STEP_COST, healed };
+}
+
+export function restoreHeroMpInCastle(expedition, castleObj, heroId) {
+  if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
+    return { ok: false, reason: 'Замок не захвачен.' };
+  }
+  ensureCastleState(castleObj, expedition);
+  if ((castleObj.mageGuild?.level || 0) <= 0) {
+    return { ok: false, reason: 'Сначала постройте гильдию магов в замке.' };
+  }
+  const entry = getCastleHealableHeroes(expedition, castleObj).find((e) => e.hero.id === heroId);
+  if (!entry) return { ok: false, reason: 'Герой не найден в замке.' };
+  if (entry.maxMp <= 0) return { ok: false, reason: 'У героя нет маны.' };
+  if (entry.missingMp <= 0) return { ok: false, reason: 'У героя уже полная мана.' };
+  if ((expedition.localGold || 0) < CASTLE_MP_STEP_COST) {
+    return { ok: false, reason: `Нужно ${CASTLE_MP_STEP_COST} зол. карты (+${CASTLE_MP_STEP_AMOUNT} MP).` };
+  }
+  expedition.localGold -= CASTLE_MP_STEP_COST;
+  const restored = Math.min(CASTLE_MP_STEP_AMOUNT, entry.missingMp);
+  entry.hero.currentMp = Math.min(entry.maxMp, entry.curMp + restored);
+  expedition.log.unshift(`Гильдия магов («${castleObj.label}»): ${entry.hero.name} восстановил ману (+${restored} MP за ${CASTLE_MP_STEP_COST} зол.).`);
+  return { ok: true, hero: entry.hero, cost: CASTLE_MP_STEP_COST, restored };
 }
 
 export function getResurrectCost(fallenEntry) {

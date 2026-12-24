@@ -56,6 +56,7 @@ import {
   getSquadAt,
   getStepCost,
   healHeroInCastle,
+  restoreHeroMpInCastle,
   hireCastleCreature,
   hireFromDwelling,
   hireSupportUnit,
@@ -340,6 +341,9 @@ function finalizeBattleNow() {
       app.save.metaGold += summary.goldReward;
       app.save.pvpWins = (app.save.pvpWins || 0) + 1;
       app.expedition.battlesWon += 1;
+      if (app.expedition.goal?.type === 'extract') {
+        app.expedition.goal.defeated = Math.min(app.expedition.goal.total || 1, app.expedition.battlesWon);
+      }
       if (summary.mapTilePos) {
         const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
         if (obj && !obj.cleared) {
@@ -366,6 +370,9 @@ function finalizeBattleNow() {
     } else if (app.expedition) {
       app.expedition.localGold += summary.goldReward;
       app.expedition.battlesWon += 1;
+      if (app.expedition.goal?.type === 'extract') {
+        app.expedition.goal.defeated = Math.min(app.expedition.goal.total || 1, app.expedition.battlesWon);
+      }
       if (summary.mapTilePos) {
         const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
         if (obj && obj.type === OBJECT_TYPES.ENEMY) {
@@ -2580,7 +2587,21 @@ const actions = {
     const res = healHeroInCastle(app.expedition, castleObj, heroId);
     if (res.ok) {
       sfx.heal();
-      showToast(`${res.hero.name}: полностью исцелён за ${res.cost} зол.`);
+      showToast(`${res.hero.name}: +${res.healed} HP за ${res.cost} зол.`);
+    } else {
+      showToast(res.reason);
+    }
+    render();
+  },
+
+  restoreCastleHeroMp(castleId, heroId) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    const res = restoreHeroMpInCastle(app.expedition, castleObj, heroId);
+    if (res.ok) {
+      sfx.buff();
+      showToast(`${res.hero.name}: +${res.restored} MP за ${res.cost} зол.`);
     } else {
       showToast(res.reason);
     }
@@ -3238,6 +3259,16 @@ const actions = {
   extractViaPortal() {
     const exp = app.expedition;
     if (!exp || app.mapTravel.active) return;
+
+    const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
+    const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
+    if (doneBattles < reqBattles) {
+      showToast(
+        `Портал запечатан: для выхода нужно провести боёв — ${reqBattles} (сейчас: ${doneBattles}/${reqBattles}).`,
+        true
+      );
+      return;
+    }
 
     const garrisoned = getGarrisonedHeroes(exp);
     const returnedGarrisonNames = garrisoned.map((g) => g.hero.name);

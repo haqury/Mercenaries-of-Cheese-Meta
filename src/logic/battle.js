@@ -1040,7 +1040,7 @@ export function setAllUnitAuras(battle, unitId, enabled) {
  */
 function applyAuraTicksOnTurnStart(battle, unit) {
   // В тактическом бою пассивный реген MP отключён.
-  // Поддержание каждой включённой ауры стоит 2 MP/ход за её уровень.
+  // Бафы/дебафы стоят 1 MP/ход, стихийные ауры урона — 2 MP/ход за уровень.
   if (unit.unitKind === 'hero') {
     unit.auraSuspended = false;
     const activeAuras = getHeroActiveAuras(unit);
