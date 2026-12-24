@@ -273,16 +273,22 @@ export function renderHeroView(container, app, actions) {
   const globalRanksSum = GLOBAL_SKILL_IDS.reduce((a, id) => a + Number(p.globalSkills?.[id] || 0), 0);
 
   const meleeBody = [
-    ...meleeCombatSkills.map((sk) =>
-      renderPerkRow({
+    ...meleeCombatSkills.map((sk) => {
+      const lv = p.combatSkills?.[sk.id] || 0;
+      const cost = getPerkUpgradeCost(hero, `combat:${sk.id}`);
+      const desc =
+        sk.id === 'vampirism'
+          ? `${sk.desc} · ${lv > 0 ? `Сейчас: +${lv}% · след. ур.: ${cost} оч.` : `Ур. 1: +1% (1 оч.)`}`
+          : sk.desc;
+      return renderPerkRow({
         branchId: `combat:${sk.id}`,
         title: sk.name,
-        desc: sk.desc,
-        rank: p.combatSkills?.[sk.id] || 0,
+        desc,
+        rank: lv,
         accentColor: sk.color,
         tierRank: sk.tierRank || 1,
-      })
-    ),
+      });
+    }),
     ...Object.values(MELEE_DEBUFF_MODES).map((m) =>
       renderPerkRow({
         branchId: `melee:${m.id}`,
@@ -408,10 +414,11 @@ export function renderHeroView(container, app, actions) {
     const totalBonus = lv > 0 ? lv * sk.perRank : sk.perRank;
     const unitSuffix = sk.unit || '';
     const bonusNote = lv > 0 ? `Сейчас: +${totalBonus}${unitSuffix}` : `На ур. 1: +${totalBonus}${unitSuffix}`;
+    const costNote = sk.cost && sk.cost > 1 ? ` · цена: ${sk.cost} оч./ур.` : '';
     return renderPerkRow({
       branchId: `global:${id}`,
       title: sk.name,
-      desc: `${sk.desc} · ${bonusNote}`,
+      desc: `${sk.desc} · ${bonusNote}${costNote}`,
       rank: lv,
       accentColor: sk.color,
       tierRank: sk.tierRank || 1,

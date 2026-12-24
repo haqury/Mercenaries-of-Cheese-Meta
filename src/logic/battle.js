@@ -53,6 +53,7 @@ import {
   getSquadBestCreatureSpec,
   getSquadGlobalBonuses,
   normalizeHeroPerks,
+  resolveSquadNecromancyAllocations,
 } from '../perks.js';
 import {
   getHeroVisualStatBonus,
@@ -841,9 +842,10 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
   const profile = getHeroWeaponDamageProfile(attacker, Boolean(opts.useOffHand));
   const physDef = Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const magDef = Math.round(dStats.def * 0.45);
+  const isMagicWep = Boolean(opts.useMagic || profile.isMagicWeaponEquipped);
   const physStat = opts.isRanged ? (aStats.ranged ?? aStats.atk) : aStats.atk;
-  const physScale = 1 + Math.max(0, physStat) * 0.05;
   const magScale = 1 + Math.max(0, aStats.mag) * 0.05;
+  const physScale = isMagicWep ? magScale : 1 + Math.max(0, physStat) * 0.05;
 
   let raw = 0;
   let absorbed = 0;
@@ -853,7 +855,7 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
   const elemDetails = [];
 
   if (profile.physDmg > 0) {
-    const res = calcDamage(profile.physDmg * physScale, physDef, effectiveMult, variance);
+    const res = calcDamage(profile.physDmg * physScale, isMagicWep ? magDef : physDef, effectiveMult, variance);
     raw += res.raw;
     absorbed += res.absorbed;
     physFinal = res.final;
@@ -876,8 +878,8 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
 
   // Если у героя вообще не оказалось ни физ., ни стих. урона (защитная ветка)
   if (profile.physDmg <= 0 && profile.totalFlatElem <= 0) {
-    const fallbackAtk = opts.useMagic ? Math.max(8, aStats.mag * 1.45) : physStat;
-    const fallbackDef = opts.useMagic ? magDef : physDef;
+    const fallbackAtk = isMagicWep ? Math.max(8, aStats.mag * 1.45) : physStat;
+    const fallbackDef = isMagicWep ? magDef : physDef;
     const res = calcDamage(fallbackAtk, fallbackDef, effectiveMult, variance);
     raw = res.raw;
     absorbed = res.absorbed;
@@ -3024,38 +3026,62 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
   let necromancyRaised = null;
   if (!isHotseat && victory && !fled && Array.isArray(targetSupports) && battle.mode !== 'pvp') {
     const livingHeroes = targetHeroes.filter((h) => !fallenHeroes.some((fh) => fh.id === h.id));
-    const globalBonuses = getSquadGlobalBonuses(livingHeroes);
-    const necromancyPct = Math.max(0, Number(globalBonuses?.necromancyPct || 0));
-    if (necromancyPct > 0) {
+    const necroPlan = resolveSquadNecromancyAllocations(livingHeroes);
+    if (necroPlan.totalPct > 0 && necroPlan.allocations.length > 0) {
       let slain = 0;
       for (const u of battle.units) {
         if (u.team !== 'enemy' || u.unitKind === 'hero' || u.isSummoned) continue;
+        const ct = u.creatureType || getCreatureTypeMeta(u).id;
+        if (ct === 'undead' || ct === 'dark' || u.faction === 'undead') continue;
         const before = Math.max(1, Math.floor(Number(u.initialStackCount || 1)));
         const after = getAliveStackCount(u);
         slain += Math.max(0, before - after);
       }
       if (slain > 0) {
-        const raisedCount = Math.ceil(slain * (necromancyPct / 100));
-        const skelTpl = getCreatureTemplate('ud_skeleton');
-        const skelName = skelTpl?.name || 'Скелет';
-        const existing = targetSupports.find((s) => s && s.typeId === 'ud_skeleton');
-        if (existing) {
-          existing.count = Math.max(1, Math.floor(Number(existing.count || 0))) + raisedCount;
-        } else {
-          targetSupports.push({
-            id: makeId('sup'),
-            typeId: 'ud_skeleton',
-            name: skelName,
+        let remainingSlain = slain;
+        const entries = [];
+        let totalCount = 0;
+        for (const alloc of necroPlan.allocations) {
+          if (remainingSlain <= 0) break;
+          const want = Math.ceil(slain * (alloc.pct / 100));
+          const raisedCount = Math.min(remainingSlain, Math.max(0, want));
+          if (raisedCount <= 0) continue;
+          remainingSlain -= raisedCount;
+          totalCount += raisedCount;
+          const tpl = getCreatureTemplate(alloc.unitTypeId);
+          const unitName = tpl?.name || alloc.unitTypeId;
+          const existing = targetSupports.find((s) => s && s.typeId === alloc.unitTypeId);
+          if (existing) {
+            existing.count = Math.max(1, Math.floor(Number(existing.count || 0))) + raisedCount;
+          } else {
+            targetSupports.push({
+              id: makeId('sup'),
+              typeId: alloc.unitTypeId,
+              name: unitName,
+              count: raisedCount,
+            });
+          }
+          entries.push({
+            id: alloc.id,
+            rank: alloc.rank,
+            unitTypeId: alloc.unitTypeId,
+            name: unitName,
             count: raisedCount,
+            pct: alloc.pct,
           });
         }
-        necromancyRaised = {
-          unitTypeId: 'ud_skeleton',
-          name: skelName,
-          count: raisedCount,
-          slain,
-          pct: necromancyPct,
-        };
+        if (entries.length > 0) {
+          const primary = entries[0];
+          necromancyRaised = {
+            unitTypeId: primary.unitTypeId,
+            name: primary.name,
+            count: totalCount,
+            slain,
+            pct: necroPlan.totalPct,
+            capped: necroPlan.capped,
+            entries,
+          };
+        }
       }
     }
   }

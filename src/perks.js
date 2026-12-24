@@ -243,6 +243,20 @@ export const COMBAT_SKILL_CATALOG = {
     requiredLevel: 20,
     cost: 3,
   },
+  vampirism: {
+    id: 'vampirism',
+    group: 'melee',
+    name: 'Вампиризм',
+    short: 'Вампиризм',
+    desc: 'Пассивный: +1% вампиризма в ближнем бою за уровень (складывается с оружием). Стоимость растёт на +1 оч. за каждые 10 уровней.',
+    passive: true,
+    color: '#e56b7d',
+    tierRank: 1,
+    requiredLevel: 1,
+    costType: 'step10',
+    perRank: 1,
+    unit: '%',
+  },
 };
 export const COMBAT_SKILL_IDS = Object.keys(COMBAT_SKILL_CATALOG);
 
@@ -507,6 +521,50 @@ export const GLOBAL_SKILL_CATALOG = {
     perRank: 1,
     resource: 'metal',
   },
+  sulfur_income: {
+    id: 'sulfur_income',
+    name: 'Добыча серы',
+    short: 'Сера/ход',
+    desc: '+1 серы за ход на глобальной карте за уровень навыка.',
+    color: '#e6d34d',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'sulfur',
+  },
+  crystals_income: {
+    id: 'crystals_income',
+    name: 'Добыча кристаллов',
+    short: 'Кристаллы/ход',
+    desc: '+1 кристалла за ход на глобальной карте за уровень навыка.',
+    color: '#e5749c',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'crystals',
+  },
+  mercury_income: {
+    id: 'mercury_income',
+    name: 'Добыча ртути',
+    short: 'Ртуть/ход',
+    desc: '+1 ртути за ход на глобальной карте за уровень навыка.',
+    color: '#9de0f0',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'mercury',
+  },
+  gems_income: {
+    id: 'gems_income',
+    name: 'Добыча самоцветов',
+    short: 'Самоцветы/ход',
+    desc: '+1 самоцвета за ход на глобальной карте за уровень навыка.',
+    color: '#9b7ef5',
+    tierRank: 1,
+    requiredLevel: 1,
+    perRank: 1,
+    resource: 'gems',
+  },
   map_speed: {
     id: 'map_speed',
     name: 'Походный шаг',
@@ -539,17 +597,105 @@ export const GLOBAL_SKILL_CATALOG = {
   },
   necromancy: {
     id: 'necromancy',
-    name: 'Некромантия',
-    short: 'Некромантия',
-    desc: 'После победы 1% убитых существ за уровень (округляется в большую сторону) возрождаются в виде скелетов.',
+    name: 'Некромантия I',
+    short: 'Некромантия I',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде скелетов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
     color: '#6ad9cf',
     tierRank: 1,
     requiredLevel: 1,
+    cost: 1,
     perRank: 1,
     unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_skeleton',
+  },
+  necromancy_2: {
+    id: 'necromancy_2',
+    name: 'Некромантия II',
+    short: 'Некромантия II',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде зомби. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#7da176',
+    tierRank: 2,
+    requiredLevel: 10,
+    cost: 2,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_zombie',
+  },
+  necromancy_3: {
+    id: 'necromancy_3',
+    name: 'Некромантия III',
+    short: 'Некромантия III',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде призраков. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#6ad9cf',
+    tierRank: 3,
+    requiredLevel: 20,
+    cost: 3,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_wraith',
+  },
+  necromancy_4: {
+    id: 'necromancy_4',
+    name: 'Некромантия IV',
+    short: 'Некромантия IV',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде вампиров-лордов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#cf5a6a',
+    tierRank: 4,
+    requiredLevel: 30,
+    cost: 4,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_vampire',
+  },
+  necromancy_5: {
+    id: 'necromancy_5',
+    name: 'Некромантия V',
+    short: 'Некромантия V',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде личей. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#9b7be6',
+    tierRank: 5,
+    requiredLevel: 40,
+    cost: 5,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_lich',
+  },
+  necromancy_6: {
+    id: 'necromancy_6',
+    name: 'Некромантия VI',
+    short: 'Некромантия VI',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде рыцарей смерти. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#6b7fa3',
+    tierRank: 6,
+    requiredLevel: 50,
+    cost: 6,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_dread_knight',
+  },
+  necromancy_7: {
+    id: 'necromancy_7',
+    name: 'Некромантия VII',
+    short: 'Некромантия VII',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде костяных драконов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    color: '#a3d9c9',
+    tierRank: 7,
+    requiredLevel: 60,
+    cost: 7,
+    perRank: 1,
+    unit: '%',
+    isNecromancy: true,
+    raiseUnitId: 'ud_bone_dragon',
   },
 };
 export const GLOBAL_SKILL_IDS = Object.keys(GLOBAL_SKILL_CATALOG);
+export const NECROMANCY_SKILL_IDS = GLOBAL_SKILL_IDS.filter((id) => GLOBAL_SKILL_CATALOG[id]?.isNecromancy);
 
 export const RACE_CATALOG = {
   undead: {
@@ -916,14 +1062,25 @@ export function normalizeHeroPerks(hero) {
   return hero;
 }
 
+function calcStep10TotalCost(rank) {
+  let total = 0;
+  const r = Math.max(0, Math.floor(Number(rank || 0)));
+  for (let i = 0; i < r; i++) total += 1 + Math.floor(i / 10);
+  return total;
+}
+
 export function countSpentPerks(hero) {
   const p = hero?.perks;
   if (!p) return 0;
   if (p.meleeSkills || p.rangedSkills || p.spells || p.auras || p.creatureSpecs || p.globalSkills) {
     const sumObj = (o) => Object.values(o || {}).reduce((a, v) => a + Math.max(0, Number(v || 0)), 0);
     const combatSpent = Object.entries(p.combatSkills || {}).reduce((a, [id, v]) => {
-      const rank = Math.max(0, Number(v || 0));
-      const cost = Math.max(1, Math.floor(Number(COMBAT_SKILL_CATALOG[id]?.cost || 1)));
+      const rank = Math.max(0, Math.floor(Number(v || 0)));
+      const meta = COMBAT_SKILL_CATALOG[id];
+      if (meta?.costType === 'step10') {
+        return a + calcStep10TotalCost(rank);
+      }
+      const cost = Math.max(1, Math.floor(Number(meta?.cost || 1)));
       return a + rank * cost;
     }, 0);
     const magicPassiveSpent = Object.entries(p.magicPassives || {}).reduce((a, [id, v]) => {
@@ -932,6 +1089,11 @@ export function countSpentPerks(hero) {
         return a + (rank > 0 ? Math.pow(2, rank) - 1 : 0);
       }
       return a + rank;
+    }, 0);
+    const globalSpent = Object.entries(p.globalSkills || {}).reduce((a, [id, v]) => {
+      const rank = Math.max(0, Math.floor(Number(v || 0)));
+      const cost = Math.max(1, Math.floor(Number(GLOBAL_SKILL_CATALOG[id]?.cost || 1)));
+      return a + rank * cost;
     }, 0);
     return (
       (p.raceId && RACE_CATALOG[p.raceId] ? 1 : 0) +
@@ -942,7 +1104,7 @@ export function countSpentPerks(hero) {
       sumObj(p.spells) +
       sumObj(p.auras) +
       sumObj(p.creatureSpecs) +
-      sumObj(p.globalSkills)
+      globalSpent
     );
   }
   return (
@@ -1043,6 +1205,15 @@ export function getPerkUpgradeCost(hero, branchId) {
   if (branchId.startsWith('combat:')) {
     const key = branchId.slice(7);
     const meta = COMBAT_SKILL_CATALOG[key];
+    if (meta?.costType === 'step10') {
+      const curLv = Math.max(0, Math.floor(Number(hero?.perks?.combatSkills?.[key] || 0)));
+      return 1 + Math.floor(curLv / 10);
+    }
+    return Math.max(1, Math.floor(Number(meta?.cost || 1)));
+  }
+  if (branchId.startsWith('global:')) {
+    const key = branchId.slice(7);
+    const meta = GLOBAL_SKILL_CATALOG[key];
     return Math.max(1, Math.floor(Number(meta?.cost || 1)));
   }
   if (branchId.startsWith('spec:')) {
@@ -1316,7 +1487,13 @@ export function getHeroCombatPassiveBonuses(heroOrUnit) {
     horizontalStrikeLevel: toLv(cs.horizontal_strike),
     piercingTiers,
     whirlwindTiers,
+    vampirismPct: toLv(cs.vampirism) * (COMBAT_SKILL_CATALOG.vampirism?.perRank || 1),
   };
+}
+
+export function getHeroVampirismPct(heroOrUnit) {
+  const lv = Math.max(0, Math.floor(Number(heroOrUnit?.perks?.combatSkills?.vampirism || 0)));
+  return lv * (COMBAT_SKILL_CATALOG.vampirism?.perRank || 1);
 }
 
 export function getHeroUnlockedCombatSkills(heroOrUnit) {
@@ -1666,30 +1843,92 @@ export function getSquadBestCreatureSpec(heroes, unitTypeId) {
   return best;
 }
 
+export function resolveSquadNecromancyAllocations(heroes) {
+  const totalsById = new Map();
+  for (const h of heroes || []) {
+    const gs = h?.perks?.globalSkills || {};
+    for (const id of NECROMANCY_SKILL_IDS) {
+      const lv = Math.max(0, Math.floor(Number(gs[id] || 0)));
+      if (lv > 0) {
+        const per = GLOBAL_SKILL_CATALOG[id]?.perRank || 1;
+        totalsById.set(id, (totalsById.get(id) || 0) + lv * per);
+      }
+    }
+  }
+  const sortedIds = [...totalsById.keys()].sort(
+    (a, b) => (GLOBAL_SKILL_CATALOG[b]?.tierRank || 1) - (GLOBAL_SKILL_CATALOG[a]?.tierRank || 1)
+  );
+  let rawTotalPct = 0;
+  let remainingPct = 100;
+  let totalPct = 0;
+  const allocations = [];
+  for (const id of sortedIds) {
+    const meta = GLOBAL_SKILL_CATALOG[id];
+    const rawPct = totalsById.get(id) || 0;
+    rawTotalPct += rawPct;
+    if (remainingPct <= 0 || rawPct <= 0) continue;
+    const pct = Math.min(rawPct, remainingPct);
+    remainingPct -= pct;
+    totalPct += pct;
+    allocations.push({
+      id,
+      rank: meta?.tierRank || 1,
+      unitTypeId: meta?.raiseUnitId || 'ud_skeleton',
+      pct,
+      rawPct,
+    });
+  }
+  return { totalPct, rawTotalPct, capped: rawTotalPct > 100, allocations };
+}
+
 export function getHeroGlobalSkillBonuses(hero) {
   const gs = hero?.perks?.globalSkills || {};
+  const necroPctRaw = NECROMANCY_SKILL_IDS.reduce((sum, id) => {
+    const lv = Math.max(0, Math.floor(Number(gs[id] || 0)));
+    return sum + lv * (GLOBAL_SKILL_CATALOG[id]?.perRank || 1);
+  }, 0);
   return {
     gold: Math.max(0, Math.floor(Number(gs.gold_income || 0))) * GLOBAL_SKILL_CATALOG.gold_income.perRank,
     wood: Math.max(0, Math.floor(Number(gs.wood_income || 0))) * GLOBAL_SKILL_CATALOG.wood_income.perRank,
     metal: Math.max(0, Math.floor(Number(gs.metal_income || 0))) * GLOBAL_SKILL_CATALOG.metal_income.perRank,
+    sulfur: Math.max(0, Math.floor(Number(gs.sulfur_income || 0))) * GLOBAL_SKILL_CATALOG.sulfur_income.perRank,
+    crystals: Math.max(0, Math.floor(Number(gs.crystals_income || 0))) * GLOBAL_SKILL_CATALOG.crystals_income.perRank,
+    mercury: Math.max(0, Math.floor(Number(gs.mercury_income || 0))) * GLOBAL_SKILL_CATALOG.mercury_income.perRank,
+    gems: Math.max(0, Math.floor(Number(gs.gems_income || 0))) * GLOBAL_SKILL_CATALOG.gems_income.perRank,
     mapSpeed: Math.max(0, Math.floor(Number(gs.map_speed || 0))) * GLOBAL_SKILL_CATALOG.map_speed.perRank,
     hpRegen: Math.max(0, Math.floor(Number(gs.hp_regen || 0))) * GLOBAL_SKILL_CATALOG.hp_regen.perRank,
     mpRegen: Math.max(0, Math.floor(Number(gs.mp_regen || 0))) * GLOBAL_SKILL_CATALOG.mp_regen.perRank,
-    necromancyPct: Math.max(0, Math.floor(Number(gs.necromancy || 0))) * GLOBAL_SKILL_CATALOG.necromancy.perRank,
+    necromancyPct: Math.min(100, necroPctRaw),
   };
 }
 
 export function getSquadGlobalBonuses(heroes) {
-  const sum = { gold: 0, wood: 0, metal: 0, mapSpeed: 0, hpRegen: 0, mpRegen: 0, necromancyPct: 0 };
+  const sum = {
+    gold: 0,
+    wood: 0,
+    metal: 0,
+    sulfur: 0,
+    crystals: 0,
+    mercury: 0,
+    gems: 0,
+    mapSpeed: 0,
+    hpRegen: 0,
+    mpRegen: 0,
+    necromancyPct: 0,
+  };
   for (const h of heroes || []) {
     const b = getHeroGlobalSkillBonuses(h);
     sum.gold += b.gold;
     sum.wood += b.wood;
     sum.metal += b.metal;
+    sum.sulfur += b.sulfur;
+    sum.crystals += b.crystals;
+    sum.mercury += b.mercury;
+    sum.gems += b.gems;
     sum.mapSpeed += b.mapSpeed;
     sum.hpRegen += b.hpRegen;
     sum.mpRegen += b.mpRegen;
-    sum.necromancyPct += b.necromancyPct;
   }
+  sum.necromancyPct = resolveSquadNecromancyAllocations(heroes).totalPct;
   return sum;
 }

@@ -53,6 +53,24 @@ const SLOT_PRIMARY_POOL = {
 const ALL_STATS = ['hp', 'atk', 'def', 'ranged', 'mag', 'mp'];
 const MOUNT_SUBTYPES = ['horse', 'wolf', 'bear'];
 
+function getAllowedStatsForGear(slotId, subMeta, isMountWeapon = false) {
+  const wt = isMountWeapon ? subMeta?.weaponType : (slotId === 'weapon' ? subMeta?.weaponType : subMeta?.itemType);
+  const isMagic = wt === 'staff' || wt === 'wand';
+  const isRanged = wt === 'bow';
+  const isMelee = !isMountWeapon && !isMagic && !isRanged && (wt === 'sword' || wt === 'axe' || wt === 'dagger');
+
+  if (isMountWeapon || isMelee) {
+    return ALL_STATS.filter((s) => s !== 'ranged');
+  }
+  if (isRanged) {
+    return ALL_STATS.filter((s) => s !== 'atk');
+  }
+  if (isMagic) {
+    return ALL_STATS.filter((s) => s !== 'ranged' && s !== 'atk');
+  }
+  return ALL_STATS;
+}
+
 function inferGearSubType(slotId, baseName) {
   const lower = baseName.toLowerCase();
   if (slotId === 'weapon') {
@@ -187,6 +205,7 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
     dagger: 0.88,
   };
 
+  const allowedStats = getAllowedStatsForGear(slotId, subMeta, isMountWeapon);
   const stats = {};
   if (isWeaponLike) {
     const wt = subMeta.weaponType;
@@ -224,7 +243,7 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
         const candidates = affixPool.filter((a) => {
           if (a === 'lifesteal' && hasLifesteal) return false;
           if (a === 'res_elem' && usedResists.size >= ELEMENT_IDS.length) return false;
-          if (a === 'stat' && usedStats.size >= ALL_STATS.length) return false;
+          if (a === 'stat' && usedStats.size >= allowedStats.length) return false;
           return true;
         });
         if (!candidates.length) break;
@@ -243,7 +262,7 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
           usedResists.add(elemId);
           stats[`res_${elemId}`] = Math.round((15 + Math.min(20, safeLevel * 0.8)) * tierScale);
         } else {
-          const avail = ALL_STATS.filter((s) => !usedStats.has(s));
+          const avail = allowedStats.filter((s) => !usedStats.has(s));
           if (avail.length > 0) {
             const st = pick(avail);
             usedStats.add(st);
@@ -260,13 +279,14 @@ export function generateItem(level = 1, forcedRarityId = null, forcedSlot = null
       }
     }
   } else {
-    const primaryPool = [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
-    let firstStat = pick(primaryPool);
+    const rawPrimaryPool = [...(SLOT_PRIMARY_POOL[slotId] || ['atk', 'def'])];
+    const primaryPool = rawPrimaryPool.filter((s) => allowedStats.includes(s));
+    let firstStat = pick(primaryPool.length ? primaryPool : allowedStats);
     if (subMeta.itemType === 'shield') firstStat = 'def';
     else if (subMeta.itemType === 'tome') firstStat = 'mp';
 
     const chosenStats = [firstStat];
-    const remaining = ALL_STATS.filter((s) => s !== firstStat);
+    const remaining = allowedStats.filter((s) => s !== firstStat);
     while (chosenStats.length < rarity.statsCount && remaining.length > 0) {
       const idx = randInt(0, remaining.length - 1);
       chosenStats.push(remaining.splice(idx, 1)[0]);

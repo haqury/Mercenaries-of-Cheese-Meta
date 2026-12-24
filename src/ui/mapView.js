@@ -686,9 +686,15 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       );
     }).join('');
     const meleeBody = [
-      ...meleeCombatSkills.map((sk) =>
-        renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc: sk.desc, rank: p.combatSkills?.[sk.id] || 0, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable)
-      ),
+      ...meleeCombatSkills.map((sk) => {
+        const lv = p.combatSkills?.[sk.id] || 0;
+        const cost = getPerkUpgradeCost(selHero, `combat:${sk.id}`);
+        const desc =
+          sk.id === 'vampirism'
+            ? `${sk.desc} (${lv > 0 ? `+${lv}%, след. ур.: ${cost} оч.` : 'ур.1: +1%, 1 оч.'})`
+            : sk.desc;
+        return renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
+      }),
       ...Object.values(MELEE_DEBUFF_MODES).map((m) =>
         renderHeroProgRow(selHero, { branchId: `melee:${m.id}`, title: m.name, desc: m.desc, rank: p.meleeSkills?.[m.id] || 0, accentColor: m.color, tierRank: m.tierRank || 1 }, showUnavailable)
       ),
@@ -731,7 +737,8 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       const lv = p.globalSkills?.[id] || 0;
       const unitSuffix = sk.unit || '';
       const bonusNote = lv > 0 ? `сейчас +${lv * sk.perRank}${unitSuffix}` : `на ур.1 +${sk.perRank}${unitSuffix}`;
-      return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
+      const costNote = sk.cost && sk.cost > 1 ? `, ${sk.cost} оч./ур.` : '';
+      return renderHeroProgRow(selHero, { branchId: `global:${id}`, title: sk.name, desc: `${sk.desc} (${bonusNote}${costNote})`, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
     }).join('');
     const specsBody = ALL_CREATURE_SPEC_IDS.map((id) => {
       const meta = getCreatureSpecMeta(id);

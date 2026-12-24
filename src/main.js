@@ -306,8 +306,12 @@ function finalizeBattleNow() {
     syncSquadSlotOrder(activeSqForLosses);
     syncActiveSquadMirror(app.expedition);
     if (summary.necromancyRaised?.count > 0) {
+      const raisedList =
+        Array.isArray(summary.necromancyRaised.entries) && summary.necromancyRaised.entries.length > 0
+          ? summary.necromancyRaised.entries.map((e) => `+${e.count} ${e.name} (${e.pct}%)`).join(', ')
+          : `+${summary.necromancyRaised.count} ${summary.necromancyRaised.name}`;
       app.expedition.log.unshift(
-        `Некромантия: возрождено ${summary.necromancyRaised.count} ${summary.necromancyRaised.name} (${summary.necromancyRaised.pct}% от ${summary.necromancyRaised.slain} павших).`
+        `Некромантия: возрождено ${raisedList} (${summary.necromancyRaised.pct}% от ${summary.necromancyRaised.slain} павших не-нежити).`
       );
     }
     const remainingHeroes = getAllExpeditionHeroes(app.expedition);

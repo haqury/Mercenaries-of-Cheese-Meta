@@ -1461,6 +1461,10 @@ export function endExpeditionTurn(expedition) {
   income += globalSum.gold;
   const woodIncome = castleWoodIncome + globalSum.wood;
   const metalIncome = castleMetalIncome + globalSum.metal;
+  sulfurIncome += globalSum.sulfur;
+  crystalsIncome += globalSum.crystals;
+  mercuryIncome += globalSum.mercury;
+  gemsIncome += globalSum.gems;
 
   expedition.localGold = (expedition.localGold || 0) + income;
   expedition.wood = (expedition.wood || 0) + woodIncome;

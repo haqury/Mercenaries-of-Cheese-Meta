@@ -464,7 +464,7 @@ export function getHeroWeaponDamageProfile(heroOrUnit, useOffHand = false) {
     }
   }
 
-  let lifestealPct = 0;
+  let lifestealPct = Math.max(0, Math.floor(Number(heroOrUnit?.perks?.combatSkills?.vampirism || 0)));
   for (const slotKey of ['mainHand', 'offHand', 'armor', 'helmet', 'boots', 'gloves']) {
     const slotObj = heroOrUnit?.[slotKey];
     if (slotObj?.stats?.lifesteal) {
@@ -557,16 +557,45 @@ export function migrateSaveState(save) {
 
   const convertLegacyItem = (item) => {
     if (!item || typeof item !== 'object') return item;
-    if (item.slot === 'mount') {
-      const mt = MOUNT_TYPES.includes(item.mountType) ? item.mountType : 'horse';
-      return { ...item, slot: 'weapon', weaponType: mt, isMount: true };
+    let next = item;
+    if (next.slot === 'mount') {
+      const mt = MOUNT_TYPES.includes(next.mountType) ? next.mountType : 'horse';
+      next = { ...next, slot: 'weapon', weaponType: mt, isMount: true };
     }
-    if (!isMountItem(item) && item.stats && item.stats.spd) {
-      const cleanedStats = { ...item.stats };
-      delete cleanedStats.spd;
-      return { ...item, stats: cleanedStats };
+    if (next.stats && typeof next.stats === 'object') {
+      const cleanedStats = { ...next.stats };
+      let changed = false;
+      const isMt = isMountItem(next);
+      const wt = next.slot === 'weapon' ? next.weaponType : (next.slot === 'offhand' ? (next.itemType || next.weaponType) : null);
+      if (!isMt && cleanedStats.spd) {
+        delete cleanedStats.spd;
+        changed = true;
+      }
+      if (isMt || wt === 'sword' || wt === 'axe' || wt === 'dagger') {
+        if ('ranged' in cleanedStats) {
+          delete cleanedStats.ranged;
+          changed = true;
+        }
+      } else if (wt === 'bow') {
+        if ('atk' in cleanedStats) {
+          delete cleanedStats.atk;
+          changed = true;
+        }
+      } else if (wt === 'staff' || wt === 'wand') {
+        if ('ranged' in cleanedStats) {
+          delete cleanedStats.ranged;
+          changed = true;
+        }
+        if ('atk' in cleanedStats) {
+          delete cleanedStats.atk;
+          changed = true;
+        }
+      }
+      if (changed) {
+        next = { ...next, stats: cleanedStats };
+      }
     }
-    return item;
+    return next;
   };
 
   if (Array.isArray(save.inventory)) {

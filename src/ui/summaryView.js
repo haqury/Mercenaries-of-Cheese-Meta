@@ -172,8 +172,14 @@ export function renderSummaryView(container, app, actions) {
               <div class="action-card" style="background:rgba(106,217,207,0.1);border-color:rgba(106,217,207,0.45);">
                 <div style="color:#6ad9cf;font-weight:700;">Некромантия</div>
                 <div class="soft tabular" style="font-size:12.5px;">
-                  Возрождено: <strong style="color:#6ad9cf;">+${sum.necromancyRaised.count} ${esc(sum.necromancyRaised.name)}</strong>
-                  <span class="muted">(${sum.necromancyRaised.pct}% от ${sum.necromancyRaised.slain} павших существ, с округлением вверх)</span>
+                  Возрождено: <strong style="color:#6ad9cf;">${
+                    Array.isArray(sum.necromancyRaised.entries) && sum.necromancyRaised.entries.length > 0
+                      ? sum.necromancyRaised.entries
+                          .map((e) => `+${e.count} ${esc(e.name)} (${e.pct}%)`)
+                          .join(', ')
+                      : `+${sum.necromancyRaised.count} ${esc(sum.necromancyRaised.name)}`
+                  }</strong>
+                  <span class="muted">(${sum.necromancyRaised.pct}%${sum.necromancyRaised.capped ? ' лимит' : ''} от ${sum.necromancyRaised.slain} павших не-нежити)</span>
                 </div>
               </div>
             `
