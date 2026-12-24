@@ -134,24 +134,24 @@ export const COMBAT_SKILL_CATALOG = {
     group: 'melee',
     name: 'Скорость атаки',
     short: 'Скор. атаки',
-    desc: 'Навык 4 ранга: +1 удар за каждую атаку героя (стоимость: 4 очка).',
+    desc: 'Навык 4 ранга: +1 удар за каждую атаку героя (стоимость: 10 оч., +10 за каждый новый уровень).',
     passive: true,
     color: '#f08a4b',
     tierRank: 4,
     requiredLevel: 30,
-    cost: 4,
+    costType: 'linear10',
   },
   counter_frequency: {
     id: 'counter_frequency',
     group: 'melee',
-    name: 'Частота атак',
-    short: 'Частота атак',
-    desc: 'Навык 4 ранга: +1 удар в каждом контрударе героя (стоимость: 4 очка).',
+    name: 'Быстрые контрудары',
+    short: 'Быстр. контрудары',
+    desc: 'Навык 4 ранга: +1 удар в каждом контрударе героя (стоимость: 10 оч., +10 за каждый новый уровень).',
     passive: true,
     color: '#d96be0',
     tierRank: 4,
     requiredLevel: 30,
-    cost: 4,
+    costType: 'linear10',
   },
   horizontal_strike: {
     id: 'horizontal_strike',
@@ -209,7 +209,7 @@ export const COMBAT_SKILL_CATALOG = {
     group: 'melee',
     name: 'Вихревая атака I',
     short: 'Вихрь I',
-    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 1 гекс.',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит 5% урона на 1 ур. и +2% за каждый следующий уровень всем врагам вокруг героя в радиусе 1 гекс.',
     passive: true,
     color: '#6ec8e8',
     whirlwindRadius: 1,
@@ -222,7 +222,7 @@ export const COMBAT_SKILL_CATALOG = {
     group: 'melee',
     name: 'Вихревая атака II',
     short: 'Вихрь II',
-    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 2 гекса.',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит 5% урона на 1 ур. и +2% за каждый следующий уровень всем врагам вокруг героя в радиусе 2 гекса.',
     passive: true,
     color: '#52b5f0',
     whirlwindRadius: 2,
@@ -235,7 +235,7 @@ export const COMBAT_SKILL_CATALOG = {
     group: 'melee',
     name: 'Вихревая атака III',
     short: 'Вихрь III',
-    desc: 'Пассивный: ближняя атака (включая контрудар) наносит +5% урона за уровень всем врагам вокруг героя в радиусе 3 гекса.',
+    desc: 'Пассивный: ближняя атака (включая контрудар) наносит 5% урона на 1 ур. и +2% за каждый следующий уровень всем врагам вокруг героя в радиусе 3 гекса.',
     passive: true,
     color: '#3a9ef5',
     whirlwindRadius: 3,
@@ -1253,6 +1253,11 @@ function calcStep10TotalCost(rank) {
   return total;
 }
 
+function calcLinear10TotalCost(rank) {
+  const r = Math.max(0, Math.floor(Number(rank || 0)));
+  return (10 * r * (r + 1)) / 2;
+}
+
 export function countSpentPerks(hero) {
   const p = hero?.perks;
   if (!p) return 0;
@@ -1263,6 +1268,9 @@ export function countSpentPerks(hero) {
       const meta = COMBAT_SKILL_CATALOG[id];
       if (meta?.costType === 'step10') {
         return a + calcStep10TotalCost(rank);
+      }
+      if (meta?.costType === 'linear10') {
+        return a + calcLinear10TotalCost(rank);
       }
       const cost = Math.max(1, Math.floor(Number(meta?.cost || 1)));
       return a + rank * cost;
@@ -1392,6 +1400,10 @@ export function getPerkUpgradeCost(hero, branchId) {
     if (meta?.costType === 'step10') {
       const curLv = Math.max(0, Math.floor(Number(hero?.perks?.combatSkills?.[key] || 0)));
       return 1 + Math.floor(curLv / 10);
+    }
+    if (meta?.costType === 'linear10') {
+      const curLv = Math.max(0, Math.floor(Number(hero?.perks?.combatSkills?.[key] || 0)));
+      return 10 + curLv * 10;
     }
     return Math.max(1, Math.floor(Number(meta?.cost || 1)));
   }
@@ -1671,11 +1683,15 @@ export function getHeroCombatPassiveBonuses(heroOrUnit) {
     }))
     .filter((t) => t.level > 0);
   const whirlwindTiers = ['whirlwind_strike', 'whirlwind_strike_2', 'whirlwind_strike_3']
-    .map((id) => ({
-      id,
-      radius: COMBAT_SKILL_CATALOG[id].whirlwindRadius || 1,
-      level: toLv(cs[id]),
-    }))
+    .map((id) => {
+      const level = toLv(cs[id]);
+      return {
+        id,
+        radius: COMBAT_SKILL_CATALOG[id].whirlwindRadius || 1,
+        level,
+        pct: level > 0 ? 0.05 + (level - 1) * 0.02 : 0,
+      };
+    })
     .filter((t) => t.level > 0);
   return {
     retaliationBonus: toLv(cs.retaliation),

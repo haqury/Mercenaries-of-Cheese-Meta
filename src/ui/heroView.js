@@ -278,10 +278,16 @@ export function renderHeroView(container, app, actions) {
     ...meleeCombatSkills.map((sk) => {
       const lv = p.combatSkills?.[sk.id] || 0;
       const cost = getPerkUpgradeCost(hero, `combat:${sk.id}`);
+      const isWhirlwind = sk.id === 'whirlwind_strike' || sk.id === 'whirlwind_strike_2' || sk.id === 'whirlwind_strike_3';
+      const wwPct = lv > 0 ? 5 + (lv - 1) * 2 : 5;
       const desc =
         sk.id === 'vampirism'
           ? `${sk.desc} · ${lv > 0 ? `Сейчас: +${lv}% · след. ур.: ${cost} оч.` : `Ур. 1: +1% (1 оч.)`}`
-          : sk.desc;
+          : sk.costType === 'linear10'
+            ? `${sk.desc} · След. ур.: ${cost} оч.`
+            : isWhirlwind
+              ? `${sk.desc} · ${lv > 0 ? `Сейчас: ${wwPct}%` : 'Ур. 1: 5%'}`
+              : sk.desc;
       return renderPerkRow({
         branchId: `combat:${sk.id}`,
         title: sk.name,

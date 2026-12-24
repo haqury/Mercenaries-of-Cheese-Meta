@@ -696,10 +696,16 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       ...meleeCombatSkills.map((sk) => {
         const lv = p.combatSkills?.[sk.id] || 0;
         const cost = getPerkUpgradeCost(selHero, `combat:${sk.id}`);
+        const isWhirlwind = sk.id === 'whirlwind_strike' || sk.id === 'whirlwind_strike_2' || sk.id === 'whirlwind_strike_3';
+        const wwPct = lv > 0 ? 5 + (lv - 1) * 2 : 5;
         const desc =
           sk.id === 'vampirism'
             ? `${sk.desc} (${lv > 0 ? `+${lv}%, след. ур.: ${cost} оч.` : 'ур.1: +1%, 1 оч.'})`
-            : sk.desc;
+            : sk.costType === 'linear10'
+              ? `${sk.desc} (след. ур.: ${cost} оч.)`
+              : isWhirlwind
+                ? `${sk.desc} (${lv > 0 ? `сейчас ${wwPct}%` : 'ур.1: 5%'})`
+                : sk.desc;
         return renderHeroProgRow(selHero, { branchId: `combat:${sk.id}`, title: sk.name, desc, rank: lv, accentColor: sk.color, tierRank: sk.tierRank || 1 }, showUnavailable);
       }),
       ...Object.values(MELEE_DEBUFF_MODES).map((m) =>

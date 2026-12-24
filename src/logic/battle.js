@@ -894,7 +894,7 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
   }
 
   const final = Math.max(0, physFinal + elemDmgTotal);
-  const lifestealPct = !opts.isRanged && !opts.useMagic && !opts.isPassiveSplash ? profile.lifestealPct : 0;
+  const lifestealPct = !opts.isRanged && !opts.useMagic ? profile.lifestealPct : 0;
   const lifestealHeal = lifestealPct > 0 && final > 0 ? Math.max(1, Math.round((final * lifestealPct) / 100)) : 0;
   return { raw, absorbed, final, physFinal, elemDmgTotal, elemHealTotal, elemDetails, lifestealPct, lifestealHeal };
 }
@@ -1809,30 +1809,49 @@ function triggerMeleePassiveCleaves(battle, attacker, target, baseMult = 1.0, op
 
   if (horizontalStrikeLevel > 0) {
     const pct = horizontalStrikeLevel * 0.1;
+    const seenArc = new Set();
     for (const h of getMeleeArcHexes(attacker, target)) {
-      addHit(getUnitAt(battle, h.q, h.r), pct, 'дуга', '#f2b05a');
+      const u = getUnitAt(battle, h.q, h.r);
+      if (!u || seenArc.has(u.id)) continue;
+      seenArc.add(u.id);
+      addHit(u, pct, 'дуга', '#f2b05a');
     }
   }
 
   if (piercingTiers.length > 0) {
     const maxRange = Math.max(...piercingTiers.map((t) => t.range));
+    const bestPierce = new Map();
     for (const h of getMeleePierceHexes(attacker, target, maxRange)) {
+      const u = getUnitAt(battle, h.q, h.r);
+      if (!u) continue;
       let pct = 0;
       for (const tier of piercingTiers) {
         if (tier.range >= h.step) pct += tier.level * 0.15;
       }
-      addHit(getUnitAt(battle, h.q, h.r), pct, 'пробивание', '#ff8c66');
+      const prev = bestPierce.get(u.id);
+      if (!prev || pct > prev.pct) bestPierce.set(u.id, { unit: u, pct });
+    }
+    for (const entry of bestPierce.values()) {
+      addHit(entry.unit, entry.pct, 'пробивание', '#ff8c66');
     }
   }
 
   if (whirlwindTiers.length > 0) {
     const maxRadius = Math.max(...whirlwindTiers.map((t) => t.radius));
+    const bestWhirlwind = new Map();
     for (const h of getMeleeWhirlwindHexes(attacker, maxRadius)) {
+      const u = getUnitAt(battle, h.q, h.r);
+      if (!u) continue;
       let pct = 0;
       for (const tier of whirlwindTiers) {
-        if (tier.radius >= h.dist) pct += tier.level * 0.05;
+        const tierPct = typeof tier.pct === 'number' ? tier.pct : (tier.level > 0 ? 0.05 + (tier.level - 1) * 0.02 : 0);
+        if (tier.radius >= h.dist) pct += tierPct;
       }
-      addHit(getUnitAt(battle, h.q, h.r), pct, 'вихрь', '#74d0ff');
+      const prev = bestWhirlwind.get(u.id);
+      if (!prev || pct > prev.pct) bestWhirlwind.set(u.id, { unit: u, pct });
+    }
+    for (const entry of bestWhirlwind.values()) {
+      addHit(entry.unit, entry.pct, 'вихрь', '#74d0ff');
     }
   }
 
