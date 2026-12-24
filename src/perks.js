@@ -2043,17 +2043,14 @@ export function calcTavernCastlePostYield(heroes) {
 }
 
 /**
- * Бонус специализации по существу от ОДНОГО героя, растущий с уровнем героя.
- * - Ранг существа (tierRank) умножает бонус к урону и бонус к HP.
- * - Бонус к урону уменьшен в 4 раза: (1.5% + 0.25%×ур.героя) × ур.спец. × ранг существа.
- * - Бонус к уменьшению получаемого урона убран (0).
- * - Добавлен плоский бонус HP: +2 HP × ур.спец. × ранг существа.
+ * Бонус специализации по существу от ОДНОГО героя:
+ * - Статы союзного существа (HP, атака/урон, защита): +1% за каждый уровень специализации.
  */
 export function getHeroSpecBonus(hero, unitTypeId) {
   const meta = unitTypeId ? getCreatureSpecMeta(unitTypeId) : null;
   const creatureTier = Math.max(1, Math.floor(Number(meta?.tierRank || meta?.creatureLevel || 1)));
   if (!hero || !unitTypeId) {
-    return { rank: 0, heroLevel: 0, creatureTier, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
+    return { rank: 0, heroLevel: 0, creatureTier, heroId: null, heroName: '', statPct: 0 };
   }
   const specs = hero.perks?.creatureSpecs || {};
   let rank = Math.max(0, Math.floor(Number(specs[unitTypeId] || 0)));
@@ -2062,7 +2059,7 @@ export function getHeroSpecBonus(hero, unitTypeId) {
   }
   const heroLevel = Math.max(1, Math.floor(Number(hero.level || 1)));
   if (rank <= 0) {
-    return { rank: 0, heroLevel, creatureTier, heroId: hero.id || hero.sourceHeroId || null, heroName: hero.name || '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
+    return { rank: 0, heroLevel, creatureTier, heroId: hero.id || hero.sourceHeroId || null, heroName: hero.name || '', statPct: 0 };
   }
   return {
     rank,
@@ -2070,11 +2067,7 @@ export function getHeroSpecBonus(hero, unitTypeId) {
     creatureTier,
     heroId: hero.id || hero.sourceHeroId || null,
     heroName: hero.name || '',
-    statPct: Math.round(rank * (0.06 + heroLevel * 0.02) * 1000) / 1000,
-    skillPct: Math.round(rank * (0.02 + heroLevel * 0.005) * 1000) / 1000,
-    dmgOutPct: Math.round(rank * (0.015 + heroLevel * 0.0025) * creatureTier * 10000) / 10000,
-    dmgInReducePct: 0,
-    hpFlat: rank * 2 * creatureTier,
+    statPct: Math.round(rank * 0.01 * 1000) / 1000,
   };
 }
 
@@ -2082,16 +2075,14 @@ export function getHeroSpecBonus(hero, unitTypeId) {
  * Не стакается между героями в одном отряде: берётся максимальный бонус.
  */
 export function getSquadBestCreatureSpec(heroes, unitTypeId) {
-  let best = { rank: 0, heroLevel: 0, creatureTier: 1, heroId: null, heroName: '', statPct: 0, skillPct: 0, dmgOutPct: 0, dmgInReducePct: 0, hpFlat: 0 };
+  let best = { rank: 0, heroLevel: 0, creatureTier: 1, heroId: null, heroName: '', statPct: 0 };
   for (const h of heroes || []) {
     const b = getHeroSpecBonus(h, unitTypeId);
     if (b.rank <= 0) continue;
     if (
       b.statPct > best.statPct ||
-      (b.statPct === best.statPct && b.dmgOutPct > best.dmgOutPct) ||
-      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat > best.hpFlat) ||
-      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat === best.hpFlat && b.rank > best.rank) ||
-      (b.statPct === best.statPct && b.dmgOutPct === best.dmgOutPct && b.hpFlat === best.hpFlat && b.rank === best.rank && b.heroLevel > best.heroLevel)
+      (b.statPct === best.statPct && b.rank > best.rank) ||
+      (b.statPct === best.statPct && b.rank === best.rank && b.heroLevel > best.heroLevel)
     ) {
       best = b;
     }

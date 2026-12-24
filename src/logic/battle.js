@@ -7,7 +7,6 @@ import {
   MAX_EXPEDITION_UNITS,
   ROLES,
   SUPPORT_UNIT_TYPES,
-  getCreatureSpecKeyForEnemy,
   getCreatureTemplate,
   getCreatureTypeMeta,
   getDefaultCreatureResists,
@@ -228,11 +227,9 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   const bestSpec = getSquadBestCreatureSpec(squadHeroes, sup.typeId);
   const specRank = bestSpec.rank > 0 ? bestSpec.rank : 0;
   const specStatPct = bestSpec.rank > 0 ? bestSpec.statPct : 0;
-  const specSkillBonus = bestSpec.rank > 0 ? bestSpec.skillPct : 0;
-  const specHpFlat = bestSpec.rank > 0 ? (bestSpec.hpFlat || 0) : 0;
   const specMult = 1 + specStatPct;
   const count = Math.max(1, Math.floor(Number(sup.count || 1)));
-  const unitHp = Math.round(tpl.hp * specMult) + specHpFlat;
+  const unitHp = Math.round(tpl.hp * specMult);
   const maxHp = unitHp * count;
   const typeMeta = getCreatureTypeMeta(tpl);
   return {
@@ -243,8 +240,6 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     enemyTypeId: tpl.enemyTypeId || null,
     specRank,
     specStatPct,
-    specSkillBonus,
-    specHpFlat,
     specHeroName: bestSpec.heroName || '',
     specHeroLevel: bestSpec.heroLevel || 0,
     unitHp,
@@ -257,15 +252,15 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     unitKind: 'support',
     team,
     color: tpl.color,
-    level: Math.max(1, tpl.tier || 1) + specRank,
+    level: Math.max(1, tpl.tier || 1),
     perks: null,
     width: WIDE_CREATURE_IDS.has(tpl.id) ? 2 : 1,
     q,
     r,
     hp: maxHp,
     maxHp,
-    atk: Math.round(tpl.atk * specMult),
-    def: Math.round(tpl.def * specMult),
+    atk: tpl.atk,
+    def: tpl.def,
     mag: tpl.mag || 8,
     spd: tpl.spd,
     attackMode: tpl.attackMode || null,
@@ -390,9 +385,8 @@ export function getEffectiveStats(unit, battle = null) {
       if (source.unitKind === 'support' && source.skillType === 'passive_aura') {
         const rad = source.auraRadius || 1;
         if (source.team === unit.team && getUnitHexDistance(source, unit) <= rad) {
-          const specMult = 1 + (source.specSkillBonus || 0);
-          atkMult += (source.auraAtkPct || 0.15) * specMult;
-          defMult += (source.auraDefPct || 0.12) * specMult;
+          atkMult += source.auraAtkPct || 0.15;
+          defMult += source.auraDefPct || 0.12;
         }
         continue;
       }
@@ -419,10 +413,12 @@ export function getEffectiveStats(unit, battle = null) {
   const isStackedUnit = (unit.unitKind === 'support' || unit.isStack) && unit.unitHp > 0;
   const stackMult = isStackedUnit ? Math.max(1, getAliveStackCount(unit)) : 1;
 
+  const specMult = unit.unitKind === 'support' && (unit.specStatPct || 0) > 0 ? 1 + unit.specStatPct : 1;
+
   return {
-    atk: Math.max(2, Math.round(unit.atk * stackMult * Math.max(0.05, atkMult))),
-    ranged: Math.max(2, Math.round((unit.ranged ?? unit.atk) * stackMult * Math.max(0.05, atkMult))),
-    def: Math.max(0, Math.round((unit.def + defFlat) * Math.max(0.05, defMult))),
+    atk: Math.max(2, Math.round(unit.atk * stackMult * specMult * Math.max(0.05, atkMult))),
+    ranged: Math.max(2, Math.round((unit.ranged ?? unit.atk) * stackMult * specMult * Math.max(0.05, atkMult))),
+    def: Math.max(0, Math.round((unit.def + defFlat) * specMult * Math.max(0.05, defMult))),
     mag: unit.mag,
     spd: Math.max(2, unit.spd + spdDelta),
     stackCount: stackMult,
@@ -906,13 +902,7 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
   const useMagic = Boolean(opts.useMagic);
   const armorPen = opts.armorPen || 0;
   const penalty = isRanged && !useMagic ? getRangedPenalty(battle, attacker, target) : null;
-  let specMult = 1.0;
-  if (target.enemyTypeId && attacker.team !== target.team) {
-    const teamHeroes = (battle?.units || []).filter((u) => u.team === attacker.team && u.unitKind === 'hero');
-    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
-    if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
-  }
-  const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0) * specMult;
+  const mult = (opts.mult ?? 1.0) * (penalty ? penalty.totalMult : 1.0);
   if (attacker.unitKind === 'hero') {
     const heroRes = computeHeroStrikeValues(attacker, target, aStats, dStats, mult, { ...opts, isRanged, useMagic, armorPen, variance: 0 });
     return { ...heroRes, penalty };
@@ -1601,13 +1591,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     ? Math.round(dStats.def * 0.45)
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
   const penalty = opts.isRanged && !opts.useMagic ? getRangedPenalty(battle, attacker, target) : null;
-  let specMult = 1.0;
-  if (target.enemyTypeId && attacker.team !== target.team) {
-    const teamHeroes = (battle?.units || []).filter((u) => u.team === attacker.team && u.unitKind === 'hero');
-    const best = getSquadBestCreatureSpec(teamHeroes.length ? teamHeroes : [attacker], getCreatureSpecKeyForEnemy(target.enemyTypeId));
-    if (best.rank > 0) specMult *= 1 + best.dmgOutPct;
-  }
-  const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0) * specMult;
+  const effectiveMult = mult * (penalty ? penalty.totalMult : 1.0);
   let raw = 0;
   let absorbed = 0;
   let final = 0;
@@ -2869,7 +2853,6 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
   } else if (unit.unitKind === 'support') {
     const tpl = getCreatureTemplate(unit.supportTypeId);
     if (!tpl || !tpl.skillType || tpl.skillType === 'passive_aura') return false;
-    const specBonus = typeof unit.specSkillBonus === 'number' ? unit.specSkillBonus : (unit.specRank || 0) * 0.04;
     if (tpl.skillType === 'ranged_volley') {
       if (getUnitHexDistance(unit, target) <= 1 && !canUnitShootAdjacent(unit)) return false;
       battle.events.push({
@@ -2881,13 +2864,13 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
         to: { q: target.q, r: target.r },
         color: '#ffe078',
       });
-      performStrike(battle, unit, target, 1.35 + specBonus, tpl.skillName || 'Залп стрел', {
+      performStrike(battle, unit, target, 1.35, tpl.skillName || 'Залп стрел', {
         isRanged: true,
         eventType: 'ranged_hit',
         color: '#ffe378',
       });
     } else if (tpl.skillType === 'power_strike') {
-      performStrike(battle, unit, target, (tpl.skillMult || 1.3) + specBonus, tpl.skillName || 'Мощный удар', {
+      performStrike(battle, unit, target, tpl.skillMult || 1.3, tpl.skillName || 'Мощный удар', {
         isRanged: false,
         eventType: 'attack',
         color: '#f2ca6b',
@@ -2895,7 +2878,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
       triggerCounterAttackIfEligible(battle, unit, target);
     } else if (tpl.skillType === 'heal_ally') {
       const stackScale = Math.max(1, getAliveStackCount(unit));
-      const baseHeal = Math.round(((tpl.mag || tpl.atk || 10) * (tpl.healMult || 2.0) * Math.sqrt(stackScale)) * (1 + specBonus));
+      const baseHeal = Math.round((tpl.mag || tpl.atk || 10) * (tpl.healMult || 2.0) * Math.sqrt(stackScale));
       const missing = Math.max(0, target.maxHp - target.hp);
       const healed = Math.min(missing, baseHeal);
       target.hp = Math.min(target.maxHp, target.hp + healed);
@@ -2905,8 +2888,8 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
           id: makeId('b'),
           type: `sup_${tpl.id}`,
           label: tpl.skillName,
-          atkPct: (tpl.buffAtkPct || 0) + specBonus,
-          defPct: (tpl.buffDefPct || 0) + specBonus,
+          atkPct: tpl.buffAtkPct || 0,
+          defPct: tpl.buffDefPct || 0,
           spdFlat: 0,
           turns: tpl.buffTurns || 2,
           sourceHeroId: null,
@@ -2928,7 +2911,7 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
         id: makeId('d'),
         type: 'hex_weaken',
         label: 'Упадок',
-        defPct: (tpl.debuffDefPct || 0.25) + specBonus,
+        defPct: tpl.debuffDefPct || 0.25,
         spdFlat: tpl.debuffSpdFlat || 2,
         turns: tpl.debuffTurns || 2,
       });
@@ -2948,8 +2931,8 @@ export function performSkill(battle, targetId, forcedSkillId = null) {
         id: makeId('b'),
         type: `sup_${tpl.id}`,
         label: tpl.skillName,
-        atkPct: (tpl.buffAtkPct || 0) + specBonus,
-        defPct: (tpl.buffDefPct || 0) + specBonus,
+        atkPct: tpl.buffAtkPct || 0,
+        defPct: tpl.buffDefPct || 0,
         spdFlat: tpl.buffSpdFlat || 0,
         turns: tpl.buffTurns || 2,
         sourceHeroId: null,

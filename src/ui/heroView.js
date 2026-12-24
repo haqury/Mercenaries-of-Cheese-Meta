@@ -396,19 +396,15 @@ export function renderHeroView(container, app, actions) {
     const meta = getCreatureSpecMeta(id);
     if (!meta) return '';
     const lv = p.creatureSpecs?.[id] || 0;
-    const hLv = Math.max(1, Number(hero.level || 1));
-    const curStatPct = Math.round(lv * (6 + hLv * 2));
-    const nextStatPct = Math.round((lv + 1) * (6 + hLv * 2));
+    const curStatPct = lv;
+    const nextStatPct = lv + 1;
     const cost = getPerkUpgradeCost(hero, `spec:${id}`);
     const rankNum = meta.tierRank || meta.creatureLevel || 1;
-    const lvEff = lv > 0 ? lv : 1;
-    const outPctStr = Number((lvEff * (1.5 + hLv * 0.25) * rankNum).toFixed(1));
-    const hpFlat = lvEff * 2 * rankNum;
     const minLvNote = meta.requiredHeroLevel > 1 ? `, герой ≥ ${meta.requiredHeroLevel}` : ', с 1 ур.';
     const desc =
       meta.kind === 'wandering'
-        ? `Бродячее (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · +${outPctStr}% урон · +${hpFlat} HP (×ранг, не стакается)`
-        : `${meta.desc || meta.role} (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · ${lv > 0 ? `+${curStatPct}% статов, +${hpFlat} HP` : `+${nextStatPct}% статов, +${hpFlat} HP на ур. 1`} (×ранг, макс. в отряде).`;
+        ? `Бродячее (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · ${lv > 0 ? `+${curStatPct}% HP/урон/защита` : `+${nextStatPct}% HP/урон/защита на ур. 1`} (макс. в отряде).`
+        : `${meta.desc || meta.role} (ранг ${rankNum}${minLvNote}) · цена: ${cost} оч./ур. · ${lv > 0 ? `+${curStatPct}% HP/урон/защита` : `+${nextStatPct}% HP/урон/защита на ур. 1`} (макс. в отряде).`;
     return renderPerkRow({
       branchId: `spec:${id}`,
       title: meta.name,

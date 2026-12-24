@@ -759,18 +759,14 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       const meta = getCreatureSpecMeta(id);
       if (!meta) return '';
       const lv = p.creatureSpecs?.[id] || 0;
-      const hLv = Math.max(1, Number(selHero.level || 1));
-      const statPct = Math.round((lv || 1) * (6 + hLv * 2));
+      const statPct = lv || 1;
       const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
       const rankNum = meta.tierRank || meta.creatureLevel || 1;
-      const lvEff = lv || 1;
-      const outPctStr = Number((lvEff * (1.5 + hLv * 0.25) * rankNum).toFixed(1));
-      const hpFlat = lvEff * 2 * rankNum;
       const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
       const desc =
         meta.kind === 'wandering'
-          ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · +${outPctStr}% урон · +${hpFlat} HP`
-          : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}%, +${hpFlat} HP` : `+${statPct}%, +${hpFlat} HP на ур.1`}`;
+          ? `Ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}% HP/урон/защита` : `+${statPct}% HP/урон/защита на ур.1`}`
+          : `${meta.desc || meta.role} · ранг ${rankNum} (${minLvNote}) · ${cost} оч./ур. · ${lv > 0 ? `+${statPct}% HP/урон/защита` : `+${statPct}% HP/урон/защита на ур.1`}`;
       return renderHeroProgRow(selHero, { branchId: `spec:${id}`, title: meta.name, desc, rank: lv, accentColor: meta.color }, showUnavailable);
     }).join('');
 
@@ -850,8 +846,6 @@ function renderSquadMenuModalHtml(exp, squad, app) {
     const bestSpec = getSquadBestCreatureSpec(squad.heroes || [], selSupport.typeId);
     const specMult = 1 + (bestSpec.statPct || 0);
     const specPct = Math.round((bestSpec.statPct || 0) * 100);
-    const specHpFlat = bestSpec.rank > 0 ? (bestSpec.hpFlat || 0) : 0;
-    const skillPct = Math.round((bestSpec.skillPct || 0) * 100);
 
     leftPaneHtml = renderSupportArtPaneHtml(selSupport, squad.heroes || []);
 
@@ -859,19 +853,19 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       <div class="homm-sec-label">Характеристики стека</div>
       <div class="homm-sup-stats tabular">
         <div class="homm-sup-stat"><span>Количество</span><strong class="gold">×${count}</strong></div>
-        <div class="homm-sup-stat"><span>Здоровье (ед.)</span><strong>${Math.round(tpl.hp * specMult) + specHpFlat}${specPct > 0 || specHpFlat > 0 ? ` <span class="emerald" style="font-size:10px;">+${specPct}%${specHpFlat > 0 ? ` +${specHpFlat}` : ''}</span>` : ''}</strong></div>
-        <div class="homm-sup-stat"><span>Атака</span><strong>${Math.round((tpl.atk ?? 10) * specMult)}</strong></div>
-        <div class="homm-sup-stat"><span>Защита</span><strong>${Math.round((tpl.def ?? 8) * specMult)}</strong></div>
+        <div class="homm-sup-stat"><span>Здоровье (ед.)</span><strong>${Math.round(tpl.hp * specMult)}${specPct > 0 ? ` <span class="emerald" style="font-size:10px;">+${specPct}%</span>` : ''}</strong></div>
+        <div class="homm-sup-stat"><span>Атака</span><strong>${Math.round((tpl.atk ?? 10) * specMult)}${specPct > 0 ? ` <span class="emerald" style="font-size:10px;">+${specPct}%</span>` : ''}</strong></div>
+        <div class="homm-sup-stat"><span>Защита</span><strong>${Math.round((tpl.def ?? 8) * specMult)}${specPct > 0 ? ` <span class="emerald" style="font-size:10px;">+${specPct}%</span>` : ''}</strong></div>
         <div class="homm-sup-stat"><span>Скорость</span><strong>${tpl.spd ?? 8}</strong></div>
         <div class="homm-sup-stat"><span>Специализация</span><strong class="emerald">${bestSpec.rank > 0 ? `Ур. ${bestSpec.rank} (+${specPct}%)` : 'База'}</strong></div>
       </div>
       ${
         bestSpec.rank > 0
           ? `<div class="muted" style="font-size:11.5px;margin-top:6px;">
-               Макс. бонус отряда: <strong class="gold">${esc(bestSpec.heroName)}</strong> (ур. ${bestSpec.heroLevel}) — статы +${specPct}%, умение +${skillPct}% (не стакается).
+               Макс. бонус отряда: <strong class="gold">${esc(bestSpec.heroName)}</strong> — HP/урон/защита +${specPct}% (не стакается).
              </div>`
           : `<div class="muted" style="font-size:11.5px;margin-top:6px;">
-               Бонус специализации зависит от уровня героя и не стакается между героями в отряде.
+               Даёт +1% HP, +1% урона и +1% защиты за уровень специализации (не стакается между героями в отряде).
              </div>`
       }
       <div class="homm-sec-label" style="margin-top:10px;">Сопротивление стихиям</div>
