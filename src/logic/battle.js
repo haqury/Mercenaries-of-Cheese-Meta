@@ -34,6 +34,8 @@ import {
   COMBAT_SKILL_CATALOG,
   RANGED_MODES,
   SPELL_CATALOG,
+  AURA_UPKEEP_MP,
+  getAuraEffectNumbers,
   getAuraRadius,
   getHeroActiveAuras,
   getHeroCombatPassiveBonuses,
@@ -365,11 +367,13 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
 export function getEffectiveStats(unit, battle = null) {
   let atkMult = 1;
   let defMult = 1;
+  let defFlat = 0;
   let spdDelta = 0;
 
   for (const b of unit.buffs) {
     atkMult += b.atkPct || 0;
     defMult += b.defPct || 0;
+    defFlat += b.defFlat || 0;
     spdDelta += b.spdFlat || 0;
   }
   for (const d of unit.debuffs) {
@@ -395,12 +399,13 @@ export function getEffectiveStats(unit, battle = null) {
       for (const aura of auras) {
         const rad = getAuraRadius(aura);
         if (getUnitHexDistance(source, unit) > rad) continue;
+        const eff = getAuraEffectNumbers(aura);
         if (aura.mode === 'buff' && source.team === unit.team) {
-          atkMult += 0.08 + aura.rank * 0.05;
-          defMult += 0.08 + aura.rank * 0.04;
+          atkMult += eff.atkPct;
+          defMult += eff.defPct;
         } else if (aura.mode === 'debuff' && source.team !== unit.team) {
-          defMult -= Math.min(0.45, 0.1 + aura.rank * 0.05);
-          atkMult -= Math.min(0.35, 0.06 + aura.rank * 0.04);
+          defMult += eff.defPct;
+          atkMult += eff.atkPct;
         }
       }
     }
@@ -413,9 +418,9 @@ export function getEffectiveStats(unit, battle = null) {
   const stackMult = isStackedUnit ? Math.max(1, getAliveStackCount(unit)) : 1;
 
   return {
-    atk: Math.max(2, Math.round(unit.atk * stackMult * Math.max(0.35, atkMult))),
-    ranged: Math.max(2, Math.round((unit.ranged ?? unit.atk) * stackMult * Math.max(0.35, atkMult))),
-    def: Math.max(0, Math.round(unit.def * Math.max(0.2, defMult))),
+    atk: Math.max(2, Math.round(unit.atk * stackMult * Math.max(0.05, atkMult))),
+    ranged: Math.max(2, Math.round((unit.ranged ?? unit.atk) * stackMult * Math.max(0.05, atkMult))),
+    def: Math.max(0, Math.round((unit.def + defFlat) * Math.max(0.05, defMult))),
     mag: unit.mag,
     spd: Math.max(2, unit.spd + spdDelta),
     stackCount: stackMult,
@@ -958,11 +963,11 @@ function addXpRecord(battle, heroId, field, amount) {
  * Применяет тик аур стихийного/физического урона (и учёт ослаблений ауры) в начале хода бойца.
  */
 function applyAuraTicksOnTurnStart(battle, unit) {
-  // Небольшое восстановление MP в начале хода и поддержание активных аур (2 MP суммарно)
+  // Небольшое восстановление MP в начале хода и поддержание активных аур (1 MP суммарно)
   if (unit.unitKind === 'hero' && (unit.maxMp || 0) > 0) {
     unit.mp = Math.min(unit.maxMp, (unit.mp || 0) + 2);
     if (getHeroActiveAuras(unit).length > 0) {
-      const upkeep = 2;
+      const upkeep = AURA_UPKEEP_MP;
       if (unit.mp >= upkeep) {
         unit.mp -= upkeep;
         unit.auraSuspended = false;
@@ -973,57 +978,98 @@ function applyAuraTicksOnTurnStart(battle, unit) {
   }
 
   for (const source of battle.units) {
-    if (!source.alive || source.auraSuspended || source.team === unit.team) continue;
+    if (!source.alive || source.auraSuspended) continue;
+    const isSelf = source.id === unit.id;
+    const isEnemy = source.team !== unit.team;
+    if (!isEnemy && !isSelf) continue;
     const auras = getHeroActiveAuras(source);
     if (!auras.length) continue;
 
     for (const aura of auras) {
+      if (isSelf && aura.mode !== 'damage') continue;
       const rad = getAuraRadius(aura);
-      if (getUnitHexDistance(source, unit) > rad) continue;
+      if (!isSelf && getUnitHexDistance(source, unit) > rad) continue;
 
-      if (aura.mode === 'debuff' && source.team === 'ally' && source.sourceHeroId) {
+      if (aura.mode === 'debuff' && isEnemy && source.team === 'ally' && source.sourceHeroId) {
         const rec = battle.contributions[source.sourceHeroId];
         if (rec) {
           rec.debuffsApplied += 1;
           rec.totalXp += 5;
         }
       } else if (aura.mode === 'damage') {
-        const baseDmg = Math.max(4, Math.round(6 + aura.rank * 4 + source.mag * 0.25));
+        const eff = getAuraEffectNumbers(aura);
+        const rawDmg = Math.max(4, Math.round(eff.flatDmg + source.mag * eff.magMult));
         const el = aura.element || 'fire';
-        const elColor = el === 'fire' ? '#ff944d' : el === 'ice' ? '#7cd0ff' : '#d8dee3';
-        const elName = el === 'fire' ? 'Аура пламени' : el === 'ice' ? 'Ледяная аура' : 'Аура шипов';
+        const elMeta = ELEMENTS[el] || null;
+        const elColor =
+          elMeta?.color || (el === 'ice' ? '#7cd0ff' : el === 'phys' ? '#d8dee3' : '#ff944d');
+        const elName =
+          aura.name ||
+          (elMeta ? `Аура (${elMeta.name})` : el === 'ice' ? 'Ледяная аура' : 'Аура шипов');
 
-        unit.hp = Math.max(0, unit.hp - baseDmg);
-        if (unit.hp <= 0) unit.alive = false;
+        const resistPct = elMeta ? Number(unit.resists?.[el] ?? 0) : 0;
+        const outcome = elMeta
+          ? applyElementalResist(rawDmg, resistPct)
+          : { damage: rawDmg, heal: 0, immune: false, resist: 0 };
 
-        if (source.team === 'ally' && source.sourceHeroId) {
-          const rec = battle.contributions[source.sourceHeroId];
-          if (rec) {
-            rec.auraDamage += baseDmg;
-            rec.damageDealt += baseDmg;
-            if (!unit.alive) rec.kills += 1;
-          }
-          const xp = xpFromDamageDealt(baseDmg);
-          if (rec) rec.totalXp += xp;
+        if (outcome.immune) {
           battle.events.push({
-            type: 'xp_gain',
-            unitId: source.id,
-            to: { q: source.q, r: source.r },
-            text: `+${xp} XP аура`,
+            type: 'aura_tick',
+            from: { q: source.q, r: source.r },
+            to: { q: unit.q, r: unit.r },
+            targetId: unit.id,
+            text: 'Иммунитет',
             color: elColor,
           });
-        }
+          battle.log.unshift(`${elName} (${source.name}): ${unit.name} имеет иммунитет (${elMeta.name}).`);
+        } else if (outcome.heal > 0) {
+          const appliedHeal = Math.min(Math.max(0, unit.maxHp - unit.hp), outcome.heal);
+          unit.hp = Math.min(unit.maxHp, unit.hp + outcome.heal);
+          battle.events.push({
+            type: 'aura_tick',
+            from: { q: source.q, r: source.r },
+            to: { q: unit.q, r: unit.r },
+            targetId: unit.id,
+            text: `+${appliedHeal || outcome.heal}`,
+            color: '#77f09e',
+          });
+          battle.log.unshift(`${elName} (${source.name}): лечит ${isSelf ? 'владельца' : unit.name} на ${appliedHeal} HP (сопр. ${resistPct}%).`);
+        } else {
+          const dmg = outcome.damage;
+          unit.hp = Math.max(0, unit.hp - dmg);
+          if (unit.hp <= 0) unit.alive = false;
 
-        battle.events.push({
-          type: 'aura_tick',
-          from: { q: source.q, r: source.r },
-          to: { q: unit.q, r: unit.r },
-          targetId: unit.id,
-          text: `-${baseDmg}`,
-          color: elColor,
-        });
-        battle.log.unshift(`${elName} (${source.name}): ${baseDmg} урона по ${unit.name}.`);
-        if (!unit.alive) break;
+          if (!isSelf && source.team === 'ally' && source.sourceHeroId) {
+            const rec = battle.contributions[source.sourceHeroId];
+            if (rec) {
+              rec.auraDamage += dmg;
+              rec.damageDealt += dmg;
+              if (!unit.alive) rec.kills += 1;
+            }
+            const xp = xpFromDamageDealt(dmg);
+            if (rec) rec.totalXp += xp;
+            battle.events.push({
+              type: 'xp_gain',
+              unitId: source.id,
+              to: { q: source.q, r: source.r },
+              text: `+${xp} XP аура`,
+              color: elColor,
+            });
+          }
+
+          battle.events.push({
+            type: 'aura_tick',
+            from: { q: source.q, r: source.r },
+            to: { q: unit.q, r: unit.r },
+            targetId: unit.id,
+            text: `-${dmg}`,
+            color: elColor,
+          });
+          battle.log.unshift(
+            `${elName} (${source.name}): ${dmg} урона по ${unit.name}${elMeta ? ` (${elMeta.name}${resistPct ? `, сопр. ${resistPct}%` : ''})` : ''}.`
+          );
+          if (!unit.alive) break;
+        }
       }
     }
     if (!unit.alive) break;
@@ -1331,6 +1377,9 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
     return battle.units.filter(
       (u) => u.alive && u.team === unit.team && getUnitHexDistance(unit, u) <= maxR
     );
+  }
+  if (sub === 'def_flat_buff' || sub === 'def_pct_buff') {
+    return battle.units.filter((u) => u.alive && u.team === unit.team);
   }
   if (sub === 'heal' || sub === 'buff') {
     return battle.units.filter(
@@ -2389,6 +2438,64 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
       color: '#8ab8f2',
     });
     battle.log.unshift(`${unit.name} накладывает «${spell.name}» на ${target.name}.`);
+  } else if (sub === 'def_flat_buff' || sub === 'def_pct_buff') {
+    const isFlat = sub === 'def_flat_buff';
+    const isGlobal = Boolean(spell.isGlobalAllies || spell.target === 'all_allies');
+    const areaRadius = Number(spell.areaRadius || 0);
+    const recipients = isGlobal
+      ? battle.units.filter((u) => u.alive && u.team === unit.team)
+      : areaRadius > 0
+        ? battle.units.filter((u) => u.alive && u.team === unit.team && getUnitHexDistance(target, u) <= areaRadius)
+        : [target];
+
+    const turns = Number(spell.turns || 3);
+    const defFlatVal = isFlat ? Math.round((spell.defFlatPerLevel || 3) * rank) : 0;
+    const defPctVal = isFlat ? 0 : (spell.defPctPerLevel || 0.05) * rank;
+    const buffType = isFlat ? 'stone_skin' : 'shield_shell';
+    const labelText = isFlat ? `+${defFlatVal} ЗАЩ` : `+${Math.round(defPctVal * 100)}% ЗАЩ`;
+    const color = spell.color || (isFlat ? '#b8a282' : '#5ec8f2');
+
+    for (const rUnit of recipients) {
+      rUnit.buffs = rUnit.buffs.filter((b) => b.type !== buffType);
+      rUnit.buffs.push({
+        id: makeId('b'),
+        type: buffType,
+        label: spell.name,
+        defFlat: defFlatVal,
+        defPct: defPctVal,
+        turns,
+        sourceHeroId: unit.team === 'ally' ? unit.sourceHeroId : null,
+      });
+      battle.events.push({
+        type: 'buff',
+        casterId: unit.id,
+        targetId: rUnit.id,
+        from: { q: unit.q, r: unit.r },
+        to: { q: rUnit.q, r: rUnit.r },
+        text: labelText,
+        color,
+      });
+    }
+
+    if (unit.team === 'ally' && unit.sourceHeroId) {
+      const baseXp = xpFromBuffCast() + rank * 2;
+      addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
+      const rec = battle.contributions[unit.sourceHeroId];
+      if (rec) rec.magicContrib += baseXp;
+      battle.events.push({
+        type: 'xp_gain',
+        unitId: unit.id,
+        to: { q: unit.q, r: unit.r },
+        text: `+${baseXp} XP`,
+        color: '#f7cf66',
+      });
+    }
+    const targetSummary = isGlobal
+      ? `всех союзников (${recipients.length})`
+      : recipients.length > 1
+        ? `${target.name} и союзников рядом (${recipients.length})`
+        : target.name;
+    battle.log.unshift(`${unit.name} применяет «${spell.name}» на ${targetSummary} (${labelText}, ${turns} х.).`);
   } else if (sub === 'debuff') {
     target.debuffs = target.debuffs.filter((d) => d.type !== 'magic_hex');
     target.debuffs.push({

@@ -632,6 +632,7 @@ export function migrateSaveState(save) {
     save.activeServants = {};
   }
   clampActiveServants(save);
+  syncTavernSquadSlotOrder(save);
 
   return save;
 }
@@ -916,7 +917,86 @@ export function clampActiveServants(save) {
     }
   }
   save.activeServants = cleaned;
+  syncTavernSquadSlotOrder(save);
   return cleaned;
+}
+
+/**
+ * Синхронизирует save.squadSlotOrder (до MAX_ACTIVE_SQUAD ячеек) с текущими activeHeroIds и activeServants.
+ * Формат токенов: 'hero:<heroId>' и 'support:<typeId>'.
+ */
+export function syncTavernSquadSlotOrder(save) {
+  if (!save) return Array(MAX_ACTIVE_SQUAD).fill(null);
+  const heroIds = (save.activeHeroIds || []).filter((id) => (save.heroes || []).some((h) => h.id === id));
+  const servantTypeIds = Object.entries(save.activeServants || {})
+    .filter(([, cnt]) => Number(cnt || 0) > 0)
+    .map(([typeId]) => typeId);
+
+  const validKeys = new Set();
+  for (const id of heroIds) validKeys.add(`hero:${id}`);
+  for (const tid of servantTypeIds) validKeys.add(`support:${tid}`);
+
+  const next = Array(MAX_ACTIVE_SQUAD).fill(null);
+  const placed = new Set();
+
+  if (Array.isArray(save.squadSlotOrder)) {
+    for (let i = 0; i < MAX_ACTIVE_SQUAD; i++) {
+      const k = save.squadSlotOrder[i];
+      if (typeof k === 'string' && validKeys.has(k) && !placed.has(k)) {
+        next[i] = k;
+        placed.add(k);
+      }
+    }
+  }
+
+  const placeInFirstFree = (k) => {
+    if (placed.has(k)) return;
+    const freeIdx = next.findIndex((v) => v === null);
+    if (freeIdx !== -1) {
+      next[freeIdx] = k;
+      placed.add(k);
+    }
+  };
+
+  for (const id of heroIds) placeInFirstFree(`hero:${id}`);
+  for (const tid of servantTypeIds) placeInFirstFree(`support:${tid}`);
+
+  save.squadSlotOrder = next;
+  return next;
+}
+
+/**
+ * Меняет местами две ячейки в отряде таверны (поддерживает перестановку с пустой ячейкой).
+ */
+export function moveTavernSquadSlot(save, fromIdx, toIdx) {
+  if (!save) return { ok: false, reason: 'Сохранение не найдено.' };
+  const f = Number(fromIdx);
+  const t = Number(toIdx);
+  if (!Number.isInteger(f) || !Number.isInteger(t) || f < 0 || t < 0 || f >= MAX_ACTIVE_SQUAD || t >= MAX_ACTIVE_SQUAD) {
+    return { ok: false, reason: 'Неверный номер ячейки.' };
+  }
+  if (f === t) return { ok: true, swapped: false };
+  const order = syncTavernSquadSlotOrder(save);
+  if (!order[f]) return { ok: false, reason: 'Ячейка пуста.' };
+
+  const tmp = order[t];
+  order[t] = order[f];
+  order[f] = tmp;
+
+  // Синхронизируем порядок activeHeroIds с новым порядком слотов
+  const nextHeroIds = [];
+  for (const k of order) {
+    if (typeof k === 'string' && k.startsWith('hero:')) {
+      const hid = k.slice(5);
+      if (!nextHeroIds.includes(hid)) nextHeroIds.push(hid);
+    }
+  }
+  for (const hid of save.activeHeroIds || []) {
+    if (!nextHeroIds.includes(hid)) nextHeroIds.push(hid);
+  }
+  save.activeHeroIds = nextHeroIds;
+  save.squadSlotOrder = order;
+  return { ok: true, swapped: true };
 }
 
 /**

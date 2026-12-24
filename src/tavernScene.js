@@ -6,7 +6,7 @@
  */
 
 import { MAX_ACTIVE_SQUAD, MAX_TAVERN_SLOTS, getCreatureTemplate } from './logic/constants.js';
-import { getHeroSpecSlots, resolveSelectedServantStacks } from './state.js';
+import { getHeroSpecSlots, resolveSelectedServantStacks, syncTavernSquadSlotOrder } from './state.js';
 import { createUnitVisualAdapter } from './unitVisualAdapter.js';
 
 const tavernAdapter = createUnitVisualAdapter('canvas2d');
@@ -140,26 +140,25 @@ export function getChairPlacement(slotIndex, width, height) {
 }
 
 /**
- * Формирует список всех юнитов, которые сейчас находятся в активном отряде (герои + стеки существ, до 7).
+ * Возвращает массив ровно из MAX_ACTIVE_SQUAD ячеек (запись или null), сохраняя позиции из save.squadSlotOrder.
  */
-export function buildTavernSquadUnits(save) {
-  if (!save) return [];
+export function getTavernSquadSlots(save) {
+  const empty = Array(MAX_ACTIVE_SQUAD).fill(null);
+  if (!save) return empty;
+  const order = syncTavernSquadSlotOrder(save);
   const activeIds = save.activeHeroIds || [];
   const activeHeroes = (save.heroes || []).filter((h) => activeIds.includes(h.id));
-  const entries = [];
-  for (const hero of activeHeroes) {
-    if (entries.length >= MAX_ACTIVE_SQUAD) break;
-    entries.push({ kind: 'hero', id: hero.id, hero, isActive: true, isPosted: Boolean(hero.postedInCastle) });
-  }
+  const heroById = new Map(activeHeroes.map((h) => [h.id, h]));
+
   const stacks = resolveSelectedServantStacks(activeHeroes, save.creatureReserve, save.activeServants);
   const specSlots = getHeroSpecSlots(activeHeroes);
+  const servantByType = new Map();
   for (const st of stacks) {
-    if (entries.length >= MAX_ACTIVE_SQUAD) break;
     const tpl = getCreatureTemplate(st.typeId);
     if (!tpl) continue;
     const specMult = 1 + (st.specRank || 0) * 0.1;
     const unitHp = Math.round(tpl.hp * specMult);
-    entries.push({
+    servantByType.set(st.typeId, {
       kind: 'servant',
       id: st.typeId,
       typeId: st.typeId,
@@ -191,7 +190,35 @@ export function buildTavernSquadUnits(save) {
       isPosted: false,
     });
   }
-  return entries;
+
+  return order.map((key, slotIdx) => {
+    if (!key) return null;
+    if (key.startsWith('hero:')) {
+      const hero = heroById.get(key.slice(5));
+      if (!hero) return null;
+      return {
+        kind: 'hero',
+        id: hero.id,
+        hero,
+        slotIdx,
+        isActive: true,
+        isPosted: Boolean(hero.postedInCastle),
+      };
+    }
+    if (key.startsWith('support:')) {
+      const entry = servantByType.get(key.slice(8));
+      if (!entry) return null;
+      return { ...entry, slotIdx };
+    }
+    return null;
+  });
+}
+
+/**
+ * Формирует упорядоченный список всех юнитов, которые сейчас находятся в активном отряде (герои + стеки существ, до 7).
+ */
+export function buildTavernSquadUnits(save) {
+  return getTavernSquadSlots(save).filter(Boolean);
 }
 
 export function getHeroPlacement(entryOrHero, index, activeIds, width, height) {

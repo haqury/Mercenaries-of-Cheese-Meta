@@ -106,6 +106,7 @@ import {
   investHeroStat,
   isEquippedRealItem,
   isTwoHandedWeapon,
+  moveTavernSquadSlot,
   normalizeHeroProgressionAndStorage,
   normalizeHeroVisualEquipment,
   placeConsumableInBelt,
@@ -113,6 +114,7 @@ import {
   resolveSelectedServantStacks,
   setHeroVisualSlot,
   storeItemInBackpackOrChest,
+  syncTavernSquadSlotOrder,
   unequipDollSlot,
   updateHeroPerkOption,
 } from './state.js';
@@ -886,8 +888,85 @@ function animateMapTravel(exp, steps, remainingSteps = [], afterArrival = null) 
   app.travelRafId = requestAnimationFrame(tick);
 }
 
+function saveSquadPositionsFromExpedition(exp) {
+  if (!exp || exp.hotseat || !app.save) return;
+  const activeSq = getActiveSquad(exp);
+  const candidateSq =
+    activeSq && (activeSq.owner || 'p1') === 'p1' && ((activeSq.heroes?.length || 0) > 0 || (activeSq.supportUnits?.length || 0) > 0)
+      ? activeSq
+      : (exp.squads || []).find(
+          (s) => (s.owner || 'p1') === 'p1' && ((s.heroes?.length || 0) > 0 || (s.supportUnits?.length || 0) > 0)
+        ) || activeSq;
+  if (!candidateSq) return;
+
+  const supById = new Map((candidateSq.supportUnits || []).map((s) => [s.id, s]));
+  const rawOrder = Array.isArray(candidateSq.slotOrder) ? candidateSq.slotOrder : [];
+  const nextOrder = Array(MAX_ACTIVE_SQUAD).fill(null);
+  const placed = new Set();
+
+  for (let i = 0; i < MAX_ACTIVE_SQUAD; i++) {
+    const tok = rawOrder[i];
+    if (typeof tok !== 'string') continue;
+    if (tok.startsWith('hero:')) {
+      const hid = tok.slice(5);
+      if (app.save.activeHeroIds.includes(hid) && !placed.has(`hero:${hid}`)) {
+        nextOrder[i] = `hero:${hid}`;
+        placed.add(`hero:${hid}`);
+      }
+    } else if (tok.startsWith('support:')) {
+      const sup = supById.get(tok.slice(8));
+      const key = sup?.typeId ? `support:${sup.typeId}` : null;
+      if (key && Number(app.save.activeServants?.[sup.typeId] || 0) > 0 && !placed.has(key)) {
+        nextOrder[i] = key;
+        placed.add(key);
+      }
+    }
+  }
+
+  // Сохраняем также оставшихся активных героев/существ (например, из гарнизона или другого отряда)
+  const placeFree = (key) => {
+    if (placed.has(key)) return;
+    const freeIdx = nextOrder.findIndex((v) => v === null);
+    if (freeIdx !== -1) {
+      nextOrder[freeIdx] = key;
+      placed.add(key);
+    }
+  };
+  for (const h of candidateSq.heroes || []) {
+    if (h?.id && app.save.activeHeroIds.includes(h.id)) placeFree(`hero:${h.id}`);
+  }
+  for (const hid of app.save.activeHeroIds) placeFree(`hero:${hid}`);
+  for (const [typeId, cnt] of Object.entries(app.save.activeServants || {})) {
+    if (Number(cnt || 0) > 0) placeFree(`support:${typeId}`);
+  }
+
+  const nextHeroIds = [];
+  for (const tok of nextOrder) {
+    if (typeof tok === 'string' && tok.startsWith('hero:')) {
+      const hid = tok.slice(5);
+      if (!nextHeroIds.includes(hid)) nextHeroIds.push(hid);
+    }
+  }
+  for (const hid of app.save.activeHeroIds) {
+    if (!nextHeroIds.includes(hid)) nextHeroIds.push(hid);
+  }
+  app.save.squadSlotOrder = nextOrder;
+  app.save.activeHeroIds = nextHeroIds;
+  syncTavernSquadSlotOrder(app.save);
+}
+
 const actions = {
   // ---------------- TAVERN ----------------
+  moveTavernSquadSlot(fromIdx, toIdx) {
+    const res = moveTavernSquadSlot(app.save, fromIdx, toIdx);
+    if (!res.ok) return;
+    if (res.swapped) {
+      sfx.click();
+      saveProgress();
+      render();
+    }
+  },
+
   toggleActiveHero(heroId) {
     sfx.click();
     const hero = app.save.heroes.find((h) => h.id === heroId);
@@ -2039,7 +2118,13 @@ const actions = {
     const goalCfg = app.expeditionGoal || { type: 'extract', rivalCount: 1, monsterCounts: { elder_dragon: 1 } };
     const diffId = EXPEDITION_DIFFICULTIES[app.selectedDifficulty] ? Number(app.selectedDifficulty) : DEFAULT_EXPEDITION_DIFFICULTY;
     const castleFaction = CASTLE_FACTIONS[app.selectedCastleFaction] ? app.selectedCastleFaction : DEFAULT_CASTLE_FACTION;
-    const extraConfig = { goal: goalCfg.type || 'extract', difficulty: diffId, castleFaction };
+    const tavernSlotOrder = syncTavernSquadSlotOrder(app.save);
+    const extraConfig = {
+      goal: goalCfg.type || 'extract',
+      difficulty: diffId,
+      castleFaction,
+      slotOrder: [...tavernSlotOrder],
+    };
 
     if (extraConfig.goal === 'rival') {
       const power = calcSquadPower(activeHeroes).total;
@@ -3206,6 +3291,7 @@ const actions = {
       exp.localGold * 0.35 + exp.castlesCaptured * 25 + exp.battlesWon * 10
     );
     const metaBonus = baseMetaBonus + castlePostBonus.metaGold;
+    saveSquadPositionsFromExpedition(exp);
     app.save.metaGold += metaBonus;
     app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
     saveProgress();
@@ -3243,6 +3329,10 @@ const actions = {
       danger: true,
       onConfirm: () => {
         clearTimers();
+        if (app.expedition) {
+          saveSquadPositionsFromExpedition(app.expedition);
+          saveProgress();
+        }
         app.expedition = null;
         app.battle = null;
         app.mapPerkHeroId = null;
@@ -3628,6 +3718,10 @@ const actions = {
         };
       }
     } else {
+      if (app.expedition) {
+        saveSquadPositionsFromExpedition(app.expedition);
+        saveProgress();
+      }
       app.expedition = null;
       app.lootModal = null;
       app.battle = null;

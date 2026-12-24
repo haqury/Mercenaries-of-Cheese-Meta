@@ -267,6 +267,8 @@ export const MAGIC_SUBTYPES = {
   summon: { id: 'summon', name: 'Призыв', desc: 'Призывает отряд существ на свободный гекс' },
   heal: { id: 'heal', name: 'Лечение', desc: 'Восстановление HP союзнику' },
   buff: { id: 'buff', name: 'Баф', desc: '+АТК/+ЗАЩ союзнику (25% XP от урона)' },
+  def_flat_buff: { id: 'def_flat_buff', name: 'Каменная кожа', desc: 'Плоская +ЗАЩ за уровень союзнику/области' },
+  def_pct_buff: { id: 'def_pct_buff', name: 'Защитная оболочка', desc: 'Процентная +ЗАЩ за уровень союзнику/области' },
   debuff: { id: 'debuff', name: 'Дебаф', desc: 'Снижение брони и скорости врагу' },
 };
 
@@ -372,6 +374,47 @@ function makeElementalAoeSpell(id, element, kind) {
   };
 }
 
+export const STONE_SKIN_FLAT_PER_LEVEL = 3;
+export const SHIELD_SHELL_PCT_PER_LEVEL = 0.05;
+
+function makeDefenseBuffSpell(id, kind, tierRank) {
+  const isFlat = kind === 'flat';
+  const roman = ['', 'I', 'II', 'III', 'IV'][tierRank] || String(tierRank);
+  const requiredLevel = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const mpCost = tierRank === 1 ? 8 : tierRank === 2 ? 14 : tierRank === 3 ? 20 : 28;
+  const cooldown = tierRank >= 3 ? 2 : 1;
+  const isGlobalAllies = tierRank >= 4;
+  const areaRadius = isGlobalAllies ? null : tierRank === 1 ? 0 : tierRank === 2 ? 1 : 2;
+  const baseName = isFlat ? 'Каменная кожа' : 'Защитная оболочка';
+  const name = `${baseName} ${roman}`;
+  const effectText = isFlat
+    ? `+${STONE_SKIN_FLAT_PER_LEVEL} плоской ЗАЩ за ур. на 3 хода`
+    : `+${Math.round(SHIELD_SHELL_PCT_PER_LEVEL * 100)}% ЗАЩ за ур. на 3 хода`;
+  const scopeText = isGlobalAllies
+    ? 'всем союзникам на поле боя (и себе)'
+    : areaRadius === 0
+      ? 'союзнику или себе'
+      : `союзнику (или себе) и союзникам в радиусе ${areaRadius} гекс.`;
+  return {
+    id,
+    mode: isFlat ? 'def_flat_buff' : 'def_pct_buff',
+    defFlatPerLevel: isFlat ? STONE_SKIN_FLAT_PER_LEVEL : 0,
+    defPctPerLevel: isFlat ? 0 : SHIELD_SHELL_PCT_PER_LEVEL,
+    turns: 3,
+    name,
+    short: name,
+    desc: `Ранг ${tierRank} (с ${requiredLevel} ур., ${mpCost} MP). Даёт ${effectText} ${scopeText}.`,
+    target: isGlobalAllies ? 'all_allies' : 'ally',
+    isGlobalAllies,
+    color: isFlat ? '#b8a282' : '#5ec8f2',
+    mpCost,
+    cooldown,
+    areaRadius,
+    tierRank,
+    requiredLevel,
+  };
+}
+
 export const SPELL_CATALOG = {
   // === Ранг 1: Лучи стихий (healing_light сохранён как ID «Луча света» для совместимости сохранений) ===
   ray_water: makeElementalRaySpell('ray_water', 'water'),
@@ -401,6 +444,16 @@ export const SPELL_CATALOG = {
   war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2', tierRank: 1, requiredLevel: 1 },
   weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7', tierRank: 1, requiredLevel: 1 },
   banner_power: { id: 'banner_power', mode: 'class_buff', name: 'Знамя силы', short: 'Знамя силы', desc: 'Заклинание: +35% АТК и +25% ЗАЩ союзнику на 3 хода (+5% за ур., 25% XP от урона)', target: 'ally', color: '#8ab8f2', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
+
+  // === Защитные заклинания: Каменная кожа (плоская ЗАЩ) и Защитная оболочка (% ЗАЩ) ===
+  stone_skin: makeDefenseBuffSpell('stone_skin', 'flat', 1),
+  shield_shell: makeDefenseBuffSpell('shield_shell', 'pct', 1),
+  stone_skin_2: makeDefenseBuffSpell('stone_skin_2', 'flat', 2),
+  shield_shell_2: makeDefenseBuffSpell('shield_shell_2', 'pct', 2),
+  stone_skin_3: makeDefenseBuffSpell('stone_skin_3', 'flat', 3),
+  shield_shell_3: makeDefenseBuffSpell('shield_shell_3', 'pct', 3),
+  stone_skin_4: makeDefenseBuffSpell('stone_skin_4', 'flat', 4),
+  shield_shell_4: makeDefenseBuffSpell('shield_shell_4', 'pct', 4),
 
   // === Призыв существ замка элементалей и призраков (ранг = рангу существа) ===
   ...buildSummonSpells(),
@@ -463,26 +516,143 @@ export function getSpellTierName(spellId, level = 1) {
 }
 
 export const AURA_MODES = {
-  buff: { id: 'buff', name: 'Аура доблести', color: '#69d992' },
+  buff: { id: 'buff', name: 'Аура атаки', color: '#f0b35a' },
   debuff: { id: 'debuff', name: 'Аура страха', color: '#c480f0' },
-  damage: { id: 'damage', name: 'Аура пламени', color: '#f0894a' },
+  damage: { id: 'damage', name: 'Стихийная аура', color: '#f0894a' },
 };
 
+export const AURA_UPKEEP_MP = 1;
+
+const AURA_TIER_ROMAN = ['', 'I', 'II', 'III'];
+
+function calcDebuffAuraPct(rank) {
+  const r = Math.max(0, Number(rank || 0));
+  if (r <= 0) return 0;
+  const low = Math.min(r, 40) * 0.01;
+  const high = Math.max(0, r - 40) * 0.005;
+  return Math.min(0.95, 0.1 + low + high);
+}
+
+function formatSignedPct(val) {
+  const num = Math.round(val * 1000) / 10;
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+function makeStatBuffAura(id, family, buffStat, tierRank, color) {
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const radius = tierRank;
+  const isAtk = buffStat === 'atk';
+  const basePct = isAtk ? 8 : 10;
+  const perLvPct = isAtk ? 5 : 2;
+  const label = isAtk ? 'Аура атаки' : 'Аура защиты';
+  const statShort = isAtk ? 'АТК' : 'ЗАЩ';
+  const lv1Pct = basePct + perLvPct;
+  return {
+    id,
+    family,
+    mode: 'buff',
+    buffStat,
+    element: isAtk ? 'fire' : 'water',
+    name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
+    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    color,
+    radius,
+    tierRank,
+    requiredLevel: reqLv,
+  };
+}
+
+function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const radius = tierRank;
+  const isAtk = debuffStat === 'atk';
+  const label = isAtk ? 'Аура слабости' : 'Аура страха';
+  const statShort = isAtk ? 'АТК' : 'ЗАЩ';
+  return {
+    id,
+    family,
+    mode: 'debuff',
+    debuffStat,
+    element: isAtk ? 'dark' : 'ice',
+    name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
+    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    color,
+    radius,
+    tierRank,
+    requiredLevel: reqLv,
+  };
+}
+
+function makeElementalDamageAura(id, element, tierRank, customLabel = null) {
+  const el = ELEMENTS[element] || ELEMENTS.fire;
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const radius = tierRank;
+  const gen = ELEMENT_GENITIVE[element] || el.name.toLowerCase();
+  const baseName = customLabel || `Аура ${gen}`;
+  return {
+    id,
+    family: `elem_aura_${element}`,
+    mode: 'damage',
+    element,
+    name: `${baseName} ${AURA_TIER_ROMAN[tierRank]}`,
+    desc: `Врагам в радиусе ${radius} гекс. и владельцу ауры в начале их хода: 6 + 4×ур. + 0.25×МАГ урона (${el.name}, с учётом сопр.; >100% лечит; ур. 1: 10 + 0.25×МАГ). Поддержка: ${AURA_UPKEEP_MP} MP/ход.`,
+    color: el.color,
+    radius,
+    tierRank,
+    requiredLevel: reqLv,
+  };
+}
+
 export const AURA_CATALOG = {
-  valor: { id: 'valor', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести I', desc: 'Баф атаки и защиты союзников. Радиус: 1 гекс (уровень усиливает эффект).', color: '#69d992', radius: 1, tierRank: 1, requiredLevel: 1 },
-  valor_2: { id: 'valor_2', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести II', desc: 'Баф атаки и защиты союзников. Радиус: 2 гекса (уровень усиливает эффект).', color: '#69d992', radius: 2, tierRank: 2, requiredLevel: 10 },
-  valor_3: { id: 'valor_3', family: 'valor', mode: 'buff', element: 'fire', name: 'Аура доблести III', desc: 'Баф атаки и защиты союзников. Радиус: 3 гекса (уровень усиливает эффект).', color: '#69d992', radius: 3, tierRank: 3, requiredLevel: 20 },
-  fear: { id: 'fear', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха I', desc: 'Дебаф атаки и защиты врагов. Радиус: 1 гекс (уровень усиливает эффект).', color: '#c480f0', radius: 1, tierRank: 1, requiredLevel: 1 },
-  fear_2: { id: 'fear_2', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха II', desc: 'Дебаф атаки и защиты врагов. Радиус: 2 гекса (уровень усиливает эффект).', color: '#c480f0', radius: 2, tierRank: 2, requiredLevel: 10 },
-  fear_3: { id: 'fear_3', family: 'fear', mode: 'debuff', element: 'ice', name: 'Аура страха III', desc: 'Дебаф атаки и защиты врагов. Радиус: 3 гекса (уровень усиливает эффект).', color: '#c480f0', radius: 3, tierRank: 3, requiredLevel: 20 },
-  flame: { id: 'flame', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени I', desc: 'Огненный урон по врагам. Радиус: 1 гекс (уровень усиливает урон).', color: '#f0894a', radius: 1, tierRank: 1, requiredLevel: 1 },
-  flame_2: { id: 'flame_2', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени II', desc: 'Огненный урон по врагам. Радиус: 2 гекса (уровень усиливает урон).', color: '#f0894a', radius: 2, tierRank: 2, requiredLevel: 10 },
-  flame_3: { id: 'flame_3', family: 'flame', mode: 'damage', element: 'fire', name: 'Аура пламени III', desc: 'Огненный урон по врагам. Радиус: 3 гекса (уровень усиливает урон).', color: '#f0894a', radius: 3, tierRank: 3, requiredLevel: 20 },
+  // === Аура атаки (бывшая «Аура доблести» — ID сохранены для совместимости) ===
+  valor: makeStatBuffAura('valor', 'valor', 'atk', 1, '#f0b35a'),
+  valor_2: makeStatBuffAura('valor_2', 'valor', 'atk', 2, '#f0b35a'),
+  valor_3: makeStatBuffAura('valor_3', 'valor', 'atk', 3, '#f0b35a'),
+
+  // === Аура защиты ===
+  bulwark: makeStatBuffAura('bulwark', 'bulwark', 'def', 1, '#5eb8e8'),
+  bulwark_2: makeStatBuffAura('bulwark_2', 'bulwark', 'def', 2, '#5eb8e8'),
+  bulwark_3: makeStatBuffAura('bulwark_3', 'bulwark', 'def', 3, '#5eb8e8'),
+
+  // === Аура страха (только снижение защиты) ===
+  fear: makeStatDebuffAura('fear', 'fear', 'def', 1, '#c480f0'),
+  fear_2: makeStatDebuffAura('fear_2', 'fear', 'def', 2, '#c480f0'),
+  fear_3: makeStatDebuffAura('fear_3', 'fear', 'def', 3, '#c480f0'),
+
+  // === Аура слабости (только снижение атаки) ===
+  weakness: makeStatDebuffAura('weakness', 'weakness', 'atk', 1, '#e06c75'),
+  weakness_2: makeStatDebuffAura('weakness_2', 'weakness', 'atk', 2, '#e06c75'),
+  weakness_3: makeStatDebuffAura('weakness_3', 'weakness', 'atk', 3, '#e06c75'),
+
+  // === Стихийные ауры урона (все 6 стихий; ID flame* сохранены для огня) ===
+  aura_water: makeElementalDamageAura('aura_water', 'water', 1),
+  aura_water_2: makeElementalDamageAura('aura_water_2', 'water', 2),
+  aura_water_3: makeElementalDamageAura('aura_water_3', 'water', 3),
+  aura_earth: makeElementalDamageAura('aura_earth', 'earth', 1),
+  aura_earth_2: makeElementalDamageAura('aura_earth_2', 'earth', 2),
+  aura_earth_3: makeElementalDamageAura('aura_earth_3', 'earth', 3),
+  aura_air: makeElementalDamageAura('aura_air', 'air', 1),
+  aura_air_2: makeElementalDamageAura('aura_air_2', 'air', 2),
+  aura_air_3: makeElementalDamageAura('aura_air_3', 'air', 3),
+  flame: makeElementalDamageAura('flame', 'fire', 1, 'Аура пламени'),
+  flame_2: makeElementalDamageAura('flame_2', 'fire', 2, 'Аура пламени'),
+  flame_3: makeElementalDamageAura('flame_3', 'fire', 3, 'Аура пламени'),
+  aura_light: makeElementalDamageAura('aura_light', 'light', 1),
+  aura_light_2: makeElementalDamageAura('aura_light_2', 'light', 2),
+  aura_light_3: makeElementalDamageAura('aura_light_3', 'light', 3),
+  aura_dark: makeElementalDamageAura('aura_dark', 'dark', 1),
+  aura_dark_2: makeElementalDamageAura('aura_dark_2', 'dark', 2),
+  aura_dark_3: makeElementalDamageAura('aura_dark_3', 'dark', 3),
 };
 export const AURA_IDS = Object.keys(AURA_CATALOG);
 
 export const AURA_ELEMENTS = {
-  fire: { id: 'fire', name: 'Огонь', color: '#f58842' },
+  water: { id: 'water', name: 'Вода', color: ELEMENTS.water.color },
+  earth: { id: 'earth', name: 'Земля', color: ELEMENTS.earth.color },
+  air: { id: 'air', name: 'Воздух', color: ELEMENTS.air.color },
+  fire: { id: 'fire', name: 'Огонь', color: ELEMENTS.fire.color },
+  light: { id: 'light', name: 'Свет', color: ELEMENTS.light.color },
+  dark: { id: 'dark', name: 'Тьма', color: ELEMENTS.dark.color },
   ice: { id: 'ice', name: 'Лёд', color: '#73c6f5' },
   phys: { id: 'phys', name: 'Физ. тик', color: '#cfd4d8' },
 };
@@ -599,7 +769,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy',
     name: 'Некромантия I',
     short: 'Некромантия I',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде скелетов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде скелетов. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#6ad9cf',
     tierRank: 1,
     requiredLevel: 1,
@@ -613,7 +783,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_2',
     name: 'Некромантия II',
     short: 'Некромантия II',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде зомби. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде зомби. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#7da176',
     tierRank: 2,
     requiredLevel: 10,
@@ -627,7 +797,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_3',
     name: 'Некромантия III',
     short: 'Некромантия III',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде призраков. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде призраков. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#6ad9cf',
     tierRank: 3,
     requiredLevel: 20,
@@ -641,7 +811,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_4',
     name: 'Некромантия IV',
     short: 'Некромантия IV',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде вампиров-лордов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде вампиров-лордов. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#cf5a6a',
     tierRank: 4,
     requiredLevel: 30,
@@ -655,7 +825,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_5',
     name: 'Некромантия V',
     short: 'Некромантия V',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде личей. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде личей. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#9b7be6',
     tierRank: 5,
     requiredLevel: 40,
@@ -669,7 +839,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_6',
     name: 'Некромантия VI',
     short: 'Некромантия VI',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде рыцарей смерти. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде рыцарей смерти. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#6b7fa3',
     tierRank: 6,
     requiredLevel: 50,
@@ -683,7 +853,7 @@ export const GLOBAL_SKILL_CATALOG = {
     id: 'necromancy_7',
     name: 'Некромантия VII',
     short: 'Некромантия VII',
-    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде костяных драконов. Стакается в отряде, макс. 100% суммарно (приоритет у высоких рангов).',
+    desc: 'После победы 1% убитых существ (не нежити) за уровень возрождаются в виде костяных драконов. Внутри одного ранга не стакается (берётся сильнейший уровень в отряде), сумма рангов макс. 100% (приоритет у высоких рангов).',
     color: '#a3d9c9',
     tierRank: 7,
     requiredLevel: 60,
@@ -904,6 +1074,9 @@ export function syncLegacyPerkFields(perks) {
   perks.aura = {
     rank: bestAuraRank,
     mode: auraMeta.mode,
+    buffStat: auraMeta.buffStat || null,
+    debuffStat: auraMeta.debuffStat || null,
+    family: auraMeta.family || null,
     element: auraMeta.element,
     radius: auraMeta.radius || auraMeta.tierRank || 1,
     id: auraMeta.id,
@@ -1541,11 +1714,53 @@ export function getAuraRadius(auraPerk) {
   return 1;
 }
 
+export function getAuraEffectNumbers(auraPerk, forcedRank = null) {
+  const rank = Math.max(0, Math.floor(Number(forcedRank ?? auraPerk?.rank ?? 0)));
+  if (!auraPerk || rank <= 0) return { atkPct: 0, defPct: 0, flatDmg: 0, magMult: 0 };
+  if (auraPerk.mode === 'buff') {
+    const stat = auraPerk.buffStat || (auraPerk.family === 'bulwark' || String(auraPerk.id || '').startsWith('bulwark') ? 'def' : 'atk');
+    if (stat === 'def') return { atkPct: 0, defPct: 0.1 + rank * 0.02, flatDmg: 0, magMult: 0 };
+    return { atkPct: 0.08 + rank * 0.05, defPct: 0, flatDmg: 0, magMult: 0 };
+  }
+  if (auraPerk.mode === 'debuff') {
+    const pct = calcDebuffAuraPct(rank);
+    const stat = auraPerk.debuffStat || (auraPerk.family === 'weakness' || String(auraPerk.id || '').startsWith('weakness') ? 'atk' : 'def');
+    if (stat === 'atk') return { atkPct: -pct, defPct: 0, flatDmg: 0, magMult: 0 };
+    return { atkPct: 0, defPct: -pct, flatDmg: 0, magMult: 0 };
+  }
+  return { atkPct: 0, defPct: 0, flatDmg: 6 + rank * 4, magMult: 0.25 };
+}
+
+export function formatAuraEffectText(auraPerk, level = 1) {
+  if (!auraPerk) return '';
+  const lv = Math.max(1, Math.floor(Number(level || 1)));
+  const eff = getAuraEffectNumbers(auraPerk, lv);
+  const rad = getAuraRadius({ ...auraPerk, rank: lv });
+  if (auraPerk.mode === 'buff') {
+    const stat = auraPerk.buffStat || (auraPerk.family === 'bulwark' || String(auraPerk.id || '').startsWith('bulwark') ? 'def' : 'atk');
+    if (stat === 'def') return `+${formatSignedPct(eff.defPct)}% ЗАЩ, R${rad}`;
+    return `+${formatSignedPct(eff.atkPct)}% АТК, R${rad}`;
+  }
+  if (auraPerk.mode === 'debuff') {
+    const stat = auraPerk.debuffStat || (auraPerk.family === 'weakness' || String(auraPerk.id || '').startsWith('weakness') ? 'atk' : 'def');
+    if (stat === 'atk') return `${formatSignedPct(eff.atkPct)}% АТК, R${rad}`;
+    return `${formatSignedPct(eff.defPct)}% ЗАЩ, R${rad}`;
+  }
+  const elName = ELEMENTS[auraPerk.element]?.name || AURA_ELEMENTS[auraPerk.element]?.name || 'Стихия';
+  return `${eff.flatDmg} + 0.25×МАГ (${elName}), R${rad}`;
+}
+
 export function getAuraColor(auraPerk) {
   if (!auraPerk || auraPerk.rank <= 0) return 'rgba(242,202,107,0.2)';
-  if (auraPerk.mode === 'buff') return 'rgba(104, 219, 145, 0.85)';
-  if (auraPerk.mode === 'debuff') return 'rgba(196, 128, 240, 0.88)';
-  const el = AURA_ELEMENTS[auraPerk.element] || AURA_ELEMENTS.fire;
+  if (auraPerk.mode === 'buff') {
+    const stat = auraPerk.buffStat || (auraPerk.family === 'bulwark' || String(auraPerk.id || '').startsWith('bulwark') ? 'def' : 'atk');
+    return stat === 'def' ? 'rgba(94, 184, 232, 0.88)' : 'rgba(240, 179, 90, 0.88)';
+  }
+  if (auraPerk.mode === 'debuff') {
+    const stat = auraPerk.debuffStat || (auraPerk.family === 'weakness' || String(auraPerk.id || '').startsWith('weakness') ? 'atk' : 'def');
+    return stat === 'atk' ? 'rgba(224, 108, 117, 0.88)' : 'rgba(196, 128, 240, 0.88)';
+  }
+  const el = ELEMENTS[auraPerk.element] || AURA_ELEMENTS[auraPerk.element] || AURA_ELEMENTS.fire;
   return el.color;
 }
 
@@ -1844,18 +2059,22 @@ export function getSquadBestCreatureSpec(heroes, unitTypeId) {
 }
 
 export function resolveSquadNecromancyAllocations(heroes) {
-  const totalsById = new Map();
+  // Внутри одного ранга некромантия не стакается: берётся максимальный уровень среди героев отряда.
+  const maxById = new Map();
   for (const h of heroes || []) {
     const gs = h?.perks?.globalSkills || {};
     for (const id of NECROMANCY_SKILL_IDS) {
       const lv = Math.max(0, Math.floor(Number(gs[id] || 0)));
       if (lv > 0) {
         const per = GLOBAL_SKILL_CATALOG[id]?.perRank || 1;
-        totalsById.set(id, (totalsById.get(id) || 0) + lv * per);
+        const pct = lv * per;
+        if (pct > (maxById.get(id) || 0)) {
+          maxById.set(id, pct);
+        }
       }
     }
   }
-  const sortedIds = [...totalsById.keys()].sort(
+  const sortedIds = [...maxById.keys()].sort(
     (a, b) => (GLOBAL_SKILL_CATALOG[b]?.tierRank || 1) - (GLOBAL_SKILL_CATALOG[a]?.tierRank || 1)
   );
   let rawTotalPct = 0;
@@ -1864,7 +2083,7 @@ export function resolveSquadNecromancyAllocations(heroes) {
   const allocations = [];
   for (const id of sortedIds) {
     const meta = GLOBAL_SKILL_CATALOG[id];
-    const rawPct = totalsById.get(id) || 0;
+    const rawPct = maxById.get(id) || 0;
     rawTotalPct += rawPct;
     if (remainingPct <= 0 || rawPct <= 0) continue;
     const pct = Math.min(rawPct, remainingPct);

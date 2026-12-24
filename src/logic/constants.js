@@ -212,7 +212,7 @@ export function getDefaultCreatureResists(tpl) {
 
 // Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
 export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10 };
-export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 1.8, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2 };
+export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 0.9, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2 };
 
 // Образы героев — ТОЛЬКО внешность (имя/цвет/силуэт). Никаких встроенных способностей, заклинаний или бонусов статов!
 export const ROLES = {
@@ -332,7 +332,7 @@ export const STAT_LABELS = {
 export const INVESTABLE_STATS = [
   { id: 'hp', name: 'HP', desc: '+25 к здоровью', perPoint: 25 },
   { id: 'atk', name: 'Сила', desc: '+2 к Силе (+10% к физ. урону оружия)', perPoint: 2 },
-  { id: 'def', name: 'Защита', desc: '+2 к защите (снижение входящего урона)', perPoint: 2 },
+  { id: 'def', name: 'Защита', desc: '+1 к защите (снижение входящего урона)', perPoint: 1 },
   { id: 'ranged', name: 'Стрельба', desc: '+2 к Стрельбе (+10% к урону лука)', perPoint: 2 },
   { id: 'mag', name: 'Сила магии', desc: '+2 к Силе магии (+10% к маг. урону и заклинаниям)', perPoint: 2 },
   { id: 'mp', name: 'MP', desc: '+12 к запасу маны для магии и аур', perPoint: 12 },
@@ -1481,7 +1481,7 @@ export const STARTING_ABILITY_CHOICES = [
   { id: 'spell:weakness_curse', group: 'Заклинание', name: 'Сглаз', desc: 'Дебаф врагу: -ЗАЩ, -АТК, -СКР (12 MP).' },
   { id: 'melee:armor_crack', group: 'Ближний бой', name: 'Раскол брони', desc: 'Ближний удар снижает защиту цели.' },
   { id: 'ranged:line', group: 'Дальний бой', name: 'Пробивающий выстрел I', desc: 'Пробивает по прямой: 1 гекс. Уровень увеличивает только урон (II с ур. 10, III с ур. 20).' },
-  { id: 'aura:valor', group: 'Аура', name: 'Аура доблести I', desc: 'Пассивный баф союзников в радиусе 1 гекса. Уровень усиливает эффект (II с ур. 10, III с ур. 20).' },
+  { id: 'aura:valor', group: 'Аура', name: 'Аура атаки I', desc: 'Пассивный баф союзников в радиусе 1 гекса: +8% + 5%/ур. к АТК (II с ур. 10, III с ур. 20).' },
   { id: 'spec:banner_guard', group: 'Специализация', name: 'Знаменосец', desc: 'Ранг 2 (с 10 ур. героя). Открывает найм знаменосца (пассивная аура в радиусе 1 гекса) и +1 к лимиту в отряде.', requiredLevel: 10 },
   { id: 'spec:archer_servant', group: 'Специализация', name: 'Стрелок', desc: 'Ранг 2 (с 10 ур. героя). Открывает найм стрелка и +1 к лимиту в отряде.', requiredLevel: 10 },
 ];

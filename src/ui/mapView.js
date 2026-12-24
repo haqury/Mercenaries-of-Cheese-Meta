@@ -59,6 +59,7 @@ import {
   SPELL_CATALOG,
   SPELL_IDS,
   getAbilityRequirement,
+  formatAuraEffectText,
   getAuraRadius,
   getPerkUpgradeCost,
   getRangedAreaSize,
@@ -729,8 +730,9 @@ function renderSquadMenuModalHtml(exp, squad, app) {
     const aurasBody = AURA_IDS.map((id) => {
       const au = AURA_CATALOG[id];
       const lv = p.auras?.[au.id] || 0;
-      const rad = getAuraRadius({ ...au, rank: Math.max(1, lv) });
-      return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (фикс. радиус ${rad} г.)`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
+      const effNow = formatAuraEffectText(au, Math.max(1, lv));
+      const effNote = lv > 0 ? `сейчас: ${effNow}` : `на ур.1: ${effNow}`;
+      return renderHeroProgRow(selHero, { branchId: `aura:${au.id}`, title: au.name, desc: `${au.desc} (${effNote})`, rank: lv, accentColor: au.color, tierRank: au.tierRank || 1 }, showUnavailable);
     }).join('');
     const globalBody = GLOBAL_SKILL_IDS.map((id) => {
       const sk = GLOBAL_SKILL_CATALOG[id];

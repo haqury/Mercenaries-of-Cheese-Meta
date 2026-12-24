@@ -8,6 +8,7 @@ import {
   RANGED_MODES,
   countSpentPerks,
   getAbilityRequirement,
+  formatAuraEffectText,
   getAuraRadius,
   getHeroSpecBonus,
   getMagicCooldown,
@@ -62,8 +63,7 @@ function getBranchSummary(perks, branchId, hero = null) {
   }
   if (branchId === 'aura') {
     if (perks.aura.rank <= 0) return 'Фикс. радиус по рангу: I=1, II=2, III=3 гекса';
-    const rad = getAuraRadius(perks.aura);
-    return `Фикс. радиус: ${rad} гекс. (сила от ур.)`;
+    return formatAuraEffectText(perks.aura, perks.aura.rank);
   }
   if (branchId === 'creatureSpec') {
     const uid = perks.creatureSpec.unitTypeId;

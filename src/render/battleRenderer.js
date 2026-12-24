@@ -1123,6 +1123,21 @@ export function renderBattleCanvas(
       for (const hx of getSpellAffectedHexes(battle.hoverHex, activeSpell.areaRadius || 1)) {
         magicAoePreviewSet.add(hexKey(hx.q, hx.r));
       }
+    } else if ((activeSpell.mode === 'def_flat_buff' || activeSpell.mode === 'def_pct_buff') && battle.hoverHex) {
+      if (activeSpell.isGlobalAllies || activeSpell.target === 'all_allies') {
+        for (const u of battle.units) {
+          if (u.alive && u.team === active.team) {
+            for (const hx of getUnitOccupiedHexes(u)) magicAoePreviewSet.add(hexKey(hx.q, hx.r));
+          }
+        }
+      } else if ((activeSpell.areaRadius || 0) > 0) {
+        const hoverUnit = getUnitAt(battle, battle.hoverHex.q, battle.hoverHex.r);
+        if (hoverUnit && hoverUnit.alive && hoverUnit.team === active.team) {
+          for (const hx of getSpellAffectedHexes(battle.hoverHex, activeSpell.areaRadius)) {
+            magicAoePreviewSet.add(hexKey(hx.q, hx.r));
+          }
+        }
+      }
     } else if (activeSpell.mode === 'summon') {
       for (const hx of getValidMagicHexes(battle, active, activeSpell.id)) {
         magicSummonHexSet.add(hexKey(hx.q, hx.r));
@@ -1418,18 +1433,34 @@ export function renderBattleCanvas(
     const wideRxMult = isWide ? 1.55 : 1;
     const footY = y + m.radius * 0.26;
 
+    const traceAuraRing = (rad, idx) => {
+      const rx = m.radius * (rad * 1.72 + 0.55 + idx * 0.1);
+      const ry = rx * m.yScale * 0.88;
+      ctx.beginPath();
+      if (isWide) {
+        const hexes = getUnitHexesAt(u, vis.q ?? u.q, vis.r ?? u.r);
+        const pA = hexToPixel(hexes[0].q, hexes[0].r, m);
+        const pB = hexToPixel(hexes[1].q, hexes[1].r, m);
+        const leftX = Math.min(pA.x, pB.x);
+        const rightX = Math.max(pA.x, pB.x);
+        const cy = (pA.y + pB.y) * 0.5 + m.radius * 0.14;
+        ctx.ellipse(leftX, cy, rx, ry, 0, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.ellipse(rightX, cy, rx, ry, 0, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.closePath();
+      } else {
+        ctx.ellipse(x, y + m.radius * 0.14, rx, ry, 0, 0, Math.PI * 2);
+      }
+    };
+
     const auras = u.auraSuspended ? [] : getHeroActiveAuras(u);
     auras.forEach((aura, idx) => {
       const rad = getAuraRadius(aura);
-      const rx = m.radius * (rad * 1.72 + 0.55 + idx * 0.1 + (isWide ? 0.45 : 0));
-      const ry = rx * m.yScale * 0.88;
       ctx.save();
       ctx.strokeStyle = getAuraColor(aura);
       ctx.globalAlpha = 0.42;
       ctx.lineWidth = 1.9;
       ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.ellipse(x, y + m.radius * 0.14, rx, ry, 0, 0, Math.PI * 2);
+      traceAuraRing(rad, idx);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
@@ -1438,15 +1469,12 @@ export function renderBattleCanvas(
     if (u.unitKind === 'support') {
       if (u.skillType === 'passive_aura') {
         const rad = u.auraRadius || 1;
-        const rx = m.radius * (rad * 1.72 + 0.55 + (isWide ? 0.45 : 0));
-        const ry = rx * m.yScale * 0.88;
         ctx.save();
         ctx.strokeStyle = '#f2ca6b';
         ctx.globalAlpha = 0.5;
         ctx.lineWidth = 2;
         ctx.setLineDash([7, 5]);
-        ctx.beginPath();
-        ctx.ellipse(x, y + m.radius * 0.14, rx, ry, 0, 0, Math.PI * 2);
+        traceAuraRing(rad, 0);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();

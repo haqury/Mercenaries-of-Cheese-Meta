@@ -41,7 +41,7 @@ export function getHeroInvestedBonusStats(hero) {
   return {
     hp: Math.max(0, Math.floor(Number(b.hp || 0))) * (INVEST_PER_POINT.hp || 25),
     atk: Math.max(0, Math.floor(Number(b.atk || 0))) * (INVEST_PER_POINT.atk || 2),
-    def: Math.max(0, Math.floor(Number(b.def || 0))) * (INVEST_PER_POINT.def || 2),
+    def: Math.max(0, Math.floor(Number(b.def || 0))) * (INVEST_PER_POINT.def || 1),
     ranged: Math.max(0, Math.floor(Number(b.ranged || 0))) * (INVEST_PER_POINT.ranged || 2),
     mag: Math.max(0, Math.floor(Number(b.mag || 0))) * (INVEST_PER_POINT.mag || 2),
     mp: Math.max(0, Math.floor(Number(b.mp || 0))) * (INVEST_PER_POINT.mp || 12),

@@ -31,6 +31,7 @@ import { calcTavernCastlePostYield } from '../perks.js';
 import {
   buildTavernSquadUnits,
   getHeroPlacement,
+  getTavernSquadSlots,
   hitTestTavernScene,
   renderTavernScene,
   TAVERN_ZONES,
@@ -254,7 +255,8 @@ function renderZoneModalContent(zoneId, app) {
   if (zoneId === 'counter') {
     const slotPrice = getSlotPrice(save);
     const hirePrice = getHirePrice(save);
-    const squadEntries = buildTavernSquadUnits(save);
+    const squadSlots = getTavernSquadSlots(save);
+    const squadEntries = squadSlots.filter(Boolean);
     const squadCount = squadEntries.length;
     const hasSquadRoom = squadCount < MAX_ACTIVE_SQUAD;
     const reserveHeroes = save.heroes.filter((h) => !save.activeHeroIds.includes(h.id));
@@ -267,10 +269,10 @@ function renderZoneModalContent(zoneId, app) {
     const tab = app.innkeeperTab === 'units' ? 'units' : 'heroes';
 
     const slotCardsHtml = Array.from({ length: MAX_ACTIVE_SQUAD }, (_, i) => {
-      const entry = squadEntries[i];
+      const entry = squadSlots[i];
       if (!entry) {
         return `
-          <div class="inn-slot inn-slot-empty">
+          <div class="inn-slot inn-slot-empty" data-inn-slot-idx="${i}">
             <span class="inn-slot-num mono">${i + 1}</span>
             <span class="muted" style="font-size:11px;">Свободная ячейка</span>
           </div>
@@ -281,7 +283,8 @@ function renderZoneModalContent(zoneId, app) {
         const role = ROLES[h.role] || ROLES.warrior;
         const power = calcHeroPower(h);
         return `
-          <div class="inn-slot inn-slot-hero">
+          <div class="inn-slot inn-slot-hero" draggable="true" data-inn-slot-idx="${i}" title="Перетащите для смены позиции">
+            <span class="inn-slot-num mono">${i + 1}</span>
             <canvas class="inn-slot-canvas" width="44" height="52" data-inn-hero-canvas="${esc(h.id)}"></canvas>
             <div class="inn-slot-info">
               <div class="inn-slot-top">
@@ -300,7 +303,8 @@ function renderZoneModalContent(zoneId, app) {
       const tpl = entry.tpl;
       const maxTake = Math.min(entry.owned, entry.specCap);
       return `
-        <div class="inn-slot inn-slot-servant">
+        <div class="inn-slot inn-slot-servant" draggable="true" data-inn-slot-idx="${i}" title="Перетащите для смены позиции">
+          <span class="inn-slot-num mono">${i + 1}</span>
           <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(entry.typeId)}"></canvas>
           <div class="inn-slot-info">
             <div class="inn-slot-top">
@@ -427,6 +431,7 @@ function renderZoneModalContent(zoneId, app) {
               <strong>В отряде</strong>
               <span class="gold tabular">${squadCount}/${MAX_ACTIVE_SQUAD}</span>
             </div>
+            <div class="muted" style="font-size:10.5px;margin:-2px 0 4px;">Перетаскивайте героев и существ для смены позиций</div>
             <div class="inn-slots-list scroll-y">
               ${slotCardsHtml}
             </div>
@@ -1056,6 +1061,60 @@ export function renderTavernView(container, app, actions) {
     btn.addEventListener('click', () => {
       const [typeId, deltaStr] = btn.getAttribute('data-servant-adj').split(':');
       actions.adjustActiveServant(typeId, Number(deltaStr));
+    });
+  });
+
+  // Перетаскивание ячеек отряда в окне трактирщика (герои и существа)
+  let dragFromSlot = null;
+  container.querySelectorAll('[data-inn-slot-idx]').forEach((slotEl) => {
+    const slotIdx = Number(slotEl.getAttribute('data-inn-slot-idx'));
+    if (slotEl.getAttribute('draggable') === 'true') {
+      slotEl.addEventListener('dragstart', (e) => {
+        if (e.target && e.target.closest('button')) {
+          e.preventDefault();
+          return;
+        }
+        dragFromSlot = slotIdx;
+        slotEl.classList.add('dragging');
+        try {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', String(slotIdx));
+        } catch {
+          // ignore dataTransfer restrictions
+        }
+      });
+      slotEl.addEventListener('dragend', () => {
+        dragFromSlot = null;
+        container.querySelectorAll('[data-inn-slot-idx]').forEach((el) => {
+          el.classList.remove('dragging', 'drag-over');
+        });
+      });
+    }
+    slotEl.addEventListener('dragover', (e) => {
+      if (dragFromSlot === null || dragFromSlot === slotIdx) return;
+      e.preventDefault();
+      try {
+        e.dataTransfer.dropEffect = 'move';
+      } catch {
+        // ignore
+      }
+      slotEl.classList.add('drag-over');
+    });
+    slotEl.addEventListener('dragleave', () => {
+      slotEl.classList.remove('drag-over');
+    });
+    slotEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      slotEl.classList.remove('drag-over');
+      let from = dragFromSlot;
+      if (from === null) {
+        const raw = e.dataTransfer?.getData('text/plain');
+        if (raw !== '') from = Number(raw);
+      }
+      dragFromSlot = null;
+      if (Number.isInteger(from) && from !== slotIdx && actions.moveTavernSquadSlot) {
+        actions.moveTavernSquadSlot(from, slotIdx);
+      }
     });
   });
   container.querySelectorAll('[data-buy-creature]').forEach((btn) => {

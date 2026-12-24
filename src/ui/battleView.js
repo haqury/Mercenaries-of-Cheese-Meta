@@ -653,6 +653,16 @@ export function renderBattleView(container, app, actions) {
         else if (outcome.heal > 0) extraCombatInfo = ` · ${selectedSpell.name}: +${outcome.heal} HP (леч. ${outcome.resist}%${outcome.healBonusPct > 0 ? `, +${outcome.healBonusPct}% бонус` : ''})`;
         else extraCombatInfo = ` · ${selectedSpell.name}: -${outcome.damage} HP${outcome.resist ? ` (сопр. ${outcome.resist}%)` : ''}`;
       }
+    } else if (isPlayerTurn && battle.modeAction === 'magic' && selectedSpell && (selectedSpell.mode === 'def_flat_buff' || selectedSpell.mode === 'def_pct_buff') && unit.team === active.team && !animLocked) {
+      const r = Math.max(1, Number(selectedSpell.rank || 1));
+      const scope = selectedSpell.isGlobalAllies || selectedSpell.target === 'all_allies'
+        ? ' (всем союзникам)'
+        : (selectedSpell.areaRadius || 0) > 0
+          ? ` (R${selectedSpell.areaRadius})`
+          : '';
+      extraCombatInfo = selectedSpell.mode === 'def_flat_buff'
+        ? ` · ${selectedSpell.name}: +${Math.round((selectedSpell.defFlatPerLevel || 3) * r)} ЗАЩ${scope}`
+        : ` · ${selectedSpell.name}: +${Math.round((selectedSpell.defPctPerLevel || 0.05) * r * 100)}% ЗАЩ${scope}`;
     } else if (isPlayerTurn && unit.team !== active.team && !animLocked) {
       if (battle.modeAction === 'move_attack' && stance === 'melee') {
         const validAtk = getValidAttackTargets(battle, active, 'melee').some((t) => t.id === unit.id);

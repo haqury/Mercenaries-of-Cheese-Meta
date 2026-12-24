@@ -930,18 +930,82 @@ export function createExpedition(
     });
   }
 
+  const initialSlotOrder = Array(MAX_EXPEDITION_UNITS).fill(null);
+  const placedHeroIds = new Set();
+  const placedSupIds = new Set();
+  if (Array.isArray(extraConfig?.slotOrder)) {
+    const heroById = new Map(clonedHeroes.map((h) => [h.id, h]));
+    const supByType = new Map();
+    for (const s of clonedSupport) {
+      if (!supByType.has(s.typeId)) supByType.set(s.typeId, []);
+      supByType.get(s.typeId).push(s);
+    }
+    for (let i = 0; i < MAX_EXPEDITION_UNITS; i++) {
+      const tok = extraConfig.slotOrder[i];
+      if (typeof tok !== 'string') continue;
+      if (tok.startsWith('hero:')) {
+        const hid = tok.slice(5);
+        if (heroById.has(hid) && !placedHeroIds.has(hid)) {
+          initialSlotOrder[i] = `hero:${hid}`;
+          placedHeroIds.add(hid);
+        }
+      } else if (tok.startsWith('support:')) {
+        const key = tok.slice(8);
+        const byId = clonedSupport.find((s) => s.id === key && !placedSupIds.has(s.id));
+        const byType = byId || (supByType.get(key) || []).find((s) => !placedSupIds.has(s.id));
+        if (byType) {
+          initialSlotOrder[i] = `support:${byType.id}`;
+          placedSupIds.add(byType.id);
+        }
+      }
+    }
+  }
+  const placeInitialFree = (tok) => {
+    const idx = initialSlotOrder.findIndex((v) => v === null);
+    if (idx !== -1) initialSlotOrder[idx] = tok;
+  };
+  for (const h of clonedHeroes) {
+    if (!placedHeroIds.has(h.id)) {
+      placedHeroIds.add(h.id);
+      placeInitialFree(`hero:${h.id}`);
+    }
+  }
+  for (const s of clonedSupport) {
+    if (!placedSupIds.has(s.id)) {
+      placedSupIds.add(s.id);
+      placeInitialFree(`support:${s.id}`);
+    }
+  }
+  const heroMapInit = new Map(clonedHeroes.map((h) => [h.id, h]));
+  const supMapInit = new Map(clonedSupport.map((s) => [s.id, s]));
+  const orderedHeroes = [];
+  const orderedSupports = [];
+  for (const tok of initialSlotOrder) {
+    if (!tok) continue;
+    if (tok.startsWith('hero:')) {
+      const h = heroMapInit.get(tok.slice(5));
+      if (h) orderedHeroes.push(h);
+    } else if (tok.startsWith('support:')) {
+      const s = supMapInit.get(tok.slice(8));
+      if (s) orderedSupports.push(s);
+    }
+  }
+  for (const h of clonedHeroes) if (!orderedHeroes.includes(h)) orderedHeroes.push(h);
+  for (const s of clonedSupport) if (!orderedSupports.includes(s)) orderedSupports.push(s);
+
   const primarySquadId = makeId('sq');
-  const leadName = clonedHeroes[0]?.name || 'Отряд';
+  const leadName = orderedHeroes[0]?.name || 'Отряд';
   const primarySquad = {
     id: primarySquadId,
     name: leadName,
     owner: 'p1',
     x: start.x,
     y: start.y,
-    movePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(clonedHeroes).mapSpeed,
-    maxMovePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(clonedHeroes).mapSpeed,
-    heroes: clonedHeroes,
-    supportUnits: clonedSupport,
+    movePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(orderedHeroes).mapSpeed,
+    maxMovePoints: BASE_MOVE_POINTS + getSquadGlobalBonuses(orderedHeroes).mapSpeed,
+    heroes: orderedHeroes,
+    supportUnits: orderedSupports,
+    slotOrder: initialSlotOrder,
     queuedPath: null,
   };
 
