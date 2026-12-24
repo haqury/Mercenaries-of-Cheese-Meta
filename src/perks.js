@@ -1495,13 +1495,41 @@ export function getRangedAffectedHexes(attacker, target, rangedPerk) {
   return out;
 }
 
+function getUnitOccupiedHexesInline(unit) {
+  if (!unit) return [];
+  if ((unit.width || 1) >= 2 && unit.team !== undefined) {
+    const dx = unit.team === 'enemy' ? 1 : -1;
+    return [
+      { q: unit.q, r: unit.r },
+      { q: unit.q + dx, r: unit.r },
+    ];
+  }
+  return [{ q: unit.q, r: unit.r }];
+}
+
+function getAdjacentHexPair(attacker, target) {
+  const aHexes = getUnitOccupiedHexesInline(attacker);
+  const tHexes = getUnitOccupiedHexesInline(target);
+  for (const ah of aHexes) {
+    const ac = offsetToCube(ah.q, ah.r);
+    for (const th of tHexes) {
+      const tc = offsetToCube(th.q, th.r);
+      const d = Math.max(Math.abs(tc.x - ac.x), Math.abs(tc.y - ac.y), Math.abs(tc.z - ac.z));
+      if (d === 1) return { ah, th };
+    }
+  }
+  return { ah: aHexes[0] || attacker, th: tHexes[0] || target };
+}
+
 /**
  * Гексы дуги «Горизонтального удара»: соседние одновременно с атакующим и целью.
  */
 export function getMeleeArcHexes(attacker, target) {
-  const aNeighbors = new Set(getHexNeighbors(attacker.q, attacker.r).map((n) => `${n.q},${n.r}`));
-  return getHexNeighbors(target.q, target.r).filter(
-    (n) => aNeighbors.has(`${n.q},${n.r}`) && !(n.q === attacker.q && n.r === attacker.r)
+  const { ah, th } = getAdjacentHexPair(attacker, target);
+  const aOccupied = new Set(getUnitOccupiedHexesInline(attacker).map((h) => `${h.q},${h.r}`));
+  const aNeighbors = new Set(getHexNeighbors(ah.q, ah.r).map((n) => `${n.q},${n.r}`));
+  return getHexNeighbors(th.q, th.r).filter(
+    (n) => aNeighbors.has(`${n.q},${n.r}`) && !aOccupied.has(`${n.q},${n.r}`)
   );
 }
 
@@ -1511,8 +1539,9 @@ export function getMeleeArcHexes(attacker, target) {
 export function getMeleePierceHexes(attacker, target, range = 1) {
   const maxLen = Math.max(0, Math.floor(Number(range || 0)));
   if (maxLen <= 0) return [];
-  const ac = offsetToCube(attacker.q, attacker.r);
-  const tc = offsetToCube(target.q, target.r);
+  const { ah, th } = getAdjacentHexPair(attacker, target);
+  const ac = offsetToCube(ah.q, ah.r);
+  const tc = offsetToCube(th.q, th.r);
   const dx = tc.x - ac.x;
   const dy = tc.y - ac.y;
   const dz = tc.z - ac.z;
@@ -1533,9 +1562,10 @@ export function getMeleePierceHexes(attacker, target, range = 1) {
 export function getMeleeWhirlwindHexes(attacker, radius = 1) {
   const maxR = Math.max(0, Math.floor(Number(radius || 0)));
   if (maxR <= 0) return [];
+  const seeds = getUnitOccupiedHexesInline(attacker);
   const out = [];
-  const visited = new Set([`${attacker.q},${attacker.r}`]);
-  let frontier = [{ q: attacker.q, r: attacker.r, dist: 0 }];
+  const visited = new Set(seeds.map((s) => `${s.q},${s.r}`));
+  let frontier = seeds.map((s) => ({ q: s.q, r: s.r, dist: 0 }));
   while (frontier.length > 0) {
     const next = [];
     for (const cur of frontier) {

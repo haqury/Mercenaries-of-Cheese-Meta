@@ -12,6 +12,7 @@ import {
   getReachableForActive,
   getUnitAt,
   getUnitById,
+  getUnitHexesAt,
   getValidAttackTargets,
   getValidMagicHexes,
   getValidMagicTargets,
@@ -658,14 +659,29 @@ export function renderBattleView(container, app, actions) {
         if (validAtk) {
           const approaches = getValidMeleeApproachHexes(battle, active, unit);
           if (approaches.length > 0) {
+            const nearestDist = (ap) => {
+              let minD = Infinity;
+              for (const h of getUnitHexesAt(active, ap.q, ap.r)) {
+                const p = hexToPixel(h.q, h.r, lastMetrics);
+                const d = Math.hypot(mx - p.x, my - p.y);
+                if (d < minD) minD = d;
+              }
+              return minD;
+            };
+            const selfAp = approaches.find((ap) => ap.isSelf) || null;
             let best = approaches[0];
-            let bestDist = Infinity;
+            let bestDist = nearestDist(best);
             for (const ap of approaches) {
-              const p = hexToPixel(ap.q, ap.r, lastMetrics);
-              const d = Math.hypot(mx - p.x, my - p.y);
+              const d = nearestDist(ap);
               if (d < bestDist) {
                 bestDist = d;
                 best = ap;
+              }
+            }
+            if (selfAp) {
+              const selfDist = nearestDist(selfAp);
+              if (selfDist <= bestDist + (lastMetrics.hexW || 40) * 0.35) {
+                best = selfAp;
               }
             }
             battle.hoverApproach = { targetId: unit.id, q: best.q, r: best.r };

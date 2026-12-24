@@ -72,7 +72,7 @@ export function createHeroOfRole(roleId, existingHeroes = [], _avgLevel = 1) {
   const validRoleId = ROLES[roleId] ? roleId : pick(getMissingHireRoles(existingHeroes));
   const avoidNames = existingHeroes.map((h) => h.name);
   const level = 1;
-  return createHero(validRoleId, { avoidNames, level });
+  return createHero(validRoleId, { name: 'Наемник', avoidNames, level });
 }
 
 /**
@@ -87,7 +87,7 @@ export function createCustomHero(config = {}, existingHeroes = [], _avgLevel = 1
   const level = 1;
   const cleanName = typeof config.name === 'string' && config.name.trim()
     ? config.name.trim().slice(0, 18)
-    : undefined;
+    : 'Наемник';
 
   const hero = createHero(roleId, {
     name: cleanName,

@@ -1154,6 +1154,9 @@ export function getValidMeleeApproachHexes(battle, attacker, target) {
       out.push({ q, r, isSelf: false });
     }
   };
+  if (getUnitHexDistance(attacker, target) <= 1) {
+    tryCandidate(attacker.q, attacker.r);
+  }
   for (const th of getUnitOccupiedHexes(target)) {
     for (const n of getHexNeighbors(th.q, th.r)) {
       tryCandidate(n.q, n.r);
@@ -1424,8 +1427,7 @@ export function getValidSkillTargets(battle, unit, forcedSkillId = null) {
 export function getReachableForActive(battle) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive) return new Map();
-  const blocked = getBlockedHexSet(battle, unit.id);
-  return getReachableHexes(unit, unit.moveRange, blocked);
+  return getUnitReachableHexes(battle, unit);
 }
 
 function shareBuffXpBack(battle, attacker, dmgXp) {

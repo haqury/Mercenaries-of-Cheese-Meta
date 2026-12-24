@@ -1563,9 +1563,24 @@ export function renderBattleCanvas(
   }
 
   // HoMM3: стрелка ближней атаки с выбранного гекса подхода
-  if (hoverApproach && hoverApproachTarget) {
-    const fromPt = hexToPixel(hoverApproach.q, hoverApproach.r, m);
-    const toPt = getUnitCenterPixel(hoverApproachTarget, hoverApproachTarget.q, hoverApproachTarget.r, m);
+  if (hoverApproach && hoverApproachTarget && active) {
+    const attHexes = getUnitHexesAt(active, hoverApproach.q, hoverApproach.r);
+    const tgtHexes = getUnitOccupiedHexes(hoverApproachTarget);
+    let fromHex = attHexes[0] || { q: hoverApproach.q, r: hoverApproach.r };
+    let toHex = tgtHexes[0] || { q: hoverApproachTarget.q, r: hoverApproachTarget.r };
+    let bestD = Infinity;
+    for (const ah of attHexes) {
+      for (const th of tgtHexes) {
+        const d = hexDistance(ah, th);
+        if (d < bestD) {
+          bestD = d;
+          fromHex = ah;
+          toHex = th;
+        }
+      }
+    }
+    const fromPt = hexToPixel(fromHex.q, fromHex.r, m);
+    const toPt = hexToPixel(toHex.q, toHex.r, m);
     const ang = Math.atan2(toPt.y - fromPt.y, toPt.x - fromPt.x);
     const sx = fromPt.x + Math.cos(ang) * m.radius * 0.25;
     const sy = fromPt.y + Math.sin(ang) * m.radius * 0.22;

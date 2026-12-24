@@ -147,7 +147,7 @@ export function openHireHeroModal({
   const state = {
     roleId: initialRole,
     portraitSeed: Math.floor(Math.random() * 5),
-    name: pickRandomName(initialRole, usedNames),
+    name: 'Наемник',
     presetId: presets[0]?.id || 'ratnik',
     joinSquad: hasSquadRoom,
   };
@@ -161,7 +161,7 @@ export function openHireHeroModal({
   const initialPresetId = presets[0]?.id || 'ratnik';
   state.presetId = initialPresetId;
   state.roleId = presetToRole(initialPresetId);
-  state.name = pickRandomName(state.roleId, usedNames);
+  state.name = 'Наемник';
 
   const backdrop = document.createElement('div');
   backdrop.id = 'hire-modal-backdrop';
@@ -270,7 +270,7 @@ export function openHireHeroModal({
       const payload = {
         roleId: state.roleId,
         portraitSeed: state.portraitSeed,
-        name: (state.name || '').trim() || pickRandomName(state.roleId, usedNames),
+        name: (state.name || '').trim() || 'Наемник',
         presetId: state.presetId,
         joinSquad: state.joinSquad,
       };
