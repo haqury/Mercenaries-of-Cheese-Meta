@@ -1242,7 +1242,11 @@ export function renderBattleCanvas(
     isPlayerTurn && battle.modeAction === 'move_attack' && stance === 'melee' && battle.hoverApproach
       ? battle.hoverApproach
       : null;
-  const hoverApproachKey = hoverApproach ? hexKey(hoverApproach.q, hoverApproach.r) : null;
+  const hoverApproachKeys = new Set(
+    hoverApproach && active
+      ? getUnitHexesAt(active, hoverApproach.q, hoverApproach.r).map((h) => hexKey(h.q, h.r))
+      : []
+  );
   const hoverApproachTarget = hoverApproach
     ? battle.units.find((u) => u.alive && u.id === hoverApproach.targetId) || null
     : null;
@@ -1299,7 +1303,7 @@ export function renderBattleCanvas(
         ctx.fill();
       }
 
-      if (hoverApproachKey === key) {
+      if (hoverApproachKeys.has(key)) {
         ctx.fillStyle = 'rgba(248, 212, 92, 0.42)';
         ctx.fill();
       }
@@ -1336,7 +1340,7 @@ export function renderBattleCanvas(
       }
 
       // Контуры гексов (учитываем переключатель сетки)
-      if (hoverApproachKey === key) {
+      if (hoverApproachKeys.has(key)) {
         ctx.strokeStyle = 'rgba(255, 236, 146, 0.98)';
         ctx.lineWidth = 2.6;
         ctx.stroke();
@@ -1594,10 +1598,15 @@ export function renderBattleCanvas(
   if (hoverApproach && hoverApproachTarget && active) {
     const attHexes = getUnitHexesAt(active, hoverApproach.q, hoverApproach.r);
     const tgtHexes = getUnitOccupiedHexes(hoverApproachTarget);
-    let fromHex = attHexes[0] || { q: hoverApproach.q, r: hoverApproach.r };
+    const anchorMatch =
+      typeof hoverApproach.fromQ === 'number' && typeof hoverApproach.fromR === 'number'
+        ? attHexes.find((h) => h.q === hoverApproach.fromQ && h.r === hoverApproach.fromR) || null
+        : null;
+    let fromHex = anchorMatch || attHexes[0] || { q: hoverApproach.q, r: hoverApproach.r };
     let toHex = tgtHexes[0] || { q: hoverApproachTarget.q, r: hoverApproachTarget.r };
     let bestD = Infinity;
-    for (const ah of attHexes) {
+    const fromCandidates = anchorMatch ? [anchorMatch] : attHexes;
+    for (const ah of fromCandidates) {
       for (const th of tgtHexes) {
         const d = hexDistance(ah, th);
         if (d < bestD) {

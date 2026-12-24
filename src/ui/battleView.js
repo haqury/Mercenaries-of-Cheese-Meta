@@ -22,7 +22,7 @@ import {
   getValidSkillTargets,
 } from '../logic/battle.js';
 import { isCombatAnimating, stepCombatAnimator } from '../combat.js';
-import { hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
+import { getHexNeighbors, hexKey, hexToPixel, pixelToHex } from '../logic/hex.js';
 import {
   formatAuraEffectText,
   getAuraRadius,
@@ -872,33 +872,92 @@ export function renderBattleView(container, app, actions) {
           const approaches = getValidMeleeApproachHexes(battle, active, unit);
           if (approaches.length > 0) {
             const yScale = lastMetrics.yScale || 0.72;
-            const nearestDist = (ap) => {
-              let minD = Infinity;
-              for (const h of getUnitHexesAt(active, ap.q, ap.r)) {
+            const distU = (x1, y1, x2, y2) => Math.hypot(x1 - x2, (y1 - y2) / yScale);
+            const targetPt = hexToPixel(hex.q, hex.r, lastMetrics);
+            const targetCenterDist = distU(mx, my, targetPt.x, targetPt.y);
+            const centerOfAp = (ap) => {
+              const hs = getUnitHexesAt(active, ap.q, ap.r);
+              let sx = 0;
+              let sy = 0;
+              for (const h of hs) {
                 const p = hexToPixel(h.q, h.r, lastMetrics);
-                const d = Math.hypot(mx - p.x, (my - p.y) / yScale);
-                if (d < minD) minD = d;
+                sx += p.x;
+                sy += p.y;
               }
-              return minD;
+              return { x: sx / hs.length, y: sy / hs.length };
             };
-            const targetCenterDist = (() => {
-              const p = hexToPixel(hex.q, hex.r, lastMetrics);
-              return Math.hypot(mx - p.x, (my - p.y) / yScale);
-            })();
             const selfAp = approaches.find((ap) => ap.isSelf) || null;
             let best = approaches[0];
-            let bestDist = nearestDist(best);
-            for (const ap of approaches) {
-              const d = nearestDist(ap);
-              if (d < bestDist) {
-                bestDist = d;
-                best = ap;
-              }
-            }
+            let anchorHex = { q: best.q, r: best.r };
+
             if (selfAp && targetCenterDist <= (lastMetrics.radius || 30) * 0.3) {
               best = selfAp;
+              let minD = Infinity;
+              for (const h of getUnitHexesAt(active, selfAp.q, selfAp.r)) {
+                const p = hexToPixel(h.q, h.r, lastMetrics);
+                const d = distU(p.x, p.y, targetPt.x, targetPt.y);
+                if (d < minD) {
+                  minD = d;
+                  anchorHex = { q: h.q, r: h.r };
+                }
+              }
+            } else {
+              const rankedNeighbors = getHexNeighbors(hex.q, hex.r)
+                .map((n) => {
+                  const p = hexToPixel(n.q, n.r, lastMetrics);
+                  return { n, p, d: distU(mx, my, p.x, p.y) };
+                })
+                .sort((a, b) => a.d - b.d);
+
+              let matched = false;
+              for (const { n, p: np } of rankedNeighbors) {
+                const covering = approaches.filter((ap) =>
+                  getUnitHexesAt(active, ap.q, ap.r).some((h) => h.q === n.q && h.r === n.r)
+                );
+                if (covering.length === 0) continue;
+                const dirX = np.x - targetPt.x;
+                const dirY = (np.y - targetPt.y) / yScale;
+                const dirLen = Math.hypot(dirX, dirY) || 1;
+                const score = (ap) => {
+                  const c = centerOfAp(ap);
+                  const dot = ((c.x - targetPt.x) * dirX + ((c.y - targetPt.y) / yScale) * dirY) / dirLen;
+                  const headOnN = ap.q === n.q && ap.r === n.r ? 1 : 0;
+                  return [dot, headOnN, ap.isSelf ? 1 : 0];
+                };
+                covering.sort((a, b) => {
+                  const sa = score(a);
+                  const sb = score(b);
+                  if (Math.abs(sb[0] - sa[0]) > 1e-3) return sb[0] - sa[0];
+                  if (sb[1] !== sa[1]) return sb[1] - sa[1];
+                  return sb[2] - sa[2];
+                });
+                best = covering[0];
+                anchorHex = { q: n.q, r: n.r };
+                matched = true;
+                break;
+              }
+              if (!matched) {
+                let bestDist = Infinity;
+                for (const ap of approaches) {
+                  for (const h of getUnitHexesAt(active, ap.q, ap.r)) {
+                    const p = hexToPixel(h.q, h.r, lastMetrics);
+                    const d = distU(mx, my, p.x, p.y);
+                    if (d < bestDist) {
+                      bestDist = d;
+                      best = ap;
+                      anchorHex = { q: h.q, r: h.r };
+                    }
+                  }
+                }
+              }
             }
-            battle.hoverApproach = { targetId: unit.id, q: best.q, r: best.r };
+            battle.hoverApproach = {
+              targetId: unit.id,
+              q: best.q,
+              r: best.r,
+              fromQ: anchorHex.q,
+              fromR: anchorHex.r,
+            };
             const est = estimateStrikeDamage(battle, active, unit, { isRanged: false });
             extraCombatInfo = ` · Удар ~${est.final}${best.isSelf ? ' (с места)' : ' (подход + удар)'}`;
           }
