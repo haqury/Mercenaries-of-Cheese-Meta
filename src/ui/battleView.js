@@ -871,15 +871,20 @@ export function renderBattleView(container, app, actions) {
         if (validAtk) {
           const approaches = getValidMeleeApproachHexes(battle, active, unit);
           if (approaches.length > 0) {
+            const yScale = lastMetrics.yScale || 0.72;
             const nearestDist = (ap) => {
               let minD = Infinity;
               for (const h of getUnitHexesAt(active, ap.q, ap.r)) {
                 const p = hexToPixel(h.q, h.r, lastMetrics);
-                const d = Math.hypot(mx - p.x, my - p.y);
+                const d = Math.hypot(mx - p.x, (my - p.y) / yScale);
                 if (d < minD) minD = d;
               }
               return minD;
             };
+            const targetCenterDist = (() => {
+              const p = hexToPixel(hex.q, hex.r, lastMetrics);
+              return Math.hypot(mx - p.x, (my - p.y) / yScale);
+            })();
             const selfAp = approaches.find((ap) => ap.isSelf) || null;
             let best = approaches[0];
             let bestDist = nearestDist(best);
@@ -890,11 +895,8 @@ export function renderBattleView(container, app, actions) {
                 best = ap;
               }
             }
-            if (selfAp) {
-              const selfDist = nearestDist(selfAp);
-              if (selfDist <= bestDist + (lastMetrics.hexW || 40) * 0.35) {
-                best = selfAp;
-              }
+            if (selfAp && targetCenterDist <= (lastMetrics.radius || 30) * 0.3) {
+              best = selfAp;
             }
             battle.hoverApproach = { targetId: unit.id, q: best.q, r: best.r };
             const est = estimateStrikeDamage(battle, active, unit, { isRanged: false });

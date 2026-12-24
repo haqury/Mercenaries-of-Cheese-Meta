@@ -894,7 +894,7 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
   }
 
   const final = Math.max(0, physFinal + elemDmgTotal);
-  const lifestealPct = !opts.isRanged && !opts.useMagic ? profile.lifestealPct : 0;
+  const lifestealPct = !opts.isRanged && !opts.useMagic && !opts.isPassiveSplash ? profile.lifestealPct : 0;
   const lifestealHeal = lifestealPct > 0 && final > 0 ? Math.max(1, Math.round((final * lifestealPct) / 100)) : 0;
   return { raw, absorbed, final, physFinal, elemDmgTotal, elemHealTotal, elemDetails, lifestealPct, lifestealHeal };
 }

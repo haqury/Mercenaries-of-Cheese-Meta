@@ -213,19 +213,25 @@ export function hexToPixel(q, r, m) {
 }
 
 export function pixelToHex(px, py, m) {
-  let best = null;
-  let bestDist = Infinity;
-  for (let r = 0; r < HEX_ROWS; r++) {
-    for (let q = 0; q < HEX_COLS; q++) {
-      const c = hexToPixel(q, r, m);
-      const dx = (px - c.x) / (m.hexW * 0.55);
-      const dy = (py - c.y) / (m.hexH * 0.52);
-      const d2 = dx * dx + dy * dy;
-      if (d2 <= 1.0 && d2 < bestDist) {
-        bestDist = d2;
-        best = { q, r };
-      }
-    }
-  }
-  return best;
+  const yScale = m.yScale || 1;
+  const dx = px - m.originX;
+  const dy = (py - m.originY) / yScale;
+  const qf = ((Math.sqrt(3) / 3) * dx - (1 / 3) * dy) / m.radius;
+  const rf = ((2 / 3) * dy) / m.radius;
+  const sf = -qf - rf;
+
+  let rq = Math.round(qf);
+  let rr = Math.round(rf);
+  const rs = Math.round(sf);
+
+  const dq = Math.abs(rq - qf);
+  const dr = Math.abs(rr - rf);
+  const ds = Math.abs(rs - sf);
+  if (dq > dr && dq > ds) rq = -rr - rs;
+  else if (dr > ds) rr = -rq - rs;
+
+  const q = rq + ((rr - (rr & 1)) >> 1);
+  const r = rr;
+  if (!inHexBounds(q, r)) return null;
+  return { q, r };
 }
