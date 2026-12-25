@@ -43,7 +43,6 @@ import {
   getHeroMagicAttackRange,
   getHeroUnlockedCombatSkills,
   getHeroUnlockedSpells,
-  getMagicCooldown,
   getMeleeArcHexes,
   getMeleeDebuffSpec,
   getMeleePierceHexes,
@@ -1392,11 +1391,6 @@ export function getValidMagicHexes(battle, unit, forcedSpellId = null) {
   if (!battle || !unit || !unit.alive) return [];
   const spell = resolveSpellSelection(battle, unit, forcedSpellId);
   if (!spell || spell.rank <= 0) return [];
-  if (spell.isClassSpell) {
-    if ((unit.cooldown || 0) > 0) return [];
-  } else if ((unit.magicCooldown || 0) > 0) {
-    return [];
-  }
   const mpCost = getMagicMpCost(spell);
   if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) return [];
   if (spell.mode === 'elemental_aoe') {
@@ -1432,11 +1426,6 @@ export function getValidMagicTargets(battle, unit, forcedSpellId = null) {
   if (!unit || !unit.alive) return [];
   const spell = resolveSpellSelection(battle, unit, forcedSpellId);
   if (!spell || spell.rank <= 0) return [];
-  if (spell.isClassSpell) {
-    if ((unit.cooldown || 0) > 0) return [];
-  } else if ((unit.magicCooldown || 0) > 0) {
-    return [];
-  }
   const mpCost = getMagicMpCost(spell);
   if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) return [];
   const sub = spell.mode;
@@ -2228,11 +2217,6 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
     const target = getUnitAt(battle, q, r);
     return target ? performMagicCast(battle, target.id, spell.id) : false;
   }
-  if (spell.isClassSpell) {
-    if ((unit.cooldown || 0) > 0) return false;
-  } else if ((unit.magicCooldown || 0) > 0) {
-    return false;
-  }
   const mpCost = getMagicMpCost(spell);
   if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) {
     battle.log.unshift(`${unit.name}: недостаточно MP (${unit.mp}/${mpCost}).`);
@@ -2355,7 +2339,7 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
   if (hitIds.size === 0) {
     battle.log.unshift(`${unit.name} применяет «${spell.name}» в пустую область.`);
   }
-  unit.magicCooldown = typeof spell.cooldown === 'number' ? spell.cooldown : getMagicCooldown(perk);
+  unit.magicCooldown = 0;
   battle.modeAction = 'move_attack';
   battle.activeSpellId = null;
   advanceToNextTurn(battle);
@@ -2372,11 +2356,6 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     return performMagicCastAtHex(battle, target.q, target.r, spell.id);
   }
   if (spell.mode === 'summon') return false;
-  if (spell.isClassSpell) {
-    if ((unit.cooldown || 0) > 0) return false;
-  } else if ((unit.magicCooldown || 0) > 0) {
-    return false;
-  }
   const mpCost = getMagicMpCost(spell);
   if ((unit.maxMp || 0) > 0 && (unit.mp || 0) < mpCost) {
     battle.log.unshift(`${unit.name}: недостаточно MP (${unit.mp}/${mpCost}).`);
@@ -2417,8 +2396,7 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
         color: '#f7cf66',
       });
     }
-    if (spell.isClassSpell) unit.cooldown = spell.cooldown || 1;
-    else unit.magicCooldown = getMagicCooldown(perk);
+    unit.magicCooldown = 0;
     battle.events.push({
       type: 'buff',
       casterId: unit.id,
@@ -2622,7 +2600,7 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     battle.log.unshift(`${unit.name} применяет «${spell.name}» на ${target.name}.`);
   }
 
-  unit.magicCooldown = typeof spell.cooldown === 'number' ? spell.cooldown : getMagicCooldown(perk);
+  unit.magicCooldown = 0;
   battle.modeAction = 'move_attack';
   battle.activeSpellId = null;
   advanceToNextTurn(battle);

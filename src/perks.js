@@ -341,7 +341,7 @@ function makeElementalRaySpell(id, element) {
     target: 'any',
     color: el.color,
     mpCost: 8,
-    cooldown: 1,
+    cooldown: 0,
     areaRadius: 0,
     tierRank: 1,
     requiredLevel: 1,
@@ -367,7 +367,7 @@ function makeElementalAoeSpell(id, element, kind) {
     target: 'hex',
     color: el.color,
     mpCost,
-    cooldown: isStorm ? 2 : 1,
+    cooldown: 0,
     areaRadius,
     tierRank,
     requiredLevel,
@@ -382,7 +382,7 @@ function makeDefenseBuffSpell(id, kind, tierRank) {
   const roman = ['', 'I', 'II', 'III', 'IV'][tierRank] || String(tierRank);
   const requiredLevel = tierRank === 1 ? 1 : (tierRank - 1) * 10;
   const mpCost = tierRank === 1 ? 8 : tierRank === 2 ? 14 : tierRank === 3 ? 20 : 28;
-  const cooldown = tierRank >= 3 ? 2 : 1;
+  const cooldown = 0;
   const isGlobalAllies = tierRank >= 4;
   const areaRadius = isGlobalAllies ? null : tierRank === 1 ? 0 : tierRank === 2 ? 1 : 2;
   const baseName = isFlat ? 'Каменная кожа' : 'Защитная оболочка';
@@ -443,7 +443,7 @@ export const SPELL_CATALOG = {
   // === Поддержка / контроль ===
   war_cry: { id: 'war_cry', mode: 'buff', name: 'Боевой клич', short: 'Боевой клич', desc: 'Баф атаки и защиты союзника (25% XP от урона)', target: 'ally', color: '#8ab8f2', tierRank: 1, requiredLevel: 1 },
   weakness_curse: { id: 'weakness_curse', mode: 'debuff', name: 'Проклятие слабости', short: 'Проклятие', desc: 'Дебаф врага: -ЗАЩ, -АТК и -СКР', target: 'enemy', color: '#d295f7', tierRank: 1, requiredLevel: 1 },
-  banner_power: { id: 'banner_power', mode: 'class_buff', name: 'Знамя силы', short: 'Знамя силы', desc: 'Заклинание: +35% АТК и +25% ЗАЩ союзнику на 3 хода (+5% за ур., 25% XP от урона)', target: 'ally', color: '#8ab8f2', mpCost: 6, cooldown: 1, tierRank: 1, requiredLevel: 1 },
+  banner_power: { id: 'banner_power', mode: 'class_buff', name: 'Знамя силы', short: 'Знамя силы', desc: 'Заклинание: +35% АТК и +25% ЗАЩ союзнику на 3 хода (+5% за ур., 25% XP от урона)', target: 'ally', color: '#8ab8f2', mpCost: 6, cooldown: 0, tierRank: 1, requiredLevel: 1 },
 
   // === Защитные заклинания: Каменная кожа (плоская ЗАЩ) и Защитная оболочка (% ЗАЩ) ===
   stone_skin: makeDefenseBuffSpell('stone_skin', 'flat', 1),
@@ -470,7 +470,7 @@ export const CLASS_SPELL_CATALOG = {
     target: 'ally',
     color: '#8ab8f2',
     mpCost: 6,
-    cooldown: 1,
+    cooldown: 0,
     isClassSpell: true,
     tierRank: 1,
     requiredLevel: 1,
@@ -485,7 +485,7 @@ export const CLASS_SPELL_CATALOG = {
     target: 'any',
     color: '#ffec99',
     mpCost: 8,
-    cooldown: 1,
+    cooldown: 0,
     isClassSpell: true,
     tierRank: 1,
     requiredLevel: 1,
@@ -1850,8 +1850,8 @@ export function getRangedDamageMult(rangedPerk) {
   return 0.88 + r * 0.12;
 }
 
-export function getMagicCooldown(magicPerk) {
-  return (magicPerk?.rank || 0) >= 4 ? 1 : 2;
+export function getMagicCooldown() {
+  return 0;
 }
 
 function cubeToOffset(x, z) {

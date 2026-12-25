@@ -11,7 +11,6 @@ import {
   formatAuraEffectText,
   getAuraRadius,
   getHeroSpecBonus,
-  getMagicCooldown,
   getMeleeDebuffSpec,
   getPerkUpgradeCost,
   getRangedAreaSize,
@@ -58,8 +57,7 @@ function getBranchSummary(perks, branchId, hero = null) {
   }
   if (branchId === 'magic') {
     if (perks.magic.rank <= 0) return 'Открывает заклинание героя';
-    const cd = getMagicCooldown(perks.magic);
-    return `Перезарядка: ${cd} х. · от МАГ`;
+    return 'Без перезарядки · от МАГ';
   }
   if (branchId === 'aura') {
     if (perks.aura.rank <= 0) return 'Фикс. радиус по рангу: I=1, II=2, III=3 гекса';

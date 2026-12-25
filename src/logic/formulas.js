@@ -170,8 +170,11 @@ export function calcItemPower(item) {
 }
 
 /**
- * Рейтинг силы одного героя с учётом уровня, ВСЕХ предметов отряда
- * (экипировка на кукле, пояс расходников, рюкзак), вложенных очков перков и активных аур.
+ * Рейтинг силы одного героя через реальную боевую эффективность:
+ * нелинейная связка эффективного HP (с учётом защиты DEF/(DEF+50), лимит 99.9%)
+ * и лучшей наступательной силы (атака/стрельба/магия + урон оружия и стихий),
+ * умноженная на скорость, вампиризм, сопротивления, мобильность и вложенные перки.
+ * Переносимые предметы (пояс/рюкзак) и базовый вклад аур добавляются линейно.
  */
 export function calcHeroPower(hero) {
   const s = getHeroTotalStats(hero);
@@ -215,27 +218,42 @@ export function calcHeroPower(hero) {
     if (item) carriedItemsPower += calcItemPower(item);
   }
 
-  return Math.round(
-    s.hp * 0.24 +
-      s.atk * 1.9 +
-      s.def * 1.85 +
-      s.ranged * 1.2 +
-      s.mag * 1.75 +
-      s.mp * 0.25 +
-      s.spd * 1.9 +
-      totalPhysDmg * 1.25 +
-      totalFlatElem * 1.45 +
-      lifestealPct * 0.9 +
-      gearResSum * 0.35 +
-      gearMoveRange * 6 +
-      carriedItemsPower +
-      hero.level * 5 +
-      spentPerks * 7 +
-      auraSum * 9 +
-      (rangedRank > 0 ? 5 : 0) +
-      (magicRank > 0 ? 5 : 0) +
-      (meleeRank > 0 ? 4 : 0)
-  );
+  // Эффективное HP с учётом процентной защиты (как в calcDamage, лимит 99.9%)
+  const safeDef = Math.max(0, Number(s.def || 0));
+  const mitigation = Math.min(0.999, safeDef / (safeDef + 50));
+  const ehp = Math.max(1, Number(s.hp || 1)) / (1 - mitigation);
+
+  // Основная наступательная сила + частичный вклад вторичных статов и маны
+  const mainStat = Math.max(0, Number(s.atk || 0), Number(s.ranged || 0), Number(s.mag || 0));
+  const totalTri = Math.max(0, Number(s.atk || 0)) + Math.max(0, Number(s.ranged || 0)) + Math.max(0, Number(s.mag || 0));
+  const mainOffense = mainStat + totalPhysDmg + totalFlatElem * 1.15;
+  const secOffense = Math.max(0, totalTri - mainStat) * 0.18;
+  const offense = Math.max(1, mainOffense + secOffense + Math.max(0, Number(s.mp || 0)) * 0.06);
+
+  // Боевые множители
+  const spdMult = 1 + Math.max(0, Number(s.spd || 0) - 8) * 0.015;
+  const lifestealMult = 1 + Math.min(0.6, Math.max(0, lifestealPct) * 0.008);
+  const resAvg = gearResSum / Math.max(1, ELEMENT_IDS.length);
+  const resMult = 1 + Math.min(0.6, Math.max(0, resAvg) * 0.004);
+  const moveMult = 1 + Math.min(0.25, gearMoveRange * 0.035);
+  const perkMult = 1 + spentPerks * 0.003;
+
+  // Калибровка: герой 1 ур. со стартовым мечом (без доп. экипировки и перков) ≈ 145
+  const POWER_EXP = 0.6;
+  const BASE_RAW_LV1 = (120 / (1 - 8 / 58)) * (22 + (11 + 11) * 0.18 + 35 * 0.06) * 1.03;
+  const POWER_SCALE = 145 / Math.pow(BASE_RAW_LV1, POWER_EXP);
+
+  const combatProduct = Math.max(1, ehp * offense * spdMult * lifestealMult * resMult * moveMult);
+  const combatPower = POWER_SCALE * Math.pow(combatProduct, POWER_EXP) * perkMult;
+
+  const extraFlat =
+    carriedItemsPower +
+    auraSum * 10 +
+    (rangedRank > 0 ? 5 : 0) +
+    (magicRank > 0 ? 5 : 0) +
+    (meleeRank > 0 ? 4 : 0);
+
+  return Math.round(combatPower + extraFlat);
 }
 
 /**

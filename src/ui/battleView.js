@@ -354,10 +354,8 @@ export function renderBattleView(container, app, actions) {
   const spellbookSpellCards = unlockedSpells
     .map((sp) => {
       const cost = getMagicMpCost(sp);
-      const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
       const canUse = Boolean(
         isPlayerTurn &&
-          cd === 0 &&
           ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
           canCastMagicSpell(battle, active, sp.id)
       );
@@ -368,7 +366,7 @@ export function renderBattleView(container, app, actions) {
             <div style="min-width:0;flex:1;">
               <div class="spellbook-name">${esc(sp.name)} <span class="gold" style="font-size:10px;">р.${sp.tierRank || 1}</span> <span class="muted">ур. ${sp.rank}</span></div>
               <div class="spellbook-meta tabular">
-                <span class="sapphire">${cost} MP</span>${sp.element && ELEMENTS[sp.element] ? ` · <span style="color:${esc(ELEMENTS[sp.element].color)}">${esc(ELEMENTS[sp.element].name)}</span>` : ''}${sp.areaRadius ? ` · <span class="muted">R${sp.areaRadius}</span>` : ''}${cd > 0 ? ` · <span class="crimson">кд ${cd}</span>` : ''}
+                <span class="sapphire">${cost} MP</span>${sp.element && ELEMENTS[sp.element] ? ` · <span style="color:${esc(ELEMENTS[sp.element].color)}">${esc(ELEMENTS[sp.element].name)}</span>` : ''}${sp.areaRadius ? ` · <span class="muted">R${sp.areaRadius}</span>` : ''}
               </div>
             </div>
           </div>
@@ -626,11 +624,9 @@ export function renderBattleView(container, app, actions) {
                   return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="${isHeroActive ? 'Перетащите сюда заклинание из книги' : 'Доступно только герою'}"><span>${idx + 1}</span></div>`;
                 }
                 const cost = getMagicMpCost(sp);
-                const cd = sp.isClassSpell ? (active.cooldown || 0) : (active.magicCooldown || 0);
                 const isSel = battle.modeAction === 'magic' && selectedSpell?.id === sp.id;
                 const canUse = Boolean(
                   isPlayerTurn &&
-                    cd === 0 &&
                     ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
                     canCastMagicSpell(battle, active, sp.id)
                 );
@@ -644,7 +640,7 @@ export function renderBattleView(container, app, actions) {
                     title="${esc(`${sp.name} (${cost} MP) — ПКМ очистить слот`)}"
                   >
                     ${renderSpellSigilSvg(sp)}
-                    <span class="qs-cost tabular">${cd > 0 ? cd : cost}</span>
+                    <span class="qs-cost tabular">${cost}</span>
                   </button>
                 `;
               })
