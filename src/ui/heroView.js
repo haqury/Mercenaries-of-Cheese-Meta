@@ -39,7 +39,9 @@ import {
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
+  getSpellMpCost,
   getSpellTierName,
+  isScalingMpSpell,
   normalizeHeroPerks,
 } from '../perks.js';
 import {
@@ -364,10 +366,16 @@ export function renderHeroView(container, app, actions) {
       const curName = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
       const nextName = getSpellTierName(sp.id, lv + 1);
       const tierNote = lv > 0 ? `След. уровень: «${nextName}»` : `Откроется: «${curName}»`;
+      let mpNote = '';
+      if (isScalingMpSpell(sp)) {
+        const curMp = getSpellMpCost(sp, Math.max(1, lv));
+        const nextMp = getSpellMpCost(sp, lv + 1);
+        mpNote = lv > 0 ? ` · Стоимость: ${curMp} MP (след. ур.: ${nextMp} MP)` : ` · На ур. 1: ${curMp} MP`;
+      }
       return renderPerkRow({
         branchId: `spell:${sp.id}`,
         title: curName,
-        desc: `${sp.desc} · ${tierNote}`,
+        desc: `${sp.desc} · ${tierNote}${mpNote}`,
         rank: lv,
         accentColor: sp.color,
         tierRank: sp.tierRank || 1,
@@ -396,8 +404,8 @@ export function renderHeroView(container, app, actions) {
     const meta = getCreatureSpecMeta(id);
     if (!meta) return '';
     const lv = p.creatureSpecs?.[id] || 0;
-    const curStatPct = lv;
-    const nextStatPct = lv + 1;
+    const curStatPct = lv * 3;
+    const nextStatPct = (lv + 1) * 3;
     const cost = getPerkUpgradeCost(hero, `spec:${id}`);
     const rankNum = meta.tierRank || meta.creatureLevel || 1;
     const minLvNote = meta.requiredHeroLevel > 1 ? `, герой ≥ ${meta.requiredHeroLevel}` : ', с 1 ур.';

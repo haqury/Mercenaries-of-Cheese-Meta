@@ -50,6 +50,7 @@ import {
   getRangedAffectedHexes,
   getRangedDamageMult,
   getRangedModeBase,
+  getSpellMpCost,
   getSpellTierName,
   getSquadBestCreatureSpec,
   getSquadGlobalBonuses,
@@ -1366,10 +1367,7 @@ export function getValidRangedTargets(battle, unit, forcedMode = null) {
 }
 
 export function getMagicMpCost(perk) {
-  if (!perk) return 0;
-  if (typeof perk.mpCost === 'number') return perk.mpCost;
-  if ((perk.rank || 0) <= 0) return 0;
-  return Math.max(8, 10 + perk.rank * 2);
+  return getSpellMpCost(perk);
 }
 
 export function getSpellAffectedHexes(centerHex, areaRadius = 0) {

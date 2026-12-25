@@ -310,7 +310,7 @@ function buildSummonSpells() {
       element: tpl.element || (tpl.faction === 'undead' ? 'dark' : 'light'),
       name,
       short: name,
-      desc: `Ранг ${tier} (с ${reqLv} ур. героя, ${mpCost} MP). Призывает на свободный гекс или в призванный отряд того же вида (увеличивая численность): «${tpl.name}».`,
+      desc: `Ранг ${tier} (с ${reqLv} ур. героя, база ${mpCost} MP, ${getMpTierGrowthHint(tier)}). Призывает на свободный гекс или в призванный отряд того же вида (увеличивая численность): «${tpl.name}».`,
       target: 'empty_hex',
       color: tpl.color || '#7ad9ff',
       mpCost,
@@ -337,7 +337,7 @@ function makeElementalRaySpell(id, element) {
     element,
     name: `Луч ${gen}`,
     short: `Луч ${gen}`,
-    desc: `Ранг 1 (${el.name}, 8 MP). Направленный луч по любой цели от МАГ. ${healHint}`,
+    desc: `Ранг 1 (${el.name}, база 8 MP, +1 MP/2 ур.). Направленный луч по любой цели от МАГ. ${healHint}`,
     target: 'any',
     color: el.color,
     mpCost: 8,
@@ -363,7 +363,7 @@ function makeElementalAoeSpell(id, element, kind) {
     element,
     name,
     short: name,
-    desc: `Ранг ${tierRank} (${el.name}, с ${requiredLevel} ур., ${mpCost} MP). Область: ${areaRadius} гекс. от точки. Наносит урон или лечит при сопротивлении >100%.`,
+    desc: `Ранг ${tierRank} (${el.name}, с ${requiredLevel} ур., база ${mpCost} MP, ${getMpTierGrowthHint(tierRank)}). Область: ${areaRadius} гекс. от точки. Наносит урон или лечит при сопротивлении >100%.`,
     target: 'hex',
     color: el.color,
     mpCost,
@@ -481,7 +481,7 @@ export const CLASS_SPELL_CATALOG = {
     element: 'light',
     name: 'Луч света',
     short: 'Луч света',
-    desc: 'Заклинание света (8 MP): лечит живых существ (200% сопр. свету) и наносит урон нежити',
+    desc: 'Заклинание света (база 8 MP, +1 MP/2 ур.): лечит живых существ (200% сопр. свету) и наносит урон нежити',
     target: 'any',
     color: '#ffec99',
     mpCost: 8,
@@ -522,16 +522,54 @@ export const AURA_MODES = {
 };
 
 export const AURA_UPKEEP_FLAT_MP = 1;
-export const AURA_UPKEEP_MP_PER_LEVEL = 2;
+export const AURA_UPKEEP_MP_PER_LEVEL = 1;
 export const AURA_UPKEEP_MP = AURA_UPKEEP_FLAT_MP;
 
-export function getAuraUpkeepMp(auraPerk, forcedRank = null) {
-  const mode = auraPerk?.mode || (auraPerk?.id ? AURA_CATALOG[auraPerk.id]?.mode : null);
-  if (mode === 'buff' || mode === 'debuff') {
-    return AURA_UPKEEP_FLAT_MP;
+export function calcMpTierGrowth(tierRank, level) {
+  const extra = Math.max(0, Math.floor(Number(level || 1)) - 1);
+  if (extra <= 0) return 0;
+  const tier = Math.max(1, Math.floor(Number(tierRank || 1)));
+  if (tier === 1) return Math.floor(extra / 2);
+  if (tier === 2) return extra;
+  return extra * 2;
+}
+
+export function getMpTierGrowthHint(tierRank) {
+  const tier = Math.max(1, Math.floor(Number(tierRank || 1)));
+  if (tier === 1) return '+1 MP/2 ур.';
+  if (tier === 2) return '+1 MP/ур.';
+  return '+2 MP/ур.';
+}
+
+export function isScalingMpSpell(spell) {
+  const mode = spell?.mode || (spell?.id ? SPELL_CATALOG[spell.id]?.mode : null);
+  return mode === 'elemental_ray' || mode === 'elemental_aoe' || mode === 'summon';
+}
+
+export function getSpellMpCost(spell, forcedRank = null) {
+  if (!spell) return 0;
+  const rank = Math.max(0, Math.floor(Number(forcedRank ?? spell.rank ?? 0)));
+  const base =
+    typeof spell.mpCost === 'number'
+      ? spell.mpCost
+      : rank <= 0
+        ? 0
+        : Math.max(8, 10 + rank * 2);
+  if (rank <= 0) return base;
+  if (isScalingMpSpell(spell)) {
+    const tier = Math.max(1, Math.floor(Number(spell.tierRank || SPELL_CATALOG[spell.id]?.tierRank || 1)));
+    return base + calcMpTierGrowth(tier, rank);
   }
+  return base;
+}
+
+export function getAuraUpkeepMp(auraPerk, forcedRank = null) {
+  const tier = Math.max(
+    1,
+    Math.floor(Number(auraPerk?.tierRank || (auraPerk?.id ? AURA_CATALOG[auraPerk.id]?.tierRank : 1) || 1))
+  );
   const rank = Math.max(1, Math.floor(Number(forcedRank ?? auraPerk?.rank ?? 1)));
-  return AURA_UPKEEP_MP_PER_LEVEL * rank;
+  return AURA_UPKEEP_FLAT_MP + calcMpTierGrowth(tier, rank);
 }
 
 const AURA_TIER_ROMAN = ['', 'I', 'II', 'III'];
@@ -565,7 +603,7 @@ function makeStatBuffAura(id, family, buffStat, tierRank, color) {
     buffStat,
     element: isAtk ? 'fire' : 'water',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход.`,
+    desc: `Союзникам в радиусе ${radius} гекс.: +${basePct}% + ${perLvPct}%/ур. к ${statShort} (ур. 1: +${lv1Pct}%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход (${getMpTierGrowthHint(tierRank)}).`,
     color,
     radius,
     tierRank,
@@ -586,7 +624,7 @@ function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
     debuffStat,
     element: isAtk ? 'dark' : 'ice',
     name: `${label} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход.`,
+    desc: `Врагам в радиусе ${radius} гекс.: -(10% + 1%/ур., после 40 ур. +0.5%/ур., макс. -95%) к ${statShort} (ур. 1: -11%). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход (${getMpTierGrowthHint(tierRank)}).`,
     color,
     radius,
     tierRank,
@@ -606,7 +644,7 @@ function makeElementalDamageAura(id, element, tierRank, customLabel = null) {
     mode: 'damage',
     element,
     name: `${baseName} ${AURA_TIER_ROMAN[tierRank]}`,
-    desc: `Врагам в радиусе ${radius} гекс. и владельцу ауры в начале их хода: 6 + 4×ур. + 0.25×МАГ урона (${el.name}, с учётом сопр.; >100% лечит; ур. 1: 10 + 0.25×МАГ). Поддержка: ${AURA_UPKEEP_MP_PER_LEVEL} MP/ход за ур.`,
+    desc: `Врагам в радиусе ${radius} гекс. и владельцу ауры в начале их хода: 6 + 4×ур. + 0.25×МАГ урона (${el.name}, с учётом сопр.; >100% лечит; ур. 1: 10 + 0.25×МАГ). Поддержка: ${AURA_UPKEEP_FLAT_MP} MP/ход (${getMpTierGrowthHint(tierRank)}).`,
     color: el.color,
     radius,
     tierRank,
@@ -2044,7 +2082,7 @@ export function calcTavernCastlePostYield(heroes) {
 
 /**
  * Бонус специализации по существу от ОДНОГО героя:
- * - Статы союзного существа (HP, атака/урон, защита): +1% за каждый уровень специализации.
+ * - Статы союзного существа (HP, атака/урон, защита): +3% за каждый уровень специализации.
  */
 export function getHeroSpecBonus(hero, unitTypeId) {
   const meta = unitTypeId ? getCreatureSpecMeta(unitTypeId) : null;
@@ -2067,7 +2105,7 @@ export function getHeroSpecBonus(hero, unitTypeId) {
     creatureTier,
     heroId: hero.id || hero.sourceHeroId || null,
     heroName: hero.name || '',
-    statPct: Math.round(rank * 0.01 * 1000) / 1000,
+    statPct: Math.round(rank * 0.03 * 1000) / 1000,
   };
 }
 

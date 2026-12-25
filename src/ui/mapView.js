@@ -70,8 +70,10 @@ import {
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
+  getSpellMpCost,
   getSpellTierName,
   getSquadBestCreatureSpec,
+  isScalingMpSpell,
   normalizeHeroPerks,
 } from '../perks.js';
 import { clampCamera, pixelToMapTile, renderMapCanvas, renderMapMinimap } from '../render/mapRenderer.js';
@@ -736,7 +738,10 @@ function renderSquadMenuModalHtml(exp, squad, app) {
         const sp = SPELL_CATALOG[id];
         const lv = p.spells?.[sp.id] || 0;
         const name = lv > 0 ? getSpellTierName(sp.id, lv) : getSpellTierName(sp.id, 1);
-        return renderHeroProgRow(selHero, { branchId: `spell:${sp.id}`, title: name, desc: sp.desc, rank: lv, accentColor: sp.color, tierRank: sp.tierRank || 1 }, showUnavailable);
+        const mpNote = isScalingMpSpell(sp)
+          ? ` (${lv > 0 ? `сейчас: ${getSpellMpCost(sp, lv)} MP` : `ур.1: ${getSpellMpCost(sp, 1)} MP`})`
+          : '';
+        return renderHeroProgRow(selHero, { branchId: `spell:${sp.id}`, title: name, desc: `${sp.desc}${mpNote}`, rank: lv, accentColor: sp.color, tierRank: sp.tierRank || 1 }, showUnavailable);
       }),
     ].join('');
     const aurasBody = AURA_IDS.map((id) => {
@@ -759,7 +764,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       const meta = getCreatureSpecMeta(id);
       if (!meta) return '';
       const lv = p.creatureSpecs?.[id] || 0;
-      const statPct = lv || 1;
+      const statPct = (lv || 1) * 3;
       const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
       const rankNum = meta.tierRank || meta.creatureLevel || 1;
       const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
@@ -865,7 +870,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
                Макс. бонус отряда: <strong class="gold">${esc(bestSpec.heroName)}</strong> — HP/урон/защита +${specPct}% (не стакается).
              </div>`
           : `<div class="muted" style="font-size:11.5px;margin-top:6px;">
-               Даёт +1% HP, +1% урона и +1% защиты за уровень специализации (не стакается между героями в отряде).
+               Даёт +3% HP, +3% урона и +3% защиты за уровень специализации (не стакается между героями в отряде).
              </div>`
       }
       <div class="homm-sec-label" style="margin-top:10px;">Сопротивление стихиям</div>

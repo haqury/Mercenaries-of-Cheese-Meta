@@ -74,7 +74,7 @@ function getBranchSummary(perks, branchId, hero = null) {
     const prefix = meta?.kind === 'wandering' ? `Бродячее (ранг ${rankNum}, ${minLvNote})` : `Ранг ${rankNum} (${minLvNote})`;
     return r > 0
       ? `${prefix} · +${statPct}% HP/урон/защита (${meta?.name || ''}, макс. в отряде)`
-      : `${prefix} · +1% HP/урон/защита за ур. (макс. в отряде)`;
+      : `${prefix} · +3% HP/урон/защита за ур. (макс. в отряде)`;
   }
   return '';
 }
