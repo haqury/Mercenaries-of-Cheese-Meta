@@ -5,6 +5,7 @@ import {
   CREATURE_SPEC_CATALOG,
   INVESTABLE_STATS,
   MAX_ACTIVE_SQUAD,
+  OBJECT_TYPES,
   getCreatureTemplate,
 } from './logic/constants.js';
 import {
@@ -1033,6 +1034,93 @@ export function resolveSelectedServantStacks(activeHeroes, reserve, activeServan
     }
   }
   return stacks;
+}
+
+/**
+ * Синхронизирует итоги по существам вылазки с резервом таверны:
+ * - Погибшие стартовые существа специализации не возрождаются в таверне (вычитаются из резерва).
+ * - Существа, которых не было при старте (или нанятые/возрождённые в вылазке) и которые
+ *   остались в отряде любого героя (или в гарнизоне захваченного замка), попадают в таверну.
+ * При opts.lossesOnly = true (отступление) фиксируются только потери стартовых существ.
+ */
+export function syncExpeditionCreaturesToReserve(save, expedition, opts = {}) {
+  const empty = { changed: false, deltas: {}, lost: {}, gained: {} };
+  if (!save || !expedition) return empty;
+  if (expedition.hotseat || expedition.mode === 'hotseat_raid') return empty;
+  if (expedition._creaturesSyncedToReserve) return empty;
+
+  if (!save.creatureReserve || typeof save.creatureReserve !== 'object') {
+    save.creatureReserve = createEmptyCreatureReserve();
+  }
+
+  const takenAtStart =
+    expedition.startingSupportCounts && typeof expedition.startingSupportCounts === 'object'
+      ? expedition.startingSupportCounts
+      : {};
+
+  const endCounts = {};
+  const addSupportList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const sup of list) {
+      if (!sup || !sup.typeId || !CREATURE_SPEC_CATALOG[sup.typeId]) continue;
+      const cnt = Math.max(0, Math.floor(Number(sup.count || 0)));
+      if (cnt > 0) {
+        endCounts[sup.typeId] = (endCounts[sup.typeId] || 0) + cnt;
+      }
+    }
+  };
+
+  if (Array.isArray(expedition.squads) && expedition.squads.length > 0) {
+    for (const sq of expedition.squads) {
+      if (!sq || (sq.owner || 'p1') !== 'p1') continue;
+      addSupportList(sq.supportUnits);
+    }
+  } else {
+    addSupportList(expedition.supportUnits);
+  }
+
+  if (Array.isArray(expedition.tiles)) {
+    for (const row of expedition.tiles) {
+      if (!Array.isArray(row)) continue;
+      for (const t of row) {
+        const obj = t?.object;
+        if (obj && obj.type === OBJECT_TYPES.CASTLE && obj.captured) {
+          addSupportList(obj.garrisonSupports);
+        }
+      }
+    }
+  }
+
+  const typeIds = new Set([...Object.keys(takenAtStart), ...Object.keys(endCounts)]);
+  const deltas = {};
+  const lost = {};
+  const gained = {};
+  let changed = false;
+  const lossesOnly = Boolean(opts.lossesOnly);
+
+  for (const typeId of typeIds) {
+    if (!CREATURE_SPEC_CATALOG[typeId]) continue;
+    const startTaken = Math.max(0, Math.floor(Number(takenAtStart[typeId] || 0)));
+    const endCount = Math.max(0, Math.floor(Number(endCounts[typeId] || 0)));
+    const delta = endCount - startTaken;
+    if (delta === 0) continue;
+    if (lossesOnly && delta > 0) continue;
+
+    const prevOwned = Math.max(0, Math.floor(Number(save.creatureReserve[typeId] || 0)));
+    const nextOwned = Math.max(0, prevOwned + delta);
+    const applied = nextOwned - prevOwned;
+    if (applied === 0) continue;
+
+    save.creatureReserve[typeId] = nextOwned;
+    deltas[typeId] = applied;
+    if (applied < 0) lost[typeId] = -applied;
+    else gained[typeId] = applied;
+    changed = true;
+  }
+
+  expedition._creaturesSyncedToReserve = true;
+  clampActiveServants(save);
+  return { changed, deltas, lost, gained };
 }
 
 /**

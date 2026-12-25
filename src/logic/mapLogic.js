@@ -37,7 +37,13 @@ export function inMapBounds(x, y, expedition = null) {
 
 export function getActiveSquad(expedition) {
   if (!expedition) return null;
-  if (!Array.isArray(expedition.squads) || expedition.squads.length === 0) {
+  if (!Array.isArray(expedition.squads)) {
+    const hasLegacy = (expedition.heroes?.length || 0) > 0 || (expedition.supportUnits?.length || 0) > 0;
+    if (!hasLegacy) {
+      expedition.squads = [];
+      expedition.activeSquadId = null;
+      return null;
+    }
     const sq = {
       id: makeId('sq'),
       name: expedition.heroes?.[0]?.name || 'Отряд',
@@ -52,6 +58,10 @@ export function getActiveSquad(expedition) {
     expedition.squads = [sq];
     expedition.activeSquadId = sq.id;
   }
+  if (expedition.squads.length === 0) {
+    expedition.activeSquadId = null;
+    return null;
+  }
   let active = expedition.squads.find((s) => s.id === expedition.activeSquadId);
   if (!active) {
     active = expedition.squads[0];
@@ -62,7 +72,16 @@ export function getActiveSquad(expedition) {
 
 export function syncActiveSquadMirror(expedition) {
   const sq = getActiveSquad(expedition);
-  if (!sq) return null;
+  if (!sq) {
+    if (expedition) {
+      expedition.heroes = [];
+      expedition.supportUnits = [];
+      expedition.movePoints = 0;
+      expedition.maxMovePoints = 0;
+      expedition.maxSupportUnits = MAX_EXPEDITION_UNITS;
+    }
+    return null;
+  }
   expedition.heroes = sq.heroes;
   expedition.supportUnits = sq.supportUnits;
   expedition.heroPos = { x: sq.x, y: sq.y };
@@ -70,6 +89,22 @@ export function syncActiveSquadMirror(expedition) {
   expedition.maxMovePoints = sq.maxMovePoints;
   expedition.maxSupportUnits = Math.max(sq.supportUnits.length, Math.max(0, MAX_EXPEDITION_UNITS - sq.heroes.length));
   return sq;
+}
+
+export function pruneEmptySquads(expedition) {
+  if (!expedition || !Array.isArray(expedition.squads)) return 0;
+  const before = expedition.squads.length;
+  expedition.squads = expedition.squads.filter(
+    (s) => s && ((s.heroes?.length || 0) > 0 || (s.supportUnits?.length || 0) > 0)
+  );
+  if (
+    expedition.activeSquadId &&
+    !expedition.squads.some((s) => s.id === expedition.activeSquadId)
+  ) {
+    expedition.activeSquadId = expedition.squads[0]?.id || null;
+  }
+  syncActiveSquadMirror(expedition);
+  return before - expedition.squads.length;
 }
 
 export function getSquadAt(expedition, x, y, ignoreSquadId = null) {
@@ -300,6 +335,14 @@ export function transferUnitBetweenSquads(expedition, sourceSquadId, targetSquad
     if (existing) {
       existing.count = Math.max(1, Number(existing.count || 1)) + Math.max(1, Number(sup.count || 1));
       existing.specRank = Math.max(existing.specRank || 0, sup.specRank || 0);
+      if (sup.fromReserve) existing.fromReserve = true;
+      if (sup.necroOwners && typeof sup.necroOwners === 'object') {
+        const merged = { ...(existing.necroOwners || {}) };
+        for (const [hid, cnt] of Object.entries(sup.necroOwners)) {
+          merged[hid] = (merged[hid] || 0) + Math.max(0, Number(cnt || 0));
+        }
+        existing.necroOwners = merged;
+      }
     } else {
       target.supportUnits.push(sup);
     }
@@ -399,6 +442,14 @@ export function mergeSquads(expedition, fromSquadId, intoSquadId) {
     if (cur) {
       cur.count += Math.max(1, Number(s.count || 1));
       cur.specRank = Math.max(cur.specRank || 0, s.specRank || 0);
+      if (s.fromReserve) cur.fromReserve = true;
+      if (s.necroOwners && typeof s.necroOwners === 'object') {
+        const merged = { ...(cur.necroOwners || {}) };
+        for (const [hid, cnt] of Object.entries(s.necroOwners)) {
+          merged[hid] = (merged[hid] || 0) + Math.max(0, Number(cnt || 0));
+        }
+        cur.necroOwners = merged;
+      }
     } else {
       mergedSupportMap.set(s.typeId, { ...s, count: Math.max(1, Number(s.count || 1)) });
     }
@@ -464,6 +515,14 @@ export function transferSquadExchangeSlot(expedition, leftSquadId, rightSquadId,
       if (src.unit.typeId === dst.unit.typeId) {
         dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
         dst.unit.specRank = Math.max(dst.unit.specRank || 0, src.unit.specRank || 0);
+        if (src.unit.fromReserve) dst.unit.fromReserve = true;
+        if (src.unit.necroOwners && typeof src.unit.necroOwners === 'object') {
+          const merged = { ...(dst.unit.necroOwners || {}) };
+          for (const [hid, cnt] of Object.entries(src.unit.necroOwners)) {
+            merged[hid] = (merged[hid] || 0) + Math.max(0, Number(cnt || 0));
+          }
+          dst.unit.necroOwners = merged;
+        }
         srcSq.supportUnits.splice(sIdx, 1);
       } else {
         const tmp = srcSq.supportUnits[sIdx];
@@ -522,6 +581,14 @@ export function transferSquadExchangeSlot(expedition, leftSquadId, rightSquadId,
     if (sIdx !== -1) srcSq.supportUnits.splice(sIdx, 1);
     dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
     dst.unit.specRank = Math.max(dst.unit.specRank || 0, src.unit.specRank || 0);
+    if (src.unit.fromReserve) dst.unit.fromReserve = true;
+    if (src.unit.necroOwners && typeof src.unit.necroOwners === 'object') {
+      const merged = { ...(dst.unit.necroOwners || {}) };
+      for (const [hid, cnt] of Object.entries(src.unit.necroOwners)) {
+        merged[hid] = (merged[hid] || 0) + Math.max(0, Number(cnt || 0));
+      }
+      dst.unit.necroOwners = merged;
+    }
     syncSquadSlotOrder(srcSq);
     syncSquadSlotOrder(dstSq);
     syncActiveSquadMirror(expedition);
@@ -786,6 +853,19 @@ export function getGarrisonedHeroes(expedition) {
     }
   }
   return list;
+}
+
+export function isExpeditionFailed(expedition) {
+  if (!expedition || expedition.hotseat || expedition.mode === 'hotseat_raid') return false;
+  const hasHero =
+    (expedition.squads || []).some(
+      (sq) => sq && (sq.owner || 'p1') === 'p1' && (sq.heroes || []).length > 0
+    ) ||
+    getGarrisonedHeroes(expedition).some(
+      ({ castle, hero }) => Boolean(hero) && castle?.captured && (!castle.owner || castle.owner === 'p1')
+    );
+  const hasCastle = getCapturedCastles(expedition).some((c) => !c.owner || c.owner === 'p1');
+  return !hasHero && !hasCastle;
 }
 
 export function getCapturedMines(expedition) {
@@ -1113,16 +1193,19 @@ export function resurrectHeroInCastle(expedition, castleObj, heroId) {
     hero.currentMp = Math.max(0, Math.round((stats.mp || 0) * 0.5));
   }
 
-  let placement = 'garrison';
-  const visitingSq = getSquadAt(expedition, castleObj.x, castleObj.y);
+  let placement = 'new_squad';
+  const sqAtCastle = getSquadAt(expedition, castleObj.x, castleObj.y);
+  const visitingSq = sqAtCastle && (!sqAtCastle.owner || sqAtCastle.owner === 'p1') ? sqAtCastle : null;
   if (visitingSq && (visitingSq.heroes?.length || 0) + (visitingSq.supportUnits?.length || 0) < MAX_EXPEDITION_UNITS) {
     visitingSq.heroes.push(hero);
     syncSquadSlotOrder(visitingSq);
+    expedition.activeSquadId = visitingSq.id;
     placement = 'squad';
-  } else if (!castleObj.garrisonHero) {
+  } else if (visitingSq && !castleObj.garrisonHero) {
     castleObj.garrisonHero = hero;
     placement = 'garrison';
   } else {
+    if (!Array.isArray(expedition.squads)) expedition.squads = [];
     const newSq = {
       id: makeId('sq'),
       name: hero.name,
@@ -1139,6 +1222,14 @@ export function resurrectHeroInCastle(expedition, castleObj, heroId) {
     expedition.squads.push(newSq);
     expedition.activeSquadId = newSq.id;
     placement = 'new_squad';
+  }
+
+  if (placement !== 'garrison' && castleObj.x != null && castleObj.y != null) {
+    expedition.selectedTile = { x: castleObj.x, y: castleObj.y };
+    if (expedition.camera) {
+      expedition.camera.x = castleObj.x;
+      expedition.camera.y = castleObj.y;
+    }
   }
 
   recalcCastleBonuses(expedition);

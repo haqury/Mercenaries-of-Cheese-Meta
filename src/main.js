@@ -60,11 +60,13 @@ import {
   hireCastleCreature,
   hireFromDwelling,
   hireSupportUnit,
+  isExpeditionFailed,
   mergeSquads,
   moveAllCreaturesBetweenSquads,
   moveItemToExtractSlot,
   moveItemToFieldLoot,
   moveSquadSlot,
+  pruneEmptySquads,
   recalcCastleBonuses,
   resurrectHeroInCastle,
   retrieveHeroFromCastle,
@@ -116,6 +118,7 @@ import {
   resolveSelectedServantStacks,
   setHeroVisualSlot,
   storeItemInBackpackOrChest,
+  syncExpeditionCreaturesToReserve,
   syncTavernSquadSlotOrder,
   unequipDollSlot,
   updateHeroPerkOption,
@@ -309,7 +312,7 @@ function finalizeBattleNow() {
       app.expedition.log.unshift('Отряд сбежал с поля боя. Все существа погибли, живых героев можно вернуть в лазарете замка.');
     }
     syncSquadSlotOrder(activeSqForLosses);
-    syncActiveSquadMirror(app.expedition);
+    pruneEmptySquads(app.expedition);
     if (summary.necromancyRaised?.count > 0) {
       const raisedList =
         Array.isArray(summary.necromancyRaised.entries) && summary.necromancyRaised.entries.length > 0
@@ -418,6 +421,16 @@ function finalizeBattleNow() {
   } else {
     sfx.defeat();
     if (isPvp || isRaidDuel) saveProgress();
+  }
+
+  if (activeSqForLosses && app.expedition) {
+    const failed = !summary.expeditionComplete && isExpeditionFailed(app.expedition);
+    summary.expeditionFailed = failed;
+    summary.stayOnMap = !failed;
+    if (failed) {
+      summary.title = 'Вылазка провалена: не осталось героев и замков';
+      sfx.defeat();
+    }
   }
 
   app.spellbookOpen = false;
@@ -2186,8 +2199,8 @@ const actions = {
     const sq = getActiveSquad(app.expedition);
     app.mapTravel = {
       active: false,
-      renderX: sq.x,
-      renderY: sq.y,
+      renderX: sq?.x ?? 0,
+      renderY: sq?.y ?? 0,
       hopLift: 0,
       facing: 1,
     };
@@ -2423,6 +2436,33 @@ const actions = {
         render();
         return;
       }
+      if (isExpeditionFailed(app.expedition)) {
+        const exp = app.expedition;
+        syncExpeditionCreaturesToReserve(app.save, exp);
+        saveSquadPositionsFromExpedition(exp);
+        saveProgress();
+        sfx.defeat();
+        app.summary = {
+          type: 'battle',
+          mode: 'map_enemy',
+          victory: false,
+          expeditionFailed: true,
+          stayOnMap: false,
+          title: 'Вылазка провалена: не осталось героев и замков',
+          rounds: exp.turn,
+          goldReward: 0,
+          rows: [],
+          droppedItems: [],
+        };
+        app.expedition = null;
+        app.battle = null;
+        app.lootModal = null;
+        app.castleModalId = null;
+        app.squadModalSquadId = null;
+        app.screen = 'SUMMARY';
+        render();
+        return;
+      }
       const rivalNote = aiRes.events.length > 0 ? ` Соперники: ${aiRes.events[0]}` : '';
       if (newWeek) {
         showToast(`Неделя ${date.week}, День ${date.day}: прирост в жилищах!${incText ? ` (${incText})` : ''}${rivalNote}`);
@@ -2628,8 +2668,17 @@ const actions = {
     const res = resurrectHeroInCastle(app.expedition, castleObj, heroId);
     if (res.ok) {
       sfx.buff();
+      if (castleObj.x != null && castleObj.y != null) {
+        app.mapTravel = {
+          active: false,
+          renderX: castleObj.x,
+          renderY: castleObj.y,
+          hopLift: 0,
+          facing: 1,
+        };
+      }
       const verb = res.status === 'fled' ? 'возвращён в строй' : 'воскрешён';
-      showToast(`${res.hero.name} ${verb} за ${res.cost} зол.`);
+      showToast(`${res.hero.name} ${verb} в замке «${castleObj.label}» за ${res.cost} зол.`);
     } else {
       showToast(res.reason);
     }
@@ -3326,6 +3375,7 @@ const actions = {
 
     const castlePostBonus = calcTavernCastlePostYield(app.save.heroes);
     if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
+    const creatureSync = syncExpeditionCreaturesToReserve(app.save, exp);
     for (const [typeId, count] of Object.entries(castlePostBonus.creatures)) {
       app.save.creatureReserve[typeId] = (app.save.creatureReserve[typeId] || 0) + count;
     }
@@ -3351,6 +3401,7 @@ const actions = {
       battlesWon: exp.battlesWon,
       castlesCaptured: exp.castlesCaptured,
       castlePostBonus,
+      creatureSync,
       returnedGarrisonNames,
       rows: [],
       droppedItems: [],
@@ -3373,6 +3424,7 @@ const actions = {
       onConfirm: () => {
         clearTimers();
         if (app.expedition) {
+          syncExpeditionCreaturesToReserve(app.save, app.expedition, { lossesOnly: true });
           saveSquadPositionsFromExpedition(app.expedition);
           saveProgress();
         }
@@ -3739,9 +3791,10 @@ const actions = {
     const canStayExpedition = Boolean(
       (sum.type === 'battle' || sum.mode === 'raid_duel') &&
         !sum.expeditionComplete &&
+        !sum.expeditionFailed &&
         !sum.hotseat &&
         app.expedition &&
-        (sum.victory || sum.fled || sum.stayOnMap)
+        sum.stayOnMap
     );
 
     if (canStayExpedition) {
@@ -3753,34 +3806,26 @@ const actions = {
       app.summary = null;
       app.screen = 'MAP';
 
+      pruneEmptySquads(app.expedition);
       const curSq = getActiveSquad(app.expedition);
-      if (curSq && (curSq.heroes?.length || 0) === 0 && (curSq.supportUnits?.length || 0) === 0) {
-        const otherSq = (app.expedition.squads || []).find(
-          (s) => s.id !== curSq.id && ((s.heroes?.length || 0) > 0 || (s.supportUnits?.length || 0) > 0)
-        );
-        if (otherSq) {
-          app.expedition.activeSquadId = otherSq.id;
-          app.expedition.selectedTile = { x: otherSq.x, y: otherSq.y };
+      if (curSq) {
+        app.expedition.selectedTile = { x: curSq.x, y: curSq.y };
+        if (app.expedition.camera) {
+          app.expedition.camera.x = curSq.x;
+          app.expedition.camera.y = curSq.y;
+        }
+        syncActiveSquadMirror(app.expedition);
+      } else {
+        const ownedCastles = getCapturedCastles(app.expedition);
+        if (ownedCastles[0]) {
+          app.expedition.selectedTile = { x: ownedCastles[0].x, y: ownedCastles[0].y };
           if (app.expedition.camera) {
-            app.expedition.camera.x = otherSq.x;
-            app.expedition.camera.y = otherSq.y;
+            app.expedition.camera.x = ownedCastles[0].x;
+            app.expedition.camera.y = ownedCastles[0].y;
           }
-          syncActiveSquadMirror(app.expedition);
-        } else {
-          const ownedCastles = getCapturedCastles(app.expedition);
-          if (ownedCastles[0]) {
-            curSq.x = ownedCastles[0].x;
-            curSq.y = ownedCastles[0].y;
-            app.expedition.selectedTile = { x: curSq.x, y: curSq.y };
-            if (app.expedition.camera) {
-              app.expedition.camera.x = curSq.x;
-              app.expedition.camera.y = curSq.y;
-            }
-            syncActiveSquadMirror(app.expedition);
-            app.castleModalId = ownedCastles[0].id;
-            app.castleViewTab = 'town';
-            app.castleSelectedBuilding = 'infirmary';
-          }
+          app.castleModalId = ownedCastles[0].id;
+          app.castleViewTab = 'town';
+          app.castleSelectedBuilding = 'infirmary';
         }
       }
 
@@ -3800,6 +3845,7 @@ const actions = {
       }
     } else {
       if (app.expedition) {
+        syncExpeditionCreaturesToReserve(app.save, app.expedition);
         saveSquadPositionsFromExpedition(app.expedition);
         saveProgress();
       }

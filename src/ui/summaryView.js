@@ -14,17 +14,20 @@ export function renderSummaryView(container, app, actions) {
   const isFled = Boolean(sum.fled);
   const canStayOnMap = Boolean(sum.stayOnMap);
 
+  const isFailed = Boolean(sum.expeditionFailed);
   const continueLabel = isExtraction || sum.expeditionComplete
     ? 'Вернуться в таверну'
     : isPvp
       ? 'Вернуться в таверну'
-      : sum.victory
-        ? routeToLootModal
-          ? `Распределить добычу (${pendingLoot})`
-          : 'Вернуться на карту'
-        : isFled || canStayOnMap
-          ? 'Вернуться на карту'
-          : 'В таверну (без добычи)';
+      : isFailed
+        ? 'В таверну (без добычи)'
+        : sum.victory
+          ? routeToLootModal
+            ? `Распределить добычу (${pendingLoot})`
+            : 'Вернуться на карту'
+          : isFled || canStayOnMap
+            ? 'Вернуться на карту'
+            : 'В таверну (без добычи)';
 
   const postBonus = sum.castlePostBonus;
   const postCreaturesText =
@@ -32,6 +35,20 @@ export function renderSummaryView(container, app, actions) {
       ? Object.entries(postBonus.creatures)
           .filter(([, count]) => count > 0)
           .map(([id, count]) => `${getCreatureTemplate(id)?.name || id} +${count}`)
+          .join(', ')
+      : '';
+  const syncGainedText =
+    sum.creatureSync?.gained
+      ? Object.entries(sum.creatureSync.gained)
+          .filter(([, count]) => count > 0)
+          .map(([id, count]) => `${getCreatureTemplate(id)?.name || id} +${count}`)
+          .join(', ')
+      : '';
+  const syncLostText =
+    sum.creatureSync?.lost
+      ? Object.entries(sum.creatureSync.lost)
+          .filter(([, count]) => count > 0)
+          .map(([id, count]) => `${getCreatureTemplate(id)?.name || id} −${count}`)
           .join(', ')
       : '';
 
@@ -42,32 +59,49 @@ export function renderSummaryView(container, app, actions) {
       ? sum.winnerTeam === 'ally'
         ? 'ПОБЕДА ИГРОКА 1'
         : 'ПОБЕДА ИГРОКА 2'
-      : isFled
-        ? 'ПОБЕГ'
-        : sum.victory
-          ? 'ПОБЕДА'
-          : 'ПОРАЖЕНИЕ';
+      : isFailed
+        ? 'ВЫЛАЗКА ПРОВАЛЕНА'
+        : isFled
+          ? 'ПОБЕГ'
+          : sum.victory
+            ? 'ПОБЕДА'
+            : 'ПОРАЖЕНИЕ';
 
   container.innerHTML = `
     <div class="summary-screen">
       <div class="summary-card">
         <div class="summary-header">
           <div>
-            <h2 class="summary-title ${sum.victory || isHotseat ? 'gold' : 'crimson'}">${esc(sum.title)}</h2>
+            <h2 class="summary-title ${!isFailed && (sum.victory || isHotseat) ? 'gold' : 'crimson'}">${esc(sum.title)}</h2>
             <div class="muted tabular" style="margin-top:4px;font-size:13px;">
               ${
                 isExtraction
                   ? `Снаряжения при героях: ${sum.extractedItems?.length || 0} · Мета-золото: +${sum.goldReward || 0} · Боёв: ${sum.battlesWon || 0} · Замков: ${sum.castlesCaptured || 0}`
                   : isHotseat
                     ? `Раундов: ${sum.rounds} · Режим «Горячий стул» (без изменения сохранений)`
-                    : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
+                    : isFailed
+                      ? `Раундов: ${sum.rounds} · Не осталось героев и захваченных замков`
+                      : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
               }
             </div>
           </div>
-          <div class="mono" style="font-size:13px;color:${sum.victory || isHotseat ? '#77d497' : '#ef8a84'};font-weight:700;">
+          <div class="mono" style="font-size:13px;color:${!isFailed && (sum.victory || isHotseat) ? '#77d497' : '#ef8a84'};font-weight:700;">
             ${statusBadge}
           </div>
         </div>
+
+        ${
+          isFailed
+            ? `
+              <div class="action-card" style="background:rgba(207,86,79,0.14);border-color:rgba(207,86,79,0.55);">
+                <div class="crimson" style="font-weight:700;">Вылазка провалена</div>
+                <div class="soft" style="font-size:12.5px;">
+                  Не осталось ни одного героя и ни одного захваченного замка — продолжать вылазку невозможно.
+                </div>
+              </div>
+            `
+            : ''
+        }
 
         ${
           sum.rows && sum.rows.length > 0
@@ -209,6 +243,20 @@ export function renderSummaryView(container, app, actions) {
                       <div class="sapphire" style="font-weight:700;">Возвращены из гарнизонов</div>
                       <div class="soft" style="font-size:12.5px;">
                         ${esc(sum.returnedGarrisonNames.join(', '))} — опыт, уровни, перки и экипировка сохранены.
+                      </div>
+                    </div>
+                  `
+                  : ''
+              }
+              ${
+                syncGainedText || syncLostText
+                  ? `
+                    <div class="action-card">
+                      <div class="gold" style="font-weight:700;">Существа в таверне</div>
+                      <div class="soft tabular" style="font-size:12.5px;">
+                        ${syncGainedText ? `Пополнено из отрядов: <strong class="emerald">${esc(syncGainedText)}</strong>` : ''}
+                        ${syncGainedText && syncLostText ? ' · ' : ''}
+                        ${syncLostText ? `Погибли в вылазке: <strong class="crimson">${esc(syncLostText)}</strong>` : ''}
                       </div>
                     </div>
                   `

@@ -52,6 +52,7 @@ import {
   getRangedModeBase,
   getSpellMpCost,
   getSpellTierName,
+  getHeroSpecBonus,
   getSquadBestCreatureSpec,
   getSquadGlobalBonuses,
   normalizeHeroPerks,
@@ -232,12 +233,62 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   const unitHp = Math.round(tpl.hp * specMult);
   const maxHp = unitHp * count;
   const typeMeta = getCreatureTypeMeta(tpl);
+
+  // Доли владения существом для распределения боевого опыта (некромантия и специализация)
+  let ownerShares = null;
+  let necroOwnersCopy = null;
+  if (team === 'ally' && Array.isArray(squadHeroes) && squadHeroes.length > 0) {
+    const shares = {};
+    let necroSum = 0;
+    if (sup.necroOwners && typeof sup.necroOwners === 'object') {
+      necroOwnersCopy = {};
+      for (const [hid, rawW] of Object.entries(sup.necroOwners)) {
+        const w = Math.max(0, Number(rawW || 0));
+        if (w > 0) {
+          necroOwnersCopy[hid] = w;
+          shares[hid] = (shares[hid] || 0) + w;
+          necroSum += w;
+        }
+      }
+    }
+    const specEntries = [];
+    let specRankSum = 0;
+    for (const h of squadHeroes) {
+      const hid = h?.sourceHeroId || h?.id || null;
+      if (!hid) continue;
+      const bonus = getHeroSpecBonus(h, sup.typeId);
+      if (bonus.rank > 0) {
+        specEntries.push({ hid, rank: bonus.rank });
+        specRankSum += bonus.rank;
+      }
+    }
+    const includeSpec = specEntries.length > 0 && (Boolean(sup.fromReserve) || specRank > 0 || necroSum === 0);
+    if (includeSpec && specRankSum > 0) {
+      if (necroSum > 0) {
+        const specWeightTotal = Math.max(0, count - necroSum);
+        if (specWeightTotal > 0) {
+          for (const se of specEntries) {
+            shares[se.hid] = (shares[se.hid] || 0) + (se.rank / specRankSum) * specWeightTotal;
+          }
+        }
+      } else {
+        for (const se of specEntries) {
+          shares[se.hid] = (shares[se.hid] || 0) + se.rank;
+        }
+      }
+    }
+    if (Object.keys(shares).length > 0) ownerShares = shares;
+  }
+
   return {
     id: makeId('u'),
     sourceHeroId: null,
     sourceSupportId: sup.id || null,
     supportTypeId: tpl.id,
     enemyTypeId: tpl.enemyTypeId || null,
+    fromReserve: Boolean(sup.fromReserve),
+    necroOwners: necroOwnersCopy,
+    ownerShares,
     specRank,
     specStatPct,
     specHeroName: bestSpec.heroName || '',
@@ -951,6 +1002,83 @@ function addXpRecord(battle, heroId, field, amount) {
   rec.totalXp += amount;
 }
 
+function getSupportOwnerShareEntries(unit, battle) {
+  if (!unit || unit.team !== 'ally' || unit.unitKind !== 'support') return [];
+  let rawEntries = [];
+  if (unit.isSummoned) {
+    if (unit.summonerShares && typeof unit.summonerShares === 'object') {
+      rawEntries = Object.entries(unit.summonerShares);
+    } else {
+      const fallbackHeroId =
+        unit.summonerSourceHeroId || getUnitById(battle, unit.summonerId)?.sourceHeroId || null;
+      if (fallbackHeroId) rawEntries = [[fallbackHeroId, 1]];
+    }
+  } else if (unit.ownerShares && typeof unit.ownerShares === 'object') {
+    rawEntries = Object.entries(unit.ownerShares);
+  }
+  return rawEntries
+    .map(([hid, w]) => [hid, Number(w || 0)])
+    .filter(([hid, w]) => hid && battle.contributions?.[hid] && w > 0);
+}
+
+function creditSupportOwnersXp(battle, supportUnit, totalXp, opts = {}) {
+  const xp = Math.max(0, Math.round(Number(totalXp || 0)));
+  if (!battle || !supportUnit || xp <= 0) return 0;
+  const entries = getSupportOwnerShareEntries(supportUnit, battle);
+  if (entries.length === 0) return 0;
+  const weightSum = entries.reduce((acc, [, w]) => acc + w, 0);
+  if (weightSum <= 0) return 0;
+
+  let topHeroId = entries[0][0];
+  let topWeight = entries[0][1];
+  for (const [hid, w] of entries) {
+    if (w > topWeight) {
+      topWeight = w;
+      topHeroId = hid;
+    }
+  }
+
+  const isIncoming = Boolean(opts.isIncoming);
+  const rawDmg = Math.max(0, Math.round(Number(isIncoming ? opts.absorbed || 0 : opts.damageDealt || 0)));
+  let remainingXp = xp;
+  let remainingDmg = rawDmg;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const [hid, w] = entries[i];
+    const isLast = i === entries.length - 1;
+    const ratio = w / weightSum;
+    const shareXp = isLast ? remainingXp : Math.min(remainingXp, Math.round(xp * ratio));
+    remainingXp = Math.max(0, remainingXp - shareXp);
+    const shareDmg = isLast ? remainingDmg : Math.min(remainingDmg, Math.round(rawDmg * ratio));
+    remainingDmg = Math.max(0, remainingDmg - shareDmg);
+
+    const rec = battle.contributions[hid];
+    if (rec) {
+      if (isIncoming) {
+        rec.damageAbsorbed += shareDmg;
+      } else {
+        rec.damageDealt += shareDmg;
+        if (opts.isMagic) rec.magicContrib += shareDmg;
+        if (opts.isKill && hid === topHeroId) rec.kills += 1;
+      }
+      rec.totalXp += shareXp;
+    }
+    if (shareXp > 0) {
+      const heroUnit = battle.units.find(
+        (u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === hid
+      );
+      battle.events.push({
+        type: 'xp_gain',
+        unitId: heroUnit ? heroUnit.id : supportUnit.id,
+        to: heroUnit ? { q: heroUnit.q, r: heroUnit.r } : { q: supportUnit.q, r: supportUnit.r },
+        text: `+${shareXp} XP`,
+        color: '#8ad0ff',
+      });
+    }
+  }
+  return xp;
+}
+
 export function getUnitAuraUpkeep(unit) {
   if (!unit) return 0;
   return getHeroActiveAuras(unit).reduce((sum, aura) => sum + getAuraUpkeepMp(aura), 0);
@@ -1139,6 +1267,24 @@ function applyAuraTicksOnTurnStart(battle, unit) {
             text: `-${dmg}`,
             color: elColor,
           });
+          if (!isSelf && source.team !== unit.team && dmg > 0) {
+            if (unit.team === 'ally' && unit.unitKind === 'hero' && unit.sourceHeroId) {
+              const takenXp = xpFromDamageAbsorbed(dmg);
+              const uRec = battle.contributions[unit.sourceHeroId];
+              if (uRec && takenXp > 0) uRec.totalXp += takenXp;
+              if (takenXp > 0) {
+                battle.events.push({
+                  type: 'xp_gain',
+                  unitId: unit.id,
+                  to: { q: unit.q, r: unit.r },
+                  text: `+${takenXp} XP`,
+                  color: '#8ad0ff',
+                });
+              }
+            } else if (unit.team === 'ally' && unit.unitKind === 'support') {
+              creditSupportOwnersXp(battle, unit, xpFromDamageAbsorbed(dmg), { isIncoming: true, absorbed: 0 });
+            }
+          }
           battle.log.unshift(
             `${elName} (${source.name}): ${dmg} урона по ${unit.name}${elMeta ? ` (${elMeta.name}${resistPct ? `, сопр. ${resistPct}%` : ''})` : ''}.`
           );
@@ -1700,63 +1846,36 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     });
 
     shareBuffXpBack(battle, attacker, dmgXp);
-  } else if (attacker.team === 'ally' && attacker.isSummoned && final > 0 && target.team !== attacker.team) {
-    const rawShares =
-      attacker.summonerShares && typeof attacker.summonerShares === 'object'
-        ? attacker.summonerShares
-        : attacker.summonerSourceHeroId
-          ? { [attacker.summonerSourceHeroId]: 1 }
-          : null;
-    const entries = rawShares
-      ? Object.entries(rawShares).filter(([hid, w]) => hid && Number(w) > 0 && battle.contributions?.[hid])
-      : [];
-    const totalWeight = entries.reduce((sum, [, w]) => sum + Number(w), 0);
-    if (entries.length > 0 && totalWeight > 0) {
-      const dmgXp = xpFromDamageDealt(final);
-      let xpLeft = dmgXp;
-      let dmgLeft = final;
-      let topHeroId = entries[0][0];
-      let topWeight = Number(entries[0][1]);
-      for (const [hid, w] of entries) {
-        if (Number(w) > topWeight) {
-          topWeight = Number(w);
-          topHeroId = hid;
-        }
-      }
-      entries.forEach(([hid, w], idx) => {
-        const isLast = idx === entries.length - 1;
-        const ratio = Number(w) / totalWeight;
-        const shareXp = isLast ? Math.max(0, xpLeft) : Math.round(dmgXp * ratio);
-        const shareDmg = isLast ? Math.max(0, dmgLeft) : Math.round(final * ratio);
-        xpLeft -= shareXp;
-        dmgLeft -= shareDmg;
-        const rec = battle.contributions[hid];
-        if (rec) {
-          rec.damageDealt += shareDmg;
-          rec.magicContrib += shareDmg;
-          rec.totalXp += shareXp;
-          if (!target.alive && hid === topHeroId) rec.kills += 1;
-        }
-        const summonerUnit = battle.units.find((u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === hid);
-        if (shareXp > 0 && summonerUnit) {
-          battle.events.push({
-            type: 'xp_gain',
-            unitId: summonerUnit.id,
-            to: { q: summonerUnit.q, r: summonerUnit.r },
-            text: `+${shareXp} XP`,
-            color: '#8ad0ff',
-          });
-        }
-      });
-    }
+  } else if (attacker.team === 'ally' && attacker.unitKind === 'support' && final > 0 && target.team !== attacker.team) {
+    creditSupportOwnersXp(battle, attacker, xpFromDamageDealt(final), {
+      damageDealt: final,
+      isMagic: Boolean(attacker.isSummoned || opts.useMagic),
+      isKill: !target.alive,
+    });
   }
 
-  if (target.team === 'ally' && target.unitKind === 'hero' && target.sourceHeroId && absorbed > 0) {
+  const incomingTotal = Math.max(0, absorbed + final);
+  if (target.team === 'ally' && target.unitKind === 'hero' && target.sourceHeroId && incomingTotal > 0) {
     const rec = battle.contributions[target.sourceHeroId];
+    const takenXp = xpFromDamageAbsorbed(incomingTotal);
     if (rec) {
       rec.damageAbsorbed += absorbed;
-      rec.totalXp += xpFromDamageAbsorbed(absorbed);
+      rec.totalXp += takenXp;
     }
+    if (takenXp > 0) {
+      battle.events.push({
+        type: 'xp_gain',
+        unitId: target.id,
+        to: { q: target.q, r: target.r },
+        text: `+${takenXp} XP`,
+        color: '#8ad0ff',
+      });
+    }
+  } else if (target.team === 'ally' && target.unitKind === 'support' && incomingTotal > 0 && target.team !== attacker.team) {
+    creditSupportOwnersXp(battle, target, xpFromDamageAbsorbed(incomingTotal), {
+      isIncoming: true,
+      absorbed,
+    });
   }
 
   // Ближние навыки: накладывает ВСЕ открытые дебафы из meleeSkills (или старый meleeDebuff)
@@ -2251,6 +2370,24 @@ function applyElementalSpellEffect(battle, caster, target, mult, spell, label = 
     });
     shareBuffXpBack(battle, caster, dmgXp);
   }
+  if (final > 0 && target.team !== caster.team) {
+    if (target.team === 'ally' && target.unitKind === 'hero' && target.sourceHeroId) {
+      const takenXp = xpFromDamageAbsorbed(final);
+      const tRec = battle.contributions[target.sourceHeroId];
+      if (tRec && takenXp > 0) tRec.totalXp += takenXp;
+      if (takenXp > 0) {
+        battle.events.push({
+          type: 'xp_gain',
+          unitId: target.id,
+          to: { q: target.q, r: target.r },
+          text: `+${takenXp} XP`,
+          color: '#8ad0ff',
+        });
+      }
+    } else if (target.team === 'ally' && target.unitKind === 'support') {
+      creditSupportOwnersXp(battle, target, xpFromDamageAbsorbed(final), { isIncoming: true, absorbed: 0 });
+    }
+  }
   battle.log.unshift(`${label}: ${target.name} получает ${final} урона (${elMeta.name}${resistPct !== 0 ? `, сопр. ${resistPct}%` : ''}).`);
   return outcome;
 }
@@ -2322,18 +2459,6 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
         shares[unit.sourceHeroId] = (shares[unit.sourceHeroId] || 0) + count;
         occ.summonerShares = shares;
         if (!occ.summonerSourceHeroId) occ.summonerSourceHeroId = unit.sourceHeroId;
-
-        const baseXp = xpFromBuffCast() + (tpl.tier || 1) * 3 + rank * 2;
-        addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
-        const rec = battle.contributions[unit.sourceHeroId];
-        if (rec) rec.magicContrib += baseXp;
-        battle.events.push({
-          type: 'xp_gain',
-          unitId: unit.id,
-          to: { q: unit.q, r: unit.r },
-          text: `+${baseXp} XP`,
-          color: '#f7cf66',
-        });
       }
       battle.events.push({
         type: 'summon',
@@ -2358,19 +2483,6 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
       battle.units.push(summoned);
       rebuildTurnQueue(battle);
 
-      if (unit.team === 'ally' && unit.sourceHeroId) {
-        const baseXp = xpFromBuffCast() + (tpl.tier || 1) * 3 + rank * 2;
-        addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
-        const rec = battle.contributions[unit.sourceHeroId];
-        if (rec) rec.magicContrib += baseXp;
-        battle.events.push({
-          type: 'xp_gain',
-          unitId: unit.id,
-          to: { q: unit.q, r: unit.r },
-          text: `+${baseXp} XP`,
-          color: '#f7cf66',
-        });
-      }
       battle.events.push({
         type: 'summon',
         casterId: unit.id,
@@ -3293,14 +3405,26 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
           const tpl = getCreatureTemplate(alloc.unitTypeId);
           const unitName = tpl?.name || alloc.unitTypeId;
           const existing = targetSupports.find((s) => s && s.typeId === alloc.unitTypeId);
+          const ownerIds = Array.isArray(alloc.ownerHeroIds) ? alloc.ownerHeroIds.filter(Boolean) : [];
+          const perOwnerAdd = ownerIds.length > 0 ? raisedCount / ownerIds.length : 0;
           if (existing) {
             existing.count = Math.max(1, Math.floor(Number(existing.count || 0))) + raisedCount;
+            if (ownerIds.length > 0) {
+              const mergedOwners = { ...(existing.necroOwners || {}) };
+              for (const hid of ownerIds) mergedOwners[hid] = (mergedOwners[hid] || 0) + perOwnerAdd;
+              existing.necroOwners = mergedOwners;
+            }
           } else {
+            const necroOwners = ownerIds.length > 0 ? {} : null;
+            if (necroOwners) {
+              for (const hid of ownerIds) necroOwners[hid] = perOwnerAdd;
+            }
             targetSupports.push({
               id: makeId('sup'),
               typeId: alloc.unitTypeId,
               name: unitName,
               count: raisedCount,
+              necroOwners,
             });
           }
           entries.push({

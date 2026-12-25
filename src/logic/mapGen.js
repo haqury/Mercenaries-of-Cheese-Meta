@@ -449,6 +449,11 @@ export function createExpedition(
       fromReserve: true,
     }));
 
+  const startingSupportCounts = {};
+  for (const sup of clonedSupport) {
+    startingSupportCounts[sup.typeId] = (startingSupportCounts[sup.typeId] || 0) + sup.count;
+  }
+
   const powerInfo = calcSquadPower(clonedHeroes, clonedSupport);
   const avgLevel = Math.max(
     1,
@@ -1309,6 +1314,7 @@ export function createExpedition(
     roadPaths,
     squads,
     activeSquadId: primarySquadId,
+    startingSupportCounts,
     // Синхронизируемые зеркала активного отряда для обратной совместимости
     heroes: primarySquad.heroes,
     supportUnits: primarySquad.supportUnits,

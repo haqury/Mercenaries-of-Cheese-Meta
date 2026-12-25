@@ -1801,11 +1801,22 @@ function renderChestModalHtml(exp, activeSquad, app) {
 
 export function renderMapView(container, app, actions) {
   const exp = app.expedition;
-  const activeSquad = getActiveSquad(exp);
-  const date = getCalendarDate(exp.turn);
-  const currentTile = exp.tiles[activeSquad.y][activeSquad.x];
-  const currentObj = currentTile.object;
   const capturedCastles = getCapturedCastles(exp);
+  const rawActiveSquad = getActiveSquad(exp);
+  const activeSquad = rawActiveSquad || {
+    id: null,
+    name: 'Нет отряда',
+    x: capturedCastles[0]?.x ?? exp.heroPos?.x ?? 0,
+    y: capturedCastles[0]?.y ?? exp.heroPos?.y ?? 0,
+    movePoints: 0,
+    maxMovePoints: 0,
+    heroes: [],
+    supportUnits: [],
+    queuedPath: null,
+  };
+  const date = getCalendarDate(exp.turn);
+  const currentTile = exp.tiles[activeSquad.y]?.[activeSquad.x] || null;
+  const currentObj = currentTile?.object || null;
   const capturedMines = getCapturedMines(exp);
   const garrisonedList = getGarrisonedHeroes(exp);
   const maxSupport = Math.max(activeSquad.supportUnits.length, Math.max(0, MAX_EXPEDITION_UNITS - activeSquad.heroes.length));
@@ -2130,8 +2141,9 @@ export function renderMapView(container, app, actions) {
             <button
               type="button"
               class="homm3-qbtn"
-              data-open-squad-menu="${esc(activeSquad.id)}"
-              title="Открыть меню отряда и героев"
+              data-open-squad-menu="${activeSquad.id ? esc(activeSquad.id) : ''}"
+              ${activeSquad.id ? '' : 'disabled'}
+              title="${activeSquad.id ? 'Открыть меню отряда и героев' : 'Нет активного отряда — воскресите героя в лазарете замка'}"
             >
               <svg viewBox="0 0 18 18" width="15" height="15" aria-hidden="true"><path d="M9 2l6 2.5v4.8c0 3.6-2.6 5.9-6 7.2-3.4-1.3-6-3.6-6-7.2V4.5L9 2z" fill="currentColor"/></svg>
               <span>Отряд</span>
@@ -2377,7 +2389,9 @@ export function renderMapView(container, app, actions) {
   container.querySelector('[data-action="continue-path"]')?.addEventListener('click', () => actions.continueQueuedPath());
   container.querySelector('[data-action="abort-expedition"]')?.addEventListener('click', () => actions.abortExpedition());
   container.querySelector('[data-action="extract-portal"]')?.addEventListener('click', () => actions.extractViaPortal());
-  container.querySelector('[data-action="open-active-squad-menu"]')?.addEventListener('click', () => actions.openSquadMenu(activeSquad.id));
+  container.querySelector('[data-action="open-active-squad-menu"]')?.addEventListener('click', () => {
+    if (activeSquad.id) actions.openSquadMenu(activeSquad.id);
+  });
   container.querySelectorAll('[data-action="center-camera"]').forEach((btn) => {
     btn.addEventListener('click', () => actions.centerCameraOnSquad());
   });

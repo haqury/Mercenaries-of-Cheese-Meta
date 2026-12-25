@@ -2131,15 +2131,23 @@ export function getSquadBestCreatureSpec(heroes, unitTypeId) {
 export function resolveSquadNecromancyAllocations(heroes) {
   // Внутри одного ранга некромантия не стакается: берётся максимальный уровень среди героев отряда.
   const maxById = new Map();
+  const ownersById = new Map();
   for (const h of heroes || []) {
     const gs = h?.perks?.globalSkills || {};
+    const hid = h?.id || h?.sourceHeroId || null;
     for (const id of NECROMANCY_SKILL_IDS) {
       const lv = Math.max(0, Math.floor(Number(gs[id] || 0)));
       if (lv > 0) {
         const per = GLOBAL_SKILL_CATALOG[id]?.perRank || 1;
         const pct = lv * per;
-        if (pct > (maxById.get(id) || 0)) {
+        const curMax = maxById.get(id) || 0;
+        if (pct > curMax) {
           maxById.set(id, pct);
+          ownersById.set(id, hid ? [hid] : []);
+        } else if (pct === curMax && hid) {
+          const list = ownersById.get(id) || [];
+          if (!list.includes(hid)) list.push(hid);
+          ownersById.set(id, list);
         }
       }
     }
@@ -2165,6 +2173,7 @@ export function resolveSquadNecromancyAllocations(heroes) {
       unitTypeId: meta?.raiseUnitId || 'ud_skeleton',
       pct,
       rawPct,
+      ownerHeroIds: ownersById.get(id) || [],
     });
   }
   return { totalPct, rawTotalPct, capped: rawTotalPct > 100, allocations };
