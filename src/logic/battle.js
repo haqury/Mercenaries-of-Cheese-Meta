@@ -1700,6 +1700,55 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     });
 
     shareBuffXpBack(battle, attacker, dmgXp);
+  } else if (attacker.team === 'ally' && attacker.isSummoned && final > 0 && target.team !== attacker.team) {
+    const rawShares =
+      attacker.summonerShares && typeof attacker.summonerShares === 'object'
+        ? attacker.summonerShares
+        : attacker.summonerSourceHeroId
+          ? { [attacker.summonerSourceHeroId]: 1 }
+          : null;
+    const entries = rawShares
+      ? Object.entries(rawShares).filter(([hid, w]) => hid && Number(w) > 0 && battle.contributions?.[hid])
+      : [];
+    const totalWeight = entries.reduce((sum, [, w]) => sum + Number(w), 0);
+    if (entries.length > 0 && totalWeight > 0) {
+      const dmgXp = xpFromDamageDealt(final);
+      let xpLeft = dmgXp;
+      let dmgLeft = final;
+      let topHeroId = entries[0][0];
+      let topWeight = Number(entries[0][1]);
+      for (const [hid, w] of entries) {
+        if (Number(w) > topWeight) {
+          topWeight = Number(w);
+          topHeroId = hid;
+        }
+      }
+      entries.forEach(([hid, w], idx) => {
+        const isLast = idx === entries.length - 1;
+        const ratio = Number(w) / totalWeight;
+        const shareXp = isLast ? Math.max(0, xpLeft) : Math.round(dmgXp * ratio);
+        const shareDmg = isLast ? Math.max(0, dmgLeft) : Math.round(final * ratio);
+        xpLeft -= shareXp;
+        dmgLeft -= shareDmg;
+        const rec = battle.contributions[hid];
+        if (rec) {
+          rec.damageDealt += shareDmg;
+          rec.magicContrib += shareDmg;
+          rec.totalXp += shareXp;
+          if (!target.alive && hid === topHeroId) rec.kills += 1;
+        }
+        const summonerUnit = battle.units.find((u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === hid);
+        if (shareXp > 0 && summonerUnit) {
+          battle.events.push({
+            type: 'xp_gain',
+            unitId: summonerUnit.id,
+            to: { q: summonerUnit.q, r: summonerUnit.r },
+            text: `+${shareXp} XP`,
+            color: '#8ad0ff',
+          });
+        }
+      });
+    }
   }
 
   if (target.team === 'ally' && target.unitKind === 'hero' && target.sourceHeroId && absorbed > 0) {
@@ -2245,12 +2294,35 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
     if (canMerge) {
       const unitHp = Math.max(1, occ.unitHp || tpl.hp || 1);
       const addedHp = count * unitHp;
-      const nextAlive = getAliveStackCount(occ) + count;
-      occ.stackCount = (occ.stackCount || getAliveStackCount(occ)) + count;
+      const prevAlive = getAliveStackCount(occ);
+      const nextAlive = prevAlive + count;
+      occ.stackCount = (occ.stackCount || prevAlive) + count;
       occ.initialStackCount = Math.max(occ.initialStackCount || 0, occ.stackCount);
       occ.maxHp += addedHp;
       occ.hp += addedHp;
+
       if (unit.team === 'ally' && unit.sourceHeroId) {
+        const shares = {};
+        const prevShares = occ.summonerShares && typeof occ.summonerShares === 'object' ? occ.summonerShares : null;
+        if (prevShares) {
+          const prevSum = Object.values(prevShares).reduce((acc, v) => acc + Math.max(0, Number(v || 0)), 0);
+          if (prevSum > 0 && prevAlive > 0) {
+            for (const [hid, v] of Object.entries(prevShares)) {
+              const nv = (Math.max(0, Number(v || 0)) / prevSum) * prevAlive;
+              if (nv > 0) shares[hid] = nv;
+            }
+          }
+        } else {
+          const fallbackHeroId =
+            occ.summonerSourceHeroId || getUnitById(battle, occ.summonerId)?.sourceHeroId || null;
+          if (fallbackHeroId && prevAlive > 0) {
+            shares[fallbackHeroId] = prevAlive;
+          }
+        }
+        shares[unit.sourceHeroId] = (shares[unit.sourceHeroId] || 0) + count;
+        occ.summonerShares = shares;
+        if (!occ.summonerSourceHeroId) occ.summonerSourceHeroId = unit.sourceHeroId;
+
         const baseXp = xpFromBuffCast() + (tpl.tier || 1) * 3 + rank * 2;
         addXpRecord(battle, unit.sourceHeroId, 'buffBaseXp', baseXp);
         const rec = battle.contributions[unit.sourceHeroId];
@@ -2278,6 +2350,10 @@ export function performMagicCastAtHex(battle, q, r, forcedSpellId = null) {
       if (!summoned) return false;
       summoned.isSummoned = true;
       summoned.summonerId = unit.id;
+      if (unit.team === 'ally' && unit.sourceHeroId) {
+        summoned.summonerSourceHeroId = unit.sourceHeroId;
+        summoned.summonerShares = { [unit.sourceHeroId]: count };
+      }
       summoned.actedThisRound = false;
       battle.units.push(summoned);
       rebuildTurnQueue(battle);
