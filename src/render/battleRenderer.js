@@ -1518,7 +1518,8 @@ export function renderBattleCanvas(
     }
     return getUnitCenterPixel(u, vis.q ?? u.q, vis.r ?? u.r, m);
   };
-  const unitEntries = aliveUnits.map((u) => {
+  const renderUnits = battle.units.filter((u) => u.alive || getUnitVisual(animator, u).isDying);
+  const unitEntries = renderUnits.map((u) => {
     const vis = getUnitVisual(animator, u);
     const { x, y } = resolveVisPixel(vis, u);
     const footY = y + m.radius * 0.26;
@@ -1536,7 +1537,7 @@ export function renderBattleCanvas(
     return { unit: u, vis, x, footY, facing, drawSize };
   });
 
-  // ---------------- ПРОХОД 2: Препятствия, статичные цельные спрайты и снаряды/лучи ----------------
+  // ---------------- ПРОХОД 2: Препятствия, спрайты (включая анимации и затухание смерти) и снаряды/лучи ----------------
   const depthItems = [
     ...obstacles.map((o) => {
       const p = hexToPixel(o.q, o.r, m);
@@ -1555,6 +1556,11 @@ export function renderBattleCanvas(
           facing: e.facing,
           drawSize: e.drawSize,
           hitFlash: e.vis.hitFlash || 0,
+          animState: e.vis.animState || 'idle',
+          animTime: e.vis.animTime || 0,
+          animFps: e.vis.animFps,
+          recoilX: e.vis.recoilX || 0,
+          alpha: e.vis.alpha ?? 1,
         });
       },
     })),

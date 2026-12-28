@@ -1789,6 +1789,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     attackerId: attacker.id,
     targetId: target.id,
     targetDead: !target.alive,
+    isRetaliation: Boolean(opts.isRetaliation),
     isSkill: mult > 1.05 || Boolean(opts.useMagic),
     slashStyle,
     weaponType: effectiveWeapon,
@@ -1814,6 +1815,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
         type: 'heal',
         casterId: attacker.id,
         targetId: attacker.id,
+        isPassive: true,
         from: { q: target.q, r: target.r },
         to: { q: attacker.q, r: attacker.r },
         text: `+${actualLifesteal}`,
@@ -1899,6 +1901,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
       }
       battle.events.push({
         type: 'debuff',
+        isPassive: true,
         from: { q: attacker.q, r: attacker.r },
         to: { q: target.q, r: target.r },
         text: spec.label,
@@ -2344,6 +2347,8 @@ function applyElementalSpellEffect(battle, caster, target, mult, spell, label = 
     attackerId: caster.id,
     targetId: target.id,
     targetDead: !target.alive,
+    arrow: false,
+    isCast: true,
     from: { q: caster.q, r: caster.r },
     to: { q: target.q, r: target.r },
     text: `-${final}`,
@@ -2604,6 +2609,8 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     battle.events.push({
       type: 'projectile',
       casterId: unit.id,
+      arrow: false,
+      isCast: true,
       weaponType: unit.mainHand?.weaponType || null,
       from: { q: unit.q, r: unit.r },
       to: { q: target.q, r: target.r },
@@ -2614,6 +2621,8 @@ export function performMagicCast(battle, targetId, forcedSpellId = null) {
     battle.events.push({
       type: 'projectile',
       casterId: unit.id,
+      arrow: false,
+      isCast: true,
       weaponType: unit.mainHand?.weaponType || null,
       from: { q: unit.q, r: unit.r },
       to: { q: target.q, r: target.r },

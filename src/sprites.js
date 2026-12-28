@@ -10,6 +10,18 @@ import {
   bakeProceduralUnitSprite,
   hasProceduralUnitBaker,
 } from './unitProceduralSprites.js';
+import {
+  drawSpriteSheetFrame,
+  getReadySpriteSheetForUnit,
+  getSpriteSheetFrame,
+  isAnySpriteSheetLoading,
+  onSpriteSheetLoad,
+  preloadSpriteSheets,
+} from './spriteSheet.js';
+
+onSpriteSheetLoad(() => {
+  flushPendingPortraits('*');
+});
 
 export const UNIT_SPRITE_W = 128;
 export const UNIT_SPRITE_H = 160;
@@ -2994,6 +3006,7 @@ export function preloadExternalSprites() {
   for (const key of Object.keys(SPRITE_PATHS)) {
     ensureExternalSprite(key);
   }
+  preloadSpriteSheets();
 }
 
 export function resolveHeroWeaponSpriteKey(unit) {
@@ -3227,7 +3240,29 @@ export function drawUnitShadow(ctx, unit, footX, footY, drawSize, opts = {}) {
  * Отрисовывает юнита как один цельный статичный 2D-спрайт, выровненный
  * нижней точкой опоры строго на центре гекса (без нарезки, костей и дыхания).
  */
-export function drawUnitSprite(ctx, unit, x, y, drawSize, _timeSec = 0, opts = {}) {
+export function drawUnitSprite(ctx, unit, x, y, drawSize, timeSec = 0, opts = {}) {
+  const readySheet = getReadySpriteSheetForUnit(unit);
+  if (readySheet) {
+    const facing = opts.facing ?? (unit?.team === 'enemy' ? -1 : 1);
+    const footY = opts.anchorFeet ? y : y + drawSize * 0.28;
+    const alpha = opts.alpha ?? 1;
+    const hitFlash = opts.hitFlash || 0;
+    if (!opts.skipShadow) {
+      drawUnitShadow(ctx, unit, x, footY, drawSize, { alpha });
+    }
+    const frame = getSpriteSheetFrame(readySheet, opts.animState || 'idle', opts.animTime ?? timeSec, opts);
+    if (frame) {
+      drawSpriteSheetFrame(ctx, readySheet, frame, x, footY, drawSize, {
+        facing,
+        alpha,
+        hitFlash,
+        recoilX: opts.recoilX || 0,
+        onHitFlash: drawHitFlash,
+      });
+      return;
+    }
+  }
+
   const bundle = getUnitSpriteBundle(unit);
   const { w, h, anchorXRatio, footRatio } = getUnitDrawDims(unit, bundle, drawSize);
   const facing = opts.facing ?? (unit?.team === 'enemy' ? -1 : 1);
@@ -3244,7 +3279,7 @@ export function drawUnitSprite(ctx, unit, x, y, drawSize, _timeSec = 0, opts = {
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.translate(x, footY);
+  ctx.translate(x + (opts.recoilX || 0), footY);
   if (facing < 0) ctx.scale(-1, 1);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -3298,7 +3333,9 @@ export function drawHeroPortraitSprite(canvas, hero) {
     facing: 1,
   });
 
-  const anyLoading = [...urlSpriteCache.values()].some((e) => e.status === 'loading');
+  const anyLoading =
+    [...urlSpriteCache.values()].some((e) => e.status === 'loading') ||
+    isAnySpriteSheetLoading();
   if (anyLoading) {
     pendingPortraits.set(canvas, { hero, spriteKey: '*' });
   } else {

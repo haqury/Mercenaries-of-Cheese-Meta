@@ -43,3 +43,12 @@ export {
   getMapSprite,
 } from './mapSprites.js';
 export { renderBattleCanvas, clearArenaCache } from './render/battleRenderer.js';
+export {
+  SPRITE_SHEET_DEFS,
+  onSpriteSheetLoad,
+  preloadSpriteSheets,
+  resolveUnitSpriteSheetKey,
+  getSpriteSheet,
+  getSpriteSheetFrame,
+  drawSpriteSheetFrame,
+} from './spriteSheet.js';

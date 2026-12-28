@@ -154,12 +154,16 @@ export class Canvas2DUnitVisualAdapter extends UnitVisualAdapter {
       });
     }
 
-    drawUnitSprite(ctx, unit, x, y, drawSize, 0, {
+    drawUnitSprite(ctx, unit, x, y, drawSize, opts.animTime ?? 0, {
       anchorFeet: true,
       skipShadow: true,
       facing,
       hitFlash,
       alpha: opts.alpha ?? 1,
+      animState: opts.animState || 'idle',
+      animTime: opts.animTime ?? 0,
+      animFps: opts.animFps,
+      recoilX: opts.recoilX || 0,
     });
   }
 

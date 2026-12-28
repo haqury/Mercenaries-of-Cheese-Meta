@@ -1,3 +1,4 @@
+import { onSpriteSheetLoad } from '../spriteSheet.js';
 import {
   ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
@@ -776,36 +777,46 @@ export function renderHeroView(container, app, actions) {
     </div>
   `;
 
-  // Большое превью героя строго через UnitVisualAdapter
+  // Большое превью героя строго через UnitVisualAdapter (показывает кадр idle спрайт-листа)
   const dollCanvas = container.querySelector('#hero-doll-canvas');
+  let unsubSheet = null;
   if (dollCanvas) {
-    const ctx = dollCanvas.getContext('2d');
-    const w = dollCanvas.width;
-    const h = dollCanvas.height;
-    ctx.clearRect(0, 0, w, h);
+    const drawDoll = () => {
+      const ctx = dollCanvas.getContext('2d');
+      if (!ctx) return;
+      const w = dollCanvas.width;
+      const h = dollCanvas.height;
+      ctx.clearRect(0, 0, w, h);
 
-    // Пьедестал
-    const bg = ctx.createRadialGradient(w / 2, h * 0.45, 16, w / 2, h * 0.5, w * 0.58);
-    bg.addColorStop(0, 'rgba(223, 179, 80, 0.16)');
-    bg.addColorStop(1, 'rgba(18, 22, 18, 0.05)');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+      // Пьедестал
+      const bg = ctx.createRadialGradient(w / 2, h * 0.45, 16, w / 2, h * 0.5, w * 0.58);
+      bg.addColorStop(0, 'rgba(223, 179, 80, 0.16)');
+      bg.addColorStop(1, 'rgba(18, 22, 18, 0.05)');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-    ctx.beginPath();
-    ctx.ellipse(w / 2, h * 0.88, 66, 16, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(223, 179, 80, 0.42)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(w / 2, h * 0.88, 66, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(223, 179, 80, 0.42)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
 
-    dollAdapter.syncEquipment(hero);
-    dollAdapter.setPosition(hero.id, w / 2, h * 0.87, { facing: 1, drawSize: 165 });
-    dollAdapter.render(ctx, hero, {
-      x: w / 2,
-      y: h * 0.87,
-      facing: 1,
-      drawSize: 165,
+      dollAdapter.syncEquipment(hero);
+      dollAdapter.setPosition(hero.id, w / 2, h * 0.87, { facing: 1, drawSize: 165 });
+      dollAdapter.render(ctx, hero, {
+        x: w / 2,
+        y: h * 0.87,
+        facing: 1,
+        drawSize: 165,
+        animState: 'idle',
+        animTime: 0,
+      });
+    };
+    drawDoll();
+    unsubSheet = onSpriteSheetLoad((_key, status) => {
+      if (status === 'ready') drawDoll();
     });
   }
 
@@ -865,4 +876,8 @@ export function renderHeroView(container, app, actions) {
   container.querySelectorAll('[data-chest-sell]').forEach((btn) => {
     btn.addEventListener('click', () => actions.sellInventoryItem(btn.getAttribute('data-chest-sell')));
   });
+
+  return () => {
+    if (typeof unsubSheet === 'function') unsubSheet();
+  };
 }
