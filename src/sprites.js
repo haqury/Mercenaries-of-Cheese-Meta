@@ -3224,11 +3224,13 @@ function getUnitDrawDims(unit, bundle, drawSize) {
  */
 export function drawUnitShadow(ctx, unit, footX, footY, drawSize, opts = {}) {
   const alpha = opts.alpha ?? 1;
-  const rx = drawSize * 0.34;
-  const ry = drawSize * 0.115;
+  const alt = Math.max(0, Number(opts.altitude || 0));
+  const altFactor = Math.max(0.45, 1 - (alt / Math.max(1, drawSize)) * 0.72);
+  const rx = drawSize * 0.34 * altFactor;
+  const ry = drawSize * 0.115 * altFactor;
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.44));
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.44 * altFactor));
   ctx.fillStyle = '#0e130c';
   ctx.beginPath();
   ctx.ellipse(footX, footY, rx, ry, 0, 0, Math.PI * 2);

@@ -27,7 +27,7 @@ import {
   xpFromDebuffCast,
   xpFromHeal,
 } from './formulas.js';
-import { findHexPath, findHexStepToward, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey, inHexBounds } from './hex.js';
+import { findHexPath, findHexStepToward, getFlyingReachableHexes, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey, inHexBounds } from './hex.js';
 import { generateItem } from './items.js';
 import {
   COMBAT_SKILL_CATALOG,
@@ -83,6 +83,24 @@ export const WIDE_CREATURE_IDS = new Set([
   'lich_archon',
   'void_behemoth',
 ]);
+
+export const FLYING_CREATURE_IDS = new Set([
+  'royal_griffin',
+  'archangel',
+  'seraph',
+  'ud_wraith',
+  'ud_bone_dragon',
+  'el_pixie',
+  'el_phoenix',
+  'elder_dragon',
+]);
+
+export function isUnitFlying(unit) {
+  if (!unit) return false;
+  if (unit.flying === true || unit.moveType === 'fly') return true;
+  const typeId = unit.supportTypeId || unit.enemyTypeId || '';
+  return FLYING_CREATURE_IDS.has(typeId);
+}
 
 export function getUnitTailDx(unit) {
   if (!unit || (unit.width || 1) < 2) return 0;
@@ -319,6 +337,8 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     skillRange: tpl.skillType === 'ranged_volley' ? 24 : tpl.range || 7,
     rangedRange: tpl.skillType === 'ranged_volley' ? 24 : (tpl.range > 1 ? tpl.range : 1),
     moveRange: tpl.moveRange,
+    flying: FLYING_CREATURE_IDS.has(tpl.id),
+    moveType: FLYING_CREATURE_IDS.has(tpl.id) ? 'fly' : 'walk',
     creatureType: typeMeta.id,
     creatureTypeName: typeMeta.name,
     creatureTypeColor: typeMeta.color,
@@ -388,6 +408,8 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     range: tpl.range || 1,
     skillRange: tpl.range || 1,
     moveRange: tpl.moveRange || 3,
+    flying: FLYING_CREATURE_IDS.has(tpl.id),
+    moveType: FLYING_CREATURE_IDS.has(tpl.id) ? 'fly' : 'walk',
     creatureType: typeMeta.id,
     creatureTypeName: typeMeta.name,
     creatureTypeColor: typeMeta.color,
@@ -856,6 +878,9 @@ export function getUnitReachableHexes(battle, unit) {
   if (!battle || !unit || !unit.alive) return new Map();
   const blocked = getBlockedHexSet(battle, unit.id);
   const canEnter = (unit.width || 1) >= 2 ? (q, r) => canUnitStandAt(unit, q, r, blocked) : null;
+  if (isUnitFlying(unit)) {
+    return getFlyingReachableHexes(unit, unit.moveRange || 4, blocked, canEnter);
+  }
   return getReachableHexes(unit, unit.moveRange || 4, blocked, canEnter);
 }
 
@@ -2089,13 +2114,16 @@ export function performMove(battle, q, r) {
   if (!reachable.has(hexKey(q, r))) return false;
 
   const from = { q: unit.q, r: unit.r };
+  const flying = isUnitFlying(unit);
   const blocked = getBlockedHexSet(battle, unit.id);
   const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, blocked) : null;
-  const path = findHexPath(from, { q, r }, blocked, unit.moveRange + 4, canEnter);
+  const path = flying
+    ? [from, { q, r }]
+    : findHexPath(from, { q, r }, blocked, unit.moveRange + 4, canEnter);
   unit.q = q;
   unit.r = r;
-  battle.events.push({ type: 'move', from, to: { q, r }, path, unitId: unit.id });
-  battle.log.unshift(`${unit.name} переместился.`);
+  battle.events.push({ type: 'move', from, to: { q, r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
+  battle.log.unshift(`${unit.name} ${flying ? 'перелетает' : 'переместился'}.`);
   advanceToNextTurn(battle);
   return true;
 }
@@ -2119,13 +2147,16 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
 
   if (!chosen.isSelf) {
     const from = { q: unit.q, r: unit.r };
+    const flying = isUnitFlying(unit);
     const blocked = getBlockedHexSet(battle, unit.id);
     const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, blocked) : null;
-    const path = findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4, canEnter);
+    const path = flying
+      ? [from, { q: chosen.q, r: chosen.r }]
+      : findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4, canEnter);
     unit.q = chosen.q;
     unit.r = chosen.r;
-    battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id });
-    battle.log.unshift(`${unit.name} подходит к ${target.name} и атакует.`);
+    battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
+    battle.log.unshift(`${unit.name} ${flying ? 'подлетает' : 'подходит'} к ${target.name} и атакует.`);
   }
 
   executeAttackWithSpeed(battle, unit, target, 1.0, 'ближняя атака');
@@ -3191,11 +3222,26 @@ export function runEnemyAiTurn(battle) {
   const blocked = getBlockedHexSet(battle, unit.id);
   let step = null;
   let stepTarget = closest;
+  const flying = isUnitFlying(unit);
   for (const cand of [closest, ...pool.filter((p) => p.id !== closest.id)]) {
     const distFn = (unit.width || 1) >= 2
       ? (q, r) => getUnitHexDistance({ ...unit, q, r }, cand)
       : (q, r) => getUnitHexDistance({ q, r }, cand);
-    const s = findHexStepToward(unit, cand, blocked, unit.moveRange, canEnter, distFn);
+    let s = null;
+    if (flying) {
+      const reachable = getFlyingReachableHexes(unit, unit.moveRange, blocked, canEnter);
+      let bestDist = distFn(unit.q, unit.r);
+      for (const [k] of reachable.entries()) {
+        const [rq, rr] = k.split(',').map(Number);
+        const d = distFn(rq, rr);
+        if (d < bestDist) {
+          bestDist = d;
+          s = { q: rq, r: rr };
+        }
+      }
+    } else {
+      s = findHexStepToward(unit, cand, blocked, unit.moveRange, canEnter, distFn);
+    }
     if (s) {
       step = s;
       stepTarget = cand;
@@ -3205,10 +3251,12 @@ export function runEnemyAiTurn(battle) {
 
   if (step) {
     const from = { q: unit.q, r: unit.r };
-    const path = findHexPath(from, { q: step.q, r: step.r }, blocked, unit.moveRange + 4, canEnter);
+    const path = flying
+      ? [from, { q: step.q, r: step.r }]
+      : findHexPath(from, { q: step.q, r: step.r }, blocked, unit.moveRange + 4, canEnter);
     unit.q = step.q;
     unit.r = step.r;
-    battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id });
+    battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
 
     if (getUnitHexDistance(unit, stepTarget) <= unit.range) {
       if (unit.range > 1 && canUnitUseRanged(unit)) {

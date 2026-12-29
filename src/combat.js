@@ -7,16 +7,28 @@
  * - всплывающие цифры урона / лечения / баффов / опыта (floatTexts).
  */
 
+import { resolveUnitSpriteSheetKey, getSpriteSheetClipMeta } from './spriteSheet.js';
+
 const WALK_FPS = 11;
 const ATTACK_FPS = 10;
-const ATTACK_DUR = 0.5; // 5 кадров @ 10 FPS
-const ATTACK_HIT_OFFSET = 0.25; // кадры 7–8 (индексы 2..3 внутри клипа)
+const ATTACK_DUR = 0.5; // 5 кадров @ 10 FPS (или 4 кадра @ 8 FPS для 4×3)
+const ATTACK_HIT_OFFSET = 0.25; // момент удара внутри клипа
 const CAST_FPS = 10;
-const CAST_DUR = 0.5; // 5 кадров @ 10 FPS
-const CAST_RELEASE_OFFSET = 0.3; // 4-й кадр клипа (индекс 13)
+const CAST_DUR = 0.5; // 5 кадров @ 10 FPS (или 4 кадра @ 8 FPS для 4×3)
+const CAST_RELEASE_OFFSET = 0.3; // момент выпуска эффекта для 5×4 (0.25 для 4×3)
 const HIT_DUR = 0.22; // 220 мс
 const HIT_RECOIL_PX = 3.5;
 const DEATH_FADE_DUR = 0.48;
+
+function resolveClipTiming(battle, unitId, clipName) {
+  const unit = unitId ? battle?.units?.find((u) => u.id === unitId) : null;
+  const sheetKey = unit ? resolveUnitSpriteSheetKey(unit) : null;
+  const meta = sheetKey ? getSpriteSheetClipMeta(sheetKey, clipName) : null;
+  if (meta) return meta;
+  if (clipName === 'walk') return { fps: WALK_FPS, duration: 0.45, eventOffset: 0 };
+  if (clipName === 'cast') return { fps: CAST_FPS, duration: CAST_DUR, eventOffset: CAST_RELEASE_OFFSET };
+  return { fps: ATTACK_FPS, duration: ATTACK_DUR, eventOffset: ATTACK_HIT_OFFSET };
+}
 
 export function createCombatAnimator(speed = 1) {
   return {
@@ -50,6 +62,7 @@ function getOrCreateVisual(anim, unitId) {
       movePath: null,
       moveAge: 0,
       moveDur: 0,
+      isFlyingMove: false,
       animState: 'idle',
       animDelay: 0,
       animAge: 0,
@@ -95,10 +108,14 @@ export function getUnitVisual(anim, unit) {
   let moveFrom = undefined;
   let moveTo = undefined;
   let moveT = 0;
+  let moveProgress = 0;
+  let isFlyingMove = false;
 
   if (Array.isArray(v.movePath) && v.movePath.length >= 2) {
     const segCount = v.movePath.length - 1;
     const progress = Math.max(0, Math.min(1, (v.moveAge || 0) / Math.max(0.01, v.moveDur || 0.2)));
+    moveProgress = progress;
+    isFlyingMove = Boolean(v.isFlyingMove);
     const scaled = progress * segCount;
     const segIdx = Math.min(segCount - 1, Math.floor(scaled));
     moveT = Math.max(0, Math.min(1, scaled - segIdx));
@@ -119,7 +136,7 @@ export function getUnitVisual(anim, unit) {
   } else if (isMoving) {
     animState = 'walk';
     animTime = Math.max(0, v.moveAge || 0);
-    animFps = WALK_FPS;
+    animFps = undefined;
   } else if (v.animState && v.animState !== 'idle' && (v.animAge || 0) >= (v.animDelay || 0)) {
     const clipT = (v.animAge || 0) - (v.animDelay || 0);
     if (clipT < (v.animDur || 0)) {
@@ -155,6 +172,8 @@ export function getUnitVisual(anim, unit) {
     out.moveFrom = moveFrom;
     out.moveTo = moveTo;
     out.moveT = moveT;
+    out.moveProgress = moveProgress;
+    out.isFlyingMove = isFlyingMove;
   }
 
   return out;
@@ -256,8 +275,13 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         ? ev.path
         : (ev.from && ev.to ? [ev.from, ev.to] : null);
       if (rawPath && ev.unitId) {
-        const steps = Math.max(1, rawPath.length - 1);
-        moveDelaySec = Math.max(moveDelaySec, Math.max(0.16, Math.min(1.35, steps * 0.16)));
+        if (ev.flying) {
+          const dist = Math.hypot((ev.to?.q ?? 0) - (ev.from?.q ?? 0), (ev.to?.r ?? 0) - (ev.from?.r ?? 0));
+          moveDelaySec = Math.max(moveDelaySec, Math.max(0.32, Math.min(0.95, dist * 0.14)));
+        } else {
+          const steps = Math.max(1, rawPath.length - 1);
+          moveDelaySec = Math.max(moveDelaySec, Math.max(0.16, Math.min(1.35, steps * 0.16)));
+        }
       }
     }
   }
@@ -267,14 +291,15 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
   let defaultCastReleaseOffset = 0;
   for (const ev of events) {
     if (isCastEvent(ev)) {
-      defaultCastReleaseOffset = CAST_RELEASE_OFFSET;
       const casterId = ev.casterId || ev.attackerId || null;
+      const castTiming = resolveClipTiming(battle, casterId, 'cast');
+      defaultCastReleaseOffset = castTiming.eventOffset;
       if (casterId && !triggeredCastIds.has(casterId)) {
         triggeredCastIds.add(casterId);
-        castReleaseByCaster.set(casterId, CAST_RELEASE_OFFSET);
+        castReleaseByCaster.set(casterId, castTiming.eventOffset);
         const facing = resolveFacing(ev.from, ev.to);
-        triggerUnitClip(anim, casterId, 'cast', moveDelaySec, CAST_DUR, CAST_FPS, facing);
-        maxLockMs = Math.max(maxLockMs, Math.round((moveDelaySec + CAST_DUR) * 1000));
+        triggerUnitClip(anim, casterId, 'cast', moveDelaySec, castTiming.duration, castTiming.fps, facing);
+        maxLockMs = Math.max(maxLockMs, Math.round((moveDelaySec + castTiming.duration) * 1000));
       }
     }
   }
@@ -292,23 +317,27 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         ? ev.path
         : (ev.from && ev.to ? [ev.from, ev.to] : null);
       if (rawPath && ev.unitId) {
-        const steps = Math.max(1, rawPath.length - 1);
-        const moveDur = Math.max(0.16, Math.min(1.35, steps * 0.16));
+        const flying = Boolean(ev.flying || ev.moveType === 'fly');
+        const moveDur = flying
+          ? Math.max(0.32, Math.min(0.95, Math.hypot((ev.to?.q ?? 0) - (ev.from?.q ?? 0), (ev.to?.r ?? 0) - (ev.from?.r ?? 0)) * 0.14))
+          : Math.max(0.16, Math.min(1.35, Math.max(1, rawPath.length - 1) * 0.16));
         const facing = resolveFacing(ev.from, ev.to);
         const v = getOrCreateVisual(anim, ev.unitId);
         v.movePath = rawPath;
         v.moveAge = 0;
         v.moveDur = moveDur;
+        v.isFlyingMove = flying;
         if (facing !== undefined) v.facing = facing;
         maxLockMs = Math.max(maxLockMs, Math.round((moveDur + 0.06) * 1000));
       }
       if (onSound) onSound('move');
     } else if (ev.type === 'attack') {
-      const delay = ev.isRetaliation ? moveDelaySec + ATTACK_DUR : moveDelaySec;
-      const hitDelay = delay + ATTACK_HIT_OFFSET;
+      const atkTiming = resolveClipTiming(battle, ev.attackerId, 'attack');
+      const delay = ev.isRetaliation ? moveDelaySec + atkTiming.duration : moveDelaySec;
+      const hitDelay = delay + atkTiming.eventOffset;
       const facing = resolveFacing(ev.from, ev.to);
       if (ev.attackerId) {
-        triggerUnitClip(anim, ev.attackerId, 'attack', delay, ATTACK_DUR, ATTACK_FPS, facing);
+        triggerUnitClip(anim, ev.attackerId, 'attack', delay, atkTiming.duration, atkTiming.fps, facing);
       }
       const targetUnit = ev.targetId ? battle?.units?.find((u) => u.id === ev.targetId) : null;
       const recoilDir = resolveRecoilDir(ev.from, ev.to, targetUnit);
@@ -331,7 +360,7 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
         age: -hitDelay,
         duration: 1.05,
       });
-      maxLockMs = Math.max(maxLockMs, Math.round((delay + ATTACK_DUR) * 1000));
+      maxLockMs = Math.max(maxLockMs, Math.round((delay + atkTiming.duration) * 1000));
       if (onSound) onSound('attack');
     } else if (ev.type === 'projectile') {
       const isArrow = isArrowProjectile(ev);
@@ -339,8 +368,9 @@ export function enqueueBattleEvents(anim, events, battle, onSound = null) {
       const delay = moveDelaySec + castOff;
       const dur = isArrow ? 0.24 : 0.28;
       if (isArrow && ev.casterId) {
-        triggerUnitClip(anim, ev.casterId, 'attack', moveDelaySec, ATTACK_DUR, ATTACK_FPS, resolveFacing(ev.from, ev.to));
-        maxLockMs = Math.max(maxLockMs, Math.round((moveDelaySec + ATTACK_DUR) * 1000));
+        const atkTiming = resolveClipTiming(battle, ev.casterId, 'attack');
+        triggerUnitClip(anim, ev.casterId, 'attack', moveDelaySec, atkTiming.duration, atkTiming.fps, resolveFacing(ev.from, ev.to));
+        maxLockMs = Math.max(maxLockMs, Math.round((moveDelaySec + atkTiming.duration) * 1000));
       }
       maxLockMs = Math.max(maxLockMs, Math.round((delay + dur) * 1000 + 80));
       anim.effects.push({

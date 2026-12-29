@@ -1,67 +1,62 @@
-Create a clean 2D game animation sprite sheet based strictly on the exact character in the first reference image, matching late-1990s Heroes of Might and Magic III painterly pre-rendered 2.5D fantasy illustration style.
+Create a clean 2D game animation sprite sheet based strictly on the exact character in the reference image, matching late-1990s Heroes of Might and Magic III painterly pre-rendered 2.5D fantasy illustration style.
 
-path for save: assets/animation/unit (or assets/animation for heroes)
+path for save: assets/animation (heroes) or assets/animation/unit (units)
 
-CHARACTER & EXACT SCREEN-SPACE HAND INVENTORY (MATCH REFERENCE EXACTLY):
-- [ОПИСАНИЕ ПЕРСОНАЖА + КРИТИЧНЫЕ ДЕТАЛИ: ШЛЕМ БЕЗ/С ПЛЮМАЖЕМ, ЗНАМЯ, КРЕСТ, ПЛАЩ, КРЫЛЬЯ]
-- BACK / NEAR ARM (screen-left side, closer to viewer): [ТОЧНЫЙ ПРЕДМЕТ ИЛИ "empty clenched hand / gauntlet — NO invented book/shield"]
-- FRONT / FAR ARM (screen-right side, farther forward): [ТОЧНЫЙ ПРЕДМЕТ ИЛИ "empty clenched hand / gauntlet — NO invented book/shield"]
+CHARACTER & EXACT SCREEN-SPACE HAND INVENTORY (MATCH REFERENCE — ALL 12 FRAMES):
+- [ОПИСАНИЕ ПЕРСОНАЖА, ОБА ПРЕДМЕТА, ОСОБЫЕ ДЕТАЛИ: ШЛЕМ/ПЛЮМАЖ, ЩИТ, ЗНАМЯ, МАУНТ]
+- BACK / NEAR ARM (screen-left side, closer to viewer): [ТОЧНЫЙ ПРЕДМЕТ ИЛИ "empty open/clenched hand"]
+- FRONT / FAR ARM (screen-right side, farther forward): [ТОЧНЫЙ ПРЕДМЕТ ИЛИ "empty open/clenched hand"]
 
-MANDATORY ANTI-DEFECT & CONSISTENCY RULES:
 1. GRID, BACKGROUND & ZERO LINES:
-   - Strictly 5 columns × 4 rows (17 frames total: 5 in Row 1, 5 in Row 2, 5 in Row 3, 2 in Row 4; Row 4 Cols 3, 4, 5 completely blank).
+   - Strictly 4 columns × 3 rows (12 equal square cells, ALL 12 cells filled — zero empty cells).
    - One continuous, flat, solid pure magenta #FF00FF canvas across the ENTIRE image.
-   - ABSOLUTELY ZERO black, gray, or white grid lines, cell borders, boxes, shadows, floor ellipses, text, or numbers.
-   - Avoid pink, purple, or magenta hues on armor, flames, cloth, blood, or magic glows (prevents chroma-key holes).
+   - ABSOLUTELY ZERO black, gray, maroon, or white grid lines, cell borders, boxes, shadows, floor ellipses, text, or numbers.
+   - Scale the character down to ~55–60% of each cell's width/height (~50–55% for mounts, wings, or long spears/halberds) so ALL boots, hooves, wings, plumes, and weapons have wide empty #FF00FF margins on all four sides.
+   - Avoid pink, purple, or magenta hues on armor, plumes, cloth, flames, or magic glows (prevents chroma-key holes).
 
-2. SCALE, MARGINS & LONG WEAPON FIT:
-   - Scale the character down to ~58–65% of each cell's width/height (use ~55–60% for long spears, lances, banners, wings, mounts, or tall staves).
-   - Leave HUGE empty #FF00FF margins on all four sides of every figure so NO spear butt, lance tip, pennant, wingtip, tail, cape, or slash arc ever touches or crosses a neighboring cell boundary.
+2. STRICT SCREEN-SPACE HAND-LOCK, ANTI-MIRROR & ANTI-VANISH (ALL 12 FRAMES):
+   - Lock every item by SCREEN SIDE (screen-left / near arm vs screen-right / far arm), NOT vague "left/right hand" labels.
+   - NEVER swap weapon and shield/off-hand between arms — especially during **r2c1–r2c2 (wind-up / overhead raise)** and **r3c2–r3c3 (cast peak)**! Do NOT mirror the upper body.
+   - NEVER drop or hide either weapon/shield during **r1c3–r1c4 (walk stride)** — both hands keep holding their exact items while legs step!
+   - NEVER switch a one-handed weapon (sword, staff, dagger, spear) into a two-handed grip, NEVER duplicate a weapon shaft, and NEVER invent missing props for an empty off-hand.
+   - Keep helmet, plume (or bare helmet), cape, crest, banner, and mount barding identical to the reference in ALL 12 frames.
 
-3. SINGLE-INSTANCE, NO INVENTED ITEMS & EXACT WEAPON COUNT (ALL 17 FRAMES):
-   - Every weapon, shield, banner, staff, and rein MUST appear in EXACTLY ONE copy in EVERY SINGLE FRAME (all 17 frames).
-   - NEVER duplicate a weapon (e.g., NEVER draw two crossed spears or a raised spear plus an extra lower shaft during Row 3 Cast).
-   - NEVER drop, erase, shrink, morph, or hide a held item in ANY frame (including r2c4, r2c5, r3c5, and r4c1!).
-   - NEVER invent extra props that are NOT in the reference image (if the off-hand is an empty clenched fist/gauntlet in the reference, keep it an empty clenched fist/gauntlet in ALL 17 frames — do NOT invent a prayer book, dagger, or orb).
+FRAME-BY-FRAME CHOREOGRAPHY (4 columns × 3 rows = 12 frames):
+- Row 1 (r1c1–r1c4, Idle, Hit & 2-Frame Stride):
+  - r1c1 (Idle — MASTER ANCHOR): exact neutral standing/mounted combat stance matching the reference image — SAME screen-left / screen-right hands, BOTH items, banner, and helmet details fully intact.
+  - r1c2 (Standing Hit Reaction): sharp upright recoil flinching backward while standing firmly on both feet/hooves, STILL HOLDING BOTH items clearly with exact same hands and banner intact (NEVER kneel, fall, or drop either item).
+  - r1c3 (Walk Step A — KEEP BOTH ITEMS!): forward stride with near leg forward, steady head height, **EXACT SAME weapon and shield/reins visible in the EXACT SAME hands as r1c1** (NEVER drop the sword/staff during walk!).
+  - r1c4 (Walk Step B — KEEP BOTH ITEMS!): opposite stride with far leg forward, steady head height, **EXACT SAME weapon and shield/reins visible in the EXACT SAME hands as r1c1** (keep staff/weapon angle natural and upright!).
 
-4. STRICT SCREEN-SPACE HAND-LOCK & ONE-HANDED GRIP RULE (CRITICAL!):
-   - ALWAYS lock items by SCREEN SIDE (screen-left / near arm vs screen-right / far arm), NOT vague "weapon hand" labels that models flip on 3/4-facing figures.
-   - The weapon MUST stay in the EXACT SAME ARM in ALL 17 frames — NEVER swap hands in r2c1 (wind-up), r2c3–r2c4 (strike/follow-through), or r3c1–r3c4 (cast)!
-   - NEVER switch a one-handed sword, staff, or spear into a TWO-HANDED grip during attack (r2c2–r2c4) or cast (r3c1–r3c4). Both arms keep their own distinct role/item in every frame.
+- Row 2 (r2c1–r2c4, 4-Frame Primary Attack — NO HAND SWAP & ANTI-VANISH):
+  - r2c1 (wind-up — SAME HAND!): pull primary weapon back WITH THE EXACT SAME ARM as r1c1 (do NOT cross behind shield or grab with off-hand!). Keep secondary item (shield/reins/off-hand) clearly visible on its original screen side.
+  - r2c2 (peak wind-up — DO NOT SWAP SHIELD/WEAPON!): raise/draw primary weapon to peak WITH THE EXACT SAME ARM as r1c1 (no two-handed switch for one-handed weapons, shield stays on its original screen side!).
+  - r2c3 (impact/strike): decisive thrust/slash with a SHORT, COMPACT white/silver/gold motion arc hugging the weapon tip. Keep SAME ONE-HANDED GRIP and keep secondary arm/shield/reins/banner fully visible.
+  - r2c4 (follow-through & recovery): extended recovery pose holding the primary weapon CLEARLY IN FULL VIEW with THE SAME ARM (never hide behind shield/torso, never omit banner/weapon).
 
-5. DESIGN & ACCESSORY LOCK (NO HALLUCINATED MUTATIONS):
-   - Keep the helmet, plume (or bare helmet with NO plume), armor trim, cape, crest/cross, horse barding, and lance pennant/banner IDENTICAL to the reference image in ALL 17 frames.
-   - NEVER add an unrequested helmet plume, NEVER drop a banner/pennant from a lance, and NEVER swap colors between rows (especially Row 2 Attack).
-   - Prefer passing ONLY the character's reference image when a secondary layout reference risks bleeding foreign clothing, books, or hand positions into any frame (especially r4c1 Idle). If a secondary layout reference is used, NEVER copy its costume, items, or hand poses.
+- Row 3 (r3c1–r3c4, 4-Frame Magic / Skill Cast — SAME HAND & NO DUPLICATION):
+  - Raise/tilt the SAME SINGLE weapon upward WITH THE EXACT SAME ARM as r1c1 (NEVER move staff/sword across the body to the other hand in r3c2–r3c3! NO two-handed switch, NO second ghost shaft).
+  - r3c1 (channel start): lifting weapon slightly with faint runes.
+  - r3c2 (building power): weapon raised higher with compact glowing runes spiraling tightly AROUND the single weapon tip/blade (keep hand and original screen side!).
+  - r3c3 (peak spell release): peak height with bright compact burst of spell energy around the SINGLE weapon (weapon, hand, and secondary arm ALL clearly visible on their original screen sides).
+  - r3c4 (recovery): lowering weapon back toward r1c1 guard stance as glow fades, with weapon, banner, and secondary arm ALL fully intact.
 
-FRAME-BY-FRAME CHOREOGRAPHY (R = row 1..4, C = col 1..5):
-- Row 1 (r1c1–r1c5, Walking / Trotting / Gliding cycle):
-  - Smooth 5-frame loop facing right with steady head/torso height and consistent screen-left / screen-right arm assignments, weapons, shields, and banners in all 5 frames.
+3. FLYING / WINGED UNITS (SPECIAL RULE — ALL 12 FRAMES AIRBORNE / SOARING):
+   - Applies to winged creatures (`royal_griffin`, `archangel`, `seraph`, `elder_dragon`, `ud_bone_dragon`, `el_phoenix`, etc.).
+   - Scale DOWN further to ~46–52% of each cell's width/height so PEAK UPSTROKE wings (`r1c3`), SWEPT DOWNSTROKE wings (`r1c4`), halos/horns, weapons, tail, AND tucked boots/paws/claws ALL keep wide empty `#FF00FF` margins on all four sides.
+   - NO walking feet on the ground for `r1c3–r1c4`! Replace the 2-frame walk stride with a **2-frame flying wingbeat cycle**:
+     - **r1c1 (Hover Idle — MASTER ANCHOR)**: poised hovering/airborne stance facing right, wings raised proudly behind shoulders, legs/paws slightly relaxed/poised (NOT heavy stomping flat stance), ALL items & halo/horns intact.
+     - **r1c2 (Airborne Hit Reaction)**: mid-air recoil flinch backward, wings snapping/flaring defensively, STILL holding all weapons on their locked screen sides.
+     - **r1c3 (Flight Wingbeat A — HIGH UPSTROKE)**: body leaning slightly forward in mid-air flight, **legs/boots/claws tucked back/trailing** (clearly OFF the ground!), **wings swept HIGH UP** at peak upstroke, ALL weapons/halo/tail fully visible!
+     - **r1c4 (Flight Wingbeat B — LOW DOWNSTROKE)**: body soaring slightly higher forward in mid-air flight, **legs/boots/claws tucked back/trailing** (clearly OFF the ground!), **wings swept WIDE/DOWN** at full power downstroke, ALL weapons/halo/tail fully visible!
+   - **Row 2 (r2c1–r2c4, Aerial Swoop Attack)**: swooping forward strike with wings flaring wide for thrust/balance, weapons strictly locked to their original screen sides, short compact slash/flame arc hugging the tip.
+   - **Row 3 (r3c1–r3c4, Hovering Magic / Breath Cast)**: hovering aloft with wings spread majestically wide, compact spell/fire aura around single weapon/jaws (keep face, wings, weapons, and boots/claws clearly readable).
+   - **ZERO TEXT / ZERO CAPTIONS / ZERO LABELS** anywhere on the image (never write frame names under sprites!).
 
-- Row 2 (r2c1–r2c5, Primary Attack — HAND-LOCK & ANTI-VANISH):
-  - r2c1 (wind-up): pull primary weapon back WITH THE SAME ARM as idle (NEVER swap hands!). Keep secondary arm/item/banner fully visible.
-  - r2c2 (peak wind-up): raise/draw primary weapon to peak with THE SAME ARM (no two-handed switch for one-handed weapons!); keep exact same helmet/plume/banner.
-  - r2c3 (impact/strike): decisive thrust/slash with a SHORT, COMPACT white/silver/gold motion arc hugging the weapon tip (never crossing toward C4). Keep SAME ONE-HANDED GRIP and keep secondary arm/shield/reins/banner fully visible — NEVER grab the weapon with the off-hand or drop the shield.
-  - r2c4 (follow-through — ANTI-VANISH RULE): extended recovery pose holding the primary weapon CLEARLY OUT IN FRONT OR TO THE SIDE in full view with THE SAME ARM — NEVER tuck or hide the sword/lance behind the shield, torso, or horse's neck; keep banner/pennant and secondary arm clearly visible.
-  - r2c5 (return to guard — ANTI-VANISH RULE): smooth return matching idle posture — BOTH items, banner, and exact hand assignment fully intact (NEVER omit the lance/sword/banner on r2c5!).
-
-- Row 3 (r3c1–r3c5, Magic / Skill Cast — SAME HAND & NO DUPLICATION):
-  - Raise/tilt the SAME SINGLE weapon upward WITH THE SAME ARM as idle (NO hand swap, NO two-handed switch, NO second ghost shaft in the old diagonal position!).
-  - Compact golden-amber/cyan/emerald runes spiral tightly AROUND the single weapon blade/tip so hand, shaft, blade, and banner remain clearly visible inside the glow (never replace with a solid orb or fireball).
-  - Keep aura compact inside the cell margin (never spilling into neighboring cells).
-  - r3c1 (channel start), r3c2 (rising runes around the SINGLE weapon), r3c3 (strong spiral runes around the SINGLE weapon), r3c4 (peak radiant flash around the SINGLE weapon), r3c5 (glow fades back to EXACT idle stance with weapon, banner, and secondary arm ALL fully intact — NEVER omit the weapon on r3c5!).
-
-- Row 4 (r4c1–r4c2 active; r4c3–r4c5 completely EMPTY #FF00FF):
-  - r4c1 (Idle): exact neutral standing/mounted combat stance matching the reference image — SAME screen-left / screen-right hands, BOTH items, banner, and helmet details fully intact (NEVER erase the lance or sword, NEVER add/drop a book).
-  - r4c2 (Standing Hit Reaction): sharp upright recoil flinching backward while standing firmly on both feet/hooves, STILL HOLDING BOTH items clearly with exact same hands and banner intact. NEVER kneel, fall, collapse, or drop either item.
-  - r4c3, r4c4, r4c5: completely blank solid #FF00FF background (zero pixels, zero shadows, zero glow bleed).
-
-POST-GENERATION SELF-CHECK (BEFORE ACCEPTING A SHEET):
-- [ ] Zero black/gray/white grid lines anywhere; r4c3–r4c5 are 100% blank #FF00FF.
-- [ ] Same screen-left / screen-right arm holds the weapon in ALL 17 frames (check r2c1, r2c3, r2c4, r3c1–r3c4 specifically!).
-- [ ] No two-handed grip switch for one-handed weapons (e.g. sword/staff/spear).
-- [ ] No weapon or banner disappears in r2c4 (follow-through), r2c5 (return), r3c5 (cast return), or r4c1 (idle).
-- [ ] No shield/reins disappears in r2c3 (strike), and no invented extra prop appears in an empty off-hand.
-- [ ] No duplicated/double weapon shaft in r3c2–r3c4 (cast).
-- [ ] No mutated helmet plume or missing pennant/banner in r2c1–r2c5 or r3c1–r3c5.
-- [ ] No spear tip, wing, cape, or glow touches/crosses neighboring cell boundaries.
+POST-GENERATION SELF-CHECK (ALL 12 FRAMES):
+- [ ] Zero black/gray/maroon/white grid lines and ZERO text labels/captions; full head/halo/horns/wings/boots/hooves/claws inside wide margins.
+- [ ] Both items are FULLY VISIBLE on **r1c3 and r1c4** — no missing sword/weapon!
+- [ ] For **flying units**, `r1c3` clearly shows **UPSTROKE wings** and `r1c4` clearly shows **DOWNSTROKE wings** with legs/paws tucked off the ground!
+- [ ] Weapon and shield/off-hand do NOT swap sides on **r2c1–r2c2 (wind-up)** or **r3c2–r3c3 (cast)**!
+- [ ] Primary weapon is fully visible on **r2c4 (follow-through)** and **r3c4 (cast recovery)**.
+- [ ] No duplicated weapon shafts, no mutated helmet plume, no invented extra props.

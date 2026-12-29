@@ -148,13 +148,15 @@ export class Canvas2DUnitVisualAdapter extends UnitVisualAdapter {
     const fx = this.effects.get(unit.id);
     const hitFlash = opts.hitFlash ?? fx?.hitFlash ?? 0;
 
+    const altitude = Math.max(0, Number(opts.altitude || 0));
     if (!opts.skipShadow) {
       drawUnitShadow(ctx, unit, x, y, drawSize, {
         alpha: opts.alpha ?? 1,
+        altitude,
       });
     }
 
-    drawUnitSprite(ctx, unit, x, y, drawSize, opts.animTime ?? 0, {
+    drawUnitSprite(ctx, unit, x, y - altitude, drawSize, opts.animTime ?? 0, {
       anchorFeet: true,
       skipShadow: true,
       facing,

@@ -120,6 +120,27 @@ export function getReachableHexes(start, maxSteps, blockedSet, canEnter = null) 
   return visited;
 }
 
+/**
+ * Достижимые гексы для летающего юнита: игнорирует препятствия и юнитов на пути,
+ * проверяя только свободную точку приземления и дальность полёта.
+ */
+export function getFlyingReachableHexes(start, maxSteps, blockedSet, canEnter = null) {
+  const visited = new Map();
+  if (!start) return visited;
+  const startKey = hexKey(start.q, start.r);
+  for (let r = 0; r < HEX_ROWS; r++) {
+    for (let q = 0; q < HEX_COLS; q++) {
+      const k = hexKey(q, r);
+      if (k === startKey) continue;
+      const dist = hexDistance(start, { q, r });
+      if (dist > maxSteps) continue;
+      if (canEnter ? !canEnter(q, r) : (blockedSet && blockedSet.has(k))) continue;
+      visited.set(k, dist);
+    }
+  }
+  return visited;
+}
+
 export function findHexPath(start, target, blockedSet, maxSteps = 20, canEnter = null) {
   if (!start || !target) return [];
   const startKey = hexKey(start.q, start.r);

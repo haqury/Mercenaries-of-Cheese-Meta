@@ -2,317 +2,589 @@
  * Модуль 2D-анимации по спрайт-листам на HTML5 Canvas.
  * - Загрузка .jpg/.png листов и чистка пурпурного фона #FF00FF с учётом артефактов JPEG
  *   (мягкая альфа на границе и цветовой деспилл без повреждения красного плюмажа и золотого свечения).
- * - Строгая нарезка на сетку 5×4 (20 равных ячеек):
- *   - Ряд 0 (0..4): walk
- *   - Ряд 1 (5..9): attack
- *   - Ряд 2 (10..14): cast
- *   - Ряд 3, ячейка 0 (15): idle
- *   - Ряд 3, ячейка 1 (16): hit
- *   - Ячейки 17..19: пустые (игнорируются)
+ * - Поддержка двух форматов сетки:
+ *   1) Новый компактный 4×3 (12 квадратных ячеек, все заполнены):
+ *      - Ряд 0: idle (0), hit (1), walk A (2), walk B (3)
+ *      - Ряд 1 (4..7): attack (4 кадра, удар на кадре 6 / r2c3)
+ *      - Ряд 2 (8..11): cast (4 кадра, выпуск эффекта на кадре 10 / r3c3)
+ *   2) Прежний 5×4 (17 рабочих ячеек; 17..19 пустые):
+ *      - Ряд 0 (0..4): walk, Ряд 1 (5..9): attack, Ряд 2 (10..14): cast,
+ *        Ряд 3: idle (15), hit (16)
  * - Автовыравнивание стоп и горизонтального центра опоры корпуса по bounding box
  *   непрозрачных пикселей каждого кадра.
  */
 
 export const SPRITE_SHEET_DEFS = {
+  // ── Герои в новом формате 4×3 (12 кадров) ──────────────────────────────
   swordman: {
     url: 'assets/animation/swordman-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17, // ячейки 0..16; 17..19 пустые
-    nativeFacing: 1, // исходно персонаж смотрит вправо
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
     targetHeightScale: 1.08,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 }, // кадры 7–8
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 }, // кадр 13
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   archer: {
     url: 'assets/animation/archer-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17, // ячейки 0..16; 17..19 пустые
-    nativeFacing: 1, // исходно персонаж смотрит вправо
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
     targetHeightScale: 1.06,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 }, // кадр 7 — выстрел
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 }, // кадр 13 — вспышка магии
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   mage: {
     url: 'assets/animation/mage-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17, // ячейки 0..16; 17..19 пустые
-    nativeFacing: 1, // исходно персонаж смотрит вправо
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
     targetHeightScale: 1.06,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 }, // кадры 7–8 — удар посохом
-      cast: { frames: [15, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 }, // кадр 13 — вспышка заклинания
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   buffer: {
     url: 'assets/animation/buffer-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.1,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [15, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   axe: {
     url: 'assets/animation/axe-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.12,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   rogue: {
     url: 'assets/animation/rogue-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.06,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   mount_horse: {
     url: 'assets/animation/mount-horse-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.32,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   mount_wolf: {
     url: 'assets/animation/mount-wolf-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.24,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 15, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   mount_bear: {
     url: 'assets/animation/mount-bear-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.32,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   // ── Существа и юниты (assets/animation/unit/) ──────────────────────────
   militia: {
     url: 'assets/animation/unit/militia-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.02,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   royal_griffin: {
     url: 'assets/animation/unit/royal_griffin-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.18,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   swordsman: {
     url: 'assets/animation/unit/swordsman-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.08,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   chaplain: {
     url: 'assets/animation/unit/chaplain-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.06,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   paladin: {
     url: 'assets/animation/unit/paladin-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.28,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   archangel: {
     url: 'assets/animation/unit/archangel-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.24,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   seraph: {
     url: 'assets/animation/unit/seraph-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.28,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   goblin: {
     url: 'assets/animation/unit/goblin-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 0.88,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   orc: {
     url: 'assets/animation/unit/orc-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.16,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   captain: {
     url: 'assets/animation/unit/captain-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.14,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
   elder_dragon: {
     url: 'assets/animation/unit/elder_dragon-animation.jpg',
-    cols: 5,
-    rows: 4,
-    usedCount: 17,
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
     nativeFacing: 1,
     targetHeightScale: 1.36,
     clips: {
-      walk: { frames: [0, 1, 2, 3, 4], fps: 11, loop: true },
-      attack: { frames: [5, 6, 7, 8, 9], fps: 10, loop: false, hitFrameOffset: 2.5 },
-      cast: { frames: [10, 11, 12, 13, 14], fps: 10, loop: false, releaseFrameOffset: 3 },
-      idle: { frames: [15], fps: 1, loop: true },
-      hit: { frames: [16], fps: 1, loop: false },
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_skeleton: {
+    url: 'assets/animation/unit/ud_skeleton-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.0,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_zombie: {
+    url: 'assets/animation/unit/ud_zombie-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.02,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_wraith: {
+    url: 'assets/animation/unit/ud_wraith-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.08,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_vampire: {
+    url: 'assets/animation/unit/ud_vampire-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.1,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_lich: {
+    url: 'assets/animation/unit/ud_lich-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.12,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_dread_knight: {
+    url: 'assets/animation/unit/ud_dread_knight-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.24,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_bone_dragon: {
+    url: 'assets/animation/unit/ud_bone_dragon-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.32,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  ud_reaper: {
+    url: 'assets/animation/unit/ud_reaper-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.22,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_pixie: {
+    url: 'assets/animation/unit/el_pixie-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 0.94,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_air: {
+    url: 'assets/animation/unit/el_air-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.1,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_water: {
+    url: 'assets/animation/unit/el_water-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.1,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_earth: {
+    url: 'assets/animation/unit/el_earth-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.18,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_fire: {
+    url: 'assets/animation/unit/el_fire-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.14,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_energy: {
+    url: 'assets/animation/unit/el_energy-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.14,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_storm: {
+    url: 'assets/animation/unit/el_storm-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.18,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  el_phoenix: {
+    url: 'assets/animation/unit/el_phoenix-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.3,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  void_behemoth: {
+    url: 'assets/animation/unit/void_behemoth-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.34,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
+    },
+  },
+  archer_servant: {
+    url: 'assets/animation/unit/archer_servant-animation.jpg',
+    cols: 4,
+    rows: 3,
+    usedCount: 12,
+    nativeFacing: 1,
+    targetHeightScale: 1.0,
+    clips: {
+      idle: { frames: [0], fps: 1, loop: true },
+      hit: { frames: [1], fps: 1, loop: false },
+      walk: { frames: [2, 3], fps: 6, loop: true },
+      attack: { frames: [4, 5, 6, 7], fps: 8, loop: false, hitFrameOffset: 2 },
+      cast: { frames: [8, 9, 10, 11], fps: 8, loop: false, releaseFrameOffset: 2 },
     },
   },
 };
@@ -661,6 +933,9 @@ export function resolveUnitSpriteSheetKey(unit) {
     if (unit.enemyTypeId && SPRITE_SHEET_DEFS[unit.enemyTypeId]) {
       return unit.enemyTypeId;
     }
+    if (unit.enemyTypeId === 'skeleton' && SPRITE_SHEET_DEFS.ud_skeleton) {
+      return 'ud_skeleton';
+    }
     // Существа и враги без готового листа продолжают использовать статичные спрайты
     return null;
   }
@@ -712,6 +987,26 @@ export function getSpriteSheetClipDuration(sheetKey, animState) {
   return clip.frames.length / Math.max(1, clip.fps || 10);
 }
 
+export function getSpriteSheetClipMeta(sheetKey, animState) {
+  const def = SPRITE_SHEET_DEFS[sheetKey];
+  const clip = def?.clips?.[animState];
+  if (!clip || !clip.frames?.length) return null;
+  const fps = Math.max(1, clip.fps || 10);
+  const duration = clip.frames.length / fps;
+  const offsetFrames = animState === 'cast'
+    ? (clip.releaseFrameOffset ?? Math.max(0, clip.frames.length - 2))
+    : animState === 'attack'
+      ? (clip.hitFrameOffset ?? clip.frames.length * 0.5)
+      : 0;
+  return {
+    fps,
+    duration,
+    eventOffset: offsetFrames / fps,
+    frameCount: clip.frames.length,
+    loop: Boolean(clip.loop),
+  };
+}
+
 /**
  * Возвращает нужный кадр спрайт-листа для текущего состояния анимации и времени.
  */
@@ -720,7 +1015,10 @@ export function getSpriteSheetFrame(sheet, animState = 'idle', animTimeSec = 0, 
   const clips = sheet.clips || SPRITE_SHEET_DEFS.swordman.clips;
   const resolvedState = animState === 'death' ? 'hit' : animState;
   const clip = clips[resolvedState] || clips.idle;
-  if (!clip || !clip.frames.length) return sheet.frames[15] || null;
+  const fallbackIdleIdx = clips.idle?.frames?.[0] ?? 0;
+  if (!clip || !clip.frames.length) {
+    return sheet.frames[fallbackIdleIdx] || sheet.frames.find((f) => f && !f.isEmpty && f.canvas) || null;
+  }
 
   const fps = Math.max(1, opts.animFps || clip.fps || 10);
   const t = Math.max(0, Number(animTimeSec || 0));
@@ -737,7 +1035,7 @@ export function getSpriteSheetFrame(sheet, animState = 'idle', animTimeSec = 0, 
   const frameIdx = clip.frames[framePos];
   const frame = sheet.frames[frameIdx];
   if (frame && !frame.isEmpty && frame.canvas) return frame;
-  return sheet.frames[15] || sheet.frames.find((f) => f && !f.isEmpty && f.canvas) || null;
+  return sheet.frames[fallbackIdleIdx] || sheet.frames.find((f) => f && !f.isEmpty && f.canvas) || null;
 }
 
 /**

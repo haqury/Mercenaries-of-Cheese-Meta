@@ -17,6 +17,7 @@ import {
   getValidMagicTargets,
   getValidRangedTargets,
   getValidSkillTargets,
+  isUnitFlying,
 } from '../logic/battle.js';
 import { computeHexMetrics, hexDistance, getHexLine, getHexNeighbors, hexKey, hexToPixel, inHexBounds } from '../logic/hex.js';
 import { SPELL_CATALOG, getAuraColor, getAuraRadius, getHeroActiveAuras, getHeroExplosiveMagicSpec, getHeroUnlockedSpells, getRangedAffectedHexes } from '../perks.js';
@@ -1299,7 +1300,10 @@ export function renderBattleCanvas(
       }
 
       if (reachable.has(key)) {
-        ctx.fillStyle = isHover ? 'rgba(130, 238, 162, 0.34)' : 'rgba(118, 224, 152, 0.16)';
+        const activeFlies = active && isUnitFlying(active);
+        ctx.fillStyle = activeFlies
+          ? (isHover ? 'rgba(122, 224, 255, 0.36)' : 'rgba(104, 208, 252, 0.18)')
+          : (isHover ? 'rgba(130, 238, 162, 0.34)' : 'rgba(118, 224, 152, 0.16)');
         ctx.fill();
       }
 
@@ -1375,7 +1379,9 @@ export function renderBattleCanvas(
         ctx.lineWidth = 2;
         ctx.stroke();
       } else if (reachable.has(key)) {
-        ctx.strokeStyle = 'rgba(138, 232, 168, 0.48)';
+        ctx.strokeStyle = active && isUnitFlying(active)
+          ? 'rgba(148, 230, 255, 0.62)'
+          : 'rgba(138, 232, 168, 0.48)';
         ctx.lineWidth = 1.25;
         ctx.stroke();
       } else if (hoveredMoveUnit && hoveredMoveMap.has(key)) {
@@ -1508,20 +1514,33 @@ export function renderBattleCanvas(
 
   // Синхронизируем позиции, экипировку и вспышки попадания через UnitVisualAdapter
   const spriteDrawSize = m.radius * 2.05;
+  const nowSec = animator?.nowSec || 0;
   const resolveVisPixel = (vis, u) => {
+    const unitFlies = isUnitFlying(u);
     if (vis.moveFrom && vis.moveTo) {
       const a = getUnitCenterPixel(u, vis.moveFrom.q, vis.moveFrom.r, m);
       const b = getUnitCenterPixel(u, vis.moveTo.q, vis.moveTo.r, m);
       const t = Math.max(0, Math.min(1, vis.moveT || 0));
+      if (unitFlies || vis.isFlyingMove) {
+        const p = Math.max(0, Math.min(1, vis.moveProgress ?? t));
+        const flyAlt = vis.isMoving ? Math.sin(p * Math.PI) * m.radius * 0.92 + m.radius * 0.12 : 0;
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, altitude: flyAlt, soaring: vis.isMoving };
+      }
       const hop = vis.isMoving ? Math.sin(t * Math.PI) * m.radius * 0.14 : 0;
-      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t - hop };
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t - hop, altitude: 0, soaring: false };
     }
-    return getUnitCenterPixel(u, vis.q ?? u.q, vis.r ?? u.r, m);
+    const base = getUnitCenterPixel(u, vis.q ?? u.q, vis.r ?? u.r, m);
+    if (unitFlies && !vis.isDying) {
+      const seed = (u.id ? u.id.charCodeAt(u.id.length - 1) : 0) * 1.1;
+      const hover = m.radius * 0.09 + Math.sin(nowSec * 3.1 + seed) * m.radius * 0.055;
+      return { x: base.x, y: base.y, altitude: Math.max(0, hover), soaring: false };
+    }
+    return { x: base.x, y: base.y, altitude: 0, soaring: false };
   };
   const renderUnits = battle.units.filter((u) => u.alive || getUnitVisual(animator, u).isDying);
   const unitEntries = renderUnits.map((u) => {
     const vis = getUnitVisual(animator, u);
-    const { x, y } = resolveVisPixel(vis, u);
+    const { x, y, altitude, soaring } = resolveVisPixel(vis, u);
     const footY = y + m.radius * 0.26;
     const facing = vis.facing ?? (u.team === 'enemy' ? -1 : 1);
     const drawSize = (u.width || 1) >= 2 ? m.radius * 2.55 : spriteDrawSize;
@@ -1534,7 +1553,7 @@ export function renderBattleCanvas(
       adapter.triggerEffect(u.id, 'clear');
     }
 
-    return { unit: u, vis, x, footY, facing, drawSize };
+    return { unit: u, vis, x, footY, altitude, soaring, facing, drawSize };
   });
 
   // ---------------- ПРОХОД 2: Препятствия, спрайты (включая анимации и затухание смерти) и снаряды/лучи ----------------
@@ -1548,11 +1567,12 @@ export function renderBattleCanvas(
       };
     }),
     ...unitEntries.map((e) => ({
-      sortY: e.footY,
+      sortY: e.footY + (e.soaring ? 1000 : 0),
       draw: (c) => {
         adapter.render(c, e.unit, {
           x: e.x,
           y: e.footY,
+          altitude: e.altitude,
           facing: e.facing,
           drawSize: e.drawSize,
           hitFlash: e.vis.hitFlash || 0,
