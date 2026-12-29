@@ -2080,9 +2080,45 @@ export function calcTavernCastlePostYield(heroes) {
   return { postedCount: posted.length, metaGold, creatures };
 }
 
+export const CREATURE_SPEC_BONUS_PER_RANK_BY_TIER = {
+  1: 0.005,
+  2: 0.01,
+  3: 0.015,
+  4: 0.022,
+  5: 0.03,
+  6: 0.04,
+  7: 0.05,
+  8: 0.06,
+};
+
+export const CREATURE_SPEC_BONUS_CAP_BY_TIER = {
+  1: 0.6,
+  2: 0.75,
+  3: 0.9,
+  4: 1.1,
+  5: 1.3,
+  6: 1.5,
+  7: 1.75,
+  8: 2.0,
+};
+
+export function getCreatureSpecPerRankPct(tierRank) {
+  const t = Math.max(1, Math.min(8, Math.floor(Number(tierRank || 1))));
+  return CREATURE_SPEC_BONUS_PER_RANK_BY_TIER[t] ?? 0.03;
+}
+
+export function getCreatureSpecBonusPct(tierRank, rank) {
+  const t = Math.max(1, Math.min(8, Math.floor(Number(tierRank || 1))));
+  const r = Math.max(0, Math.floor(Number(rank || 0)));
+  if (r <= 0) return 0;
+  const perRank = getCreatureSpecPerRankPct(t);
+  const cap = CREATURE_SPEC_BONUS_CAP_BY_TIER[t] ?? 1.5;
+  return Math.round(Math.min(cap, r * perRank) * 1000) / 1000;
+}
+
 /**
  * Бонус специализации по существу от ОДНОГО героя:
- * - Статы союзного существа (HP, атака/урон, защита): +3% за каждый уровень специализации.
+ * - Статы союзного существа (HP, атака/урон, защита) масштабируются от ранга существа (T1: +0.5%/ур. .. T8: +6%/ур.) с потолком.
  */
 export function getHeroSpecBonus(hero, unitTypeId) {
   const meta = unitTypeId ? getCreatureSpecMeta(unitTypeId) : null;
@@ -2105,7 +2141,7 @@ export function getHeroSpecBonus(hero, unitTypeId) {
     creatureTier,
     heroId: hero.id || hero.sourceHeroId || null,
     heroName: hero.name || '',
-    statPct: Math.round(rank * 0.03 * 1000) / 1000,
+    statPct: getCreatureSpecBonusPct(creatureTier, rank),
   };
 }
 

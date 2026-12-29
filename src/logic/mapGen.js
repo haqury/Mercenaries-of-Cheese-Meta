@@ -464,12 +464,8 @@ export function createExpedition(
     ? Number(extraConfig.difficulty)
     : DEFAULT_EXPEDITION_DIFFICULTY;
   const diffSpec = EXPEDITION_DIFFICULTIES[diffId];
-  // Повышенный масштаб сложности: компенсирует плоское снижение урона от защиты и даёт более плотные отряды врагов
   const ENEMY_RATING_SCALE = 1.05;
-  // Смягчение сложности от рейтинга для отрядов больше 1 героя (1г=100%, 2г=83%, 3г=71%, 4г=63%, 5г=56%, 6г=50%, 7г=45%)
-  const calcPartySizeDifficultyMult = (heroCount) => 1 / (1 + Math.max(0, heroCount - 1) * 0.2);
-  const partySizeScale = calcPartySizeDifficultyMult(clonedHeroes.length);
-  const scaledSquadPower = Math.max(80, Math.round(powerInfo.total * ENEMY_RATING_SCALE * partySizeScale));
+  const scaledSquadPower = Math.max(80, Math.round(powerInfo.total * ENEMY_RATING_SCALE));
   const basePowerBudget = Math.max(68, Math.round(scaledSquadPower * 0.62 * diffSpec.enemyPowerMult));
   const lootLevel = Math.max(
     1,
@@ -1156,8 +1152,7 @@ export function createExpedition(
       const rivalBasePower = Math.max(120, Math.round(rivalClone.power || calcSquadPower(rHeroes).total || basePowerBudget));
       rivalClone.basePower = rivalBasePower;
       if (homeEntry?.obj) {
-        const rivalPartyScale = calcPartySizeDifficultyMult(rHeroes.length);
-        const fairGuard = Math.max(45, Math.round(rivalBasePower * ENEMY_RATING_SCALE * rivalPartyScale * diffSpec.castleMult));
+        const fairGuard = Math.max(45, Math.round(rivalBasePower * ENEMY_RATING_SCALE * diffSpec.castleMult));
         homeEntry.obj.enemy = buildEnemyGroup(fairGuard, true, 0, homeEntry.obj.faction);
       }
       const totalCount = Math.max(1, rHeroes.length + rivalClone.supportUnits.length);

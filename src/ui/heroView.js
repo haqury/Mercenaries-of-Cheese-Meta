@@ -44,6 +44,7 @@ import {
   formatAuraEffectText,
   getAuraRadius,
   getAuraUpkeepMp,
+  getCreatureSpecBonusPct,
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
@@ -412,10 +413,10 @@ export function renderHeroView(container, app, actions) {
     const meta = getCreatureSpecMeta(id);
     if (!meta) return '';
     const lv = p.creatureSpecs?.[id] || 0;
-    const curStatPct = lv * 3;
-    const nextStatPct = (lv + 1) * 3;
-    const cost = getPerkUpgradeCost(hero, `spec:${id}`);
     const rankNum = meta.tierRank || meta.creatureLevel || 1;
+    const curStatPct = Math.round(getCreatureSpecBonusPct(rankNum, lv) * 1000) / 10;
+    const nextStatPct = Math.round(getCreatureSpecBonusPct(rankNum, lv + 1) * 1000) / 10;
+    const cost = getPerkUpgradeCost(hero, `spec:${id}`);
     const minLvNote = meta.requiredHeroLevel > 1 ? `, герой ≥ ${meta.requiredHeroLevel}` : ', с 1 ур.';
     const desc =
       meta.kind === 'wandering'

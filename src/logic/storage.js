@@ -2,6 +2,7 @@ import { INITIAL_TAVERN_SLOTS, STARTING_META_GOLD, STORAGE_KEY } from './constan
 import { createStarterRoster } from './heroes.js';
 import { createConsumable, generateShopStock } from './items.js';
 import { generatePvpRivals } from './pvp.js';
+import { calcSquadPower } from './formulas.js';
 import {
   createDefaultTournamentState,
   createEmptyCreatureReserve,
@@ -18,7 +19,7 @@ export function createInitialSave() {
   starter.inventory.push(createConsumable('hp_potion'), createConsumable('mp_potion'), createConsumable('scroll_shield'));
 
   return migrateSaveState({
-    version: 4,
+    version: 7,
     metaGold: STARTING_META_GOLD,
     tavernSlots: INITIAL_TAVERN_SLOTS,
     heroes: starter.heroes,
@@ -43,6 +44,7 @@ export function loadSave() {
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.heroes) || parsed.heroes.length === 0) {
       return createInitialSave();
     }
+    const prevVersion = Number(parsed.version || 0);
     if (!Array.isArray(parsed.pvpRivals) || parsed.pvpRivals.length === 0) {
       parsed.pvpRivals = generatePvpRivals(parsed.pvpSeed || 108);
     }
@@ -50,6 +52,37 @@ export function loadSave() {
       ...createInitialSave(),
       ...parsed,
     });
+    if (prevVersion < 5) {
+      // Однократная миграция к v5: по умолчанию оставляем 2D-модели
+      for (const h of merged.heroes || []) {
+        if (h) h.use3DModel = false;
+      }
+    }
+    if (prevVersion < 7) {
+      // Пересчитываем кэшированные рейтинги соперников и заявок под обновлённую формулу v7
+      if (Array.isArray(merged.pvpRivals)) {
+        merged.pvpRivals = merged.pvpRivals
+          .map((r) => {
+            const powerInfo = calcSquadPower(r.heroes || []);
+            return {
+              ...r,
+              powerInfo,
+              power: powerInfo.total,
+              rewardMetaGold: Math.round(35 + powerInfo.total * 0.25),
+            };
+          })
+          .sort((a, b) => a.power - b.power);
+      }
+      if (merged.tournament?.registered && Array.isArray(merged.tournament.heroIds)) {
+        const th = merged.heroes.filter((h) => merged.tournament.heroIds.includes(h.id));
+        merged.tournament.power = calcSquadPower(th).total;
+      }
+      if (merged.raidRegistration?.registered && Array.isArray(merged.raidRegistration.heroIds)) {
+        const rh = merged.heroes.filter((h) => merged.raidRegistration.heroIds.includes(h.id));
+        merged.raidRegistration.power = calcSquadPower(rh).total;
+      }
+      merged.version = 7;
+    }
     merged.tavernSlots = Math.max(INITIAL_TAVERN_SLOTS, Math.floor(Number(merged.tavernSlots || INITIAL_TAVERN_SLOTS)));
     if (!Array.isArray(merged.shopStock) || merged.shopStock.length === 0) {
       const avgLv = merged.heroes.reduce((a, h) => a + (h.level || 1), 0) / Math.max(1, merged.heroes.length);

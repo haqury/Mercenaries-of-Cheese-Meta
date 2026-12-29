@@ -67,6 +67,8 @@ import {
   formatAuraEffectText,
   getAuraRadius,
   getAuraUpkeepMp,
+  getCreatureSpecBonusPct,
+  getCreatureSpecPerRankPct,
   getPerkUpgradeCost,
   getRangedAreaSize,
   getRangedModeBase,
@@ -764,9 +766,9 @@ function renderSquadMenuModalHtml(exp, squad, app) {
       const meta = getCreatureSpecMeta(id);
       if (!meta) return '';
       const lv = p.creatureSpecs?.[id] || 0;
-      const statPct = (lv || 1) * 3;
-      const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
       const rankNum = meta.tierRank || meta.creatureLevel || 1;
+      const statPct = Math.round(getCreatureSpecBonusPct(rankNum, Math.max(1, lv)) * 1000) / 10;
+      const cost = getPerkUpgradeCost(selHero, `spec:${id}`);
       const minLvNote = meta.requiredHeroLevel > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
       const desc =
         meta.kind === 'wandering'
@@ -870,7 +872,7 @@ function renderSquadMenuModalHtml(exp, squad, app) {
                Макс. бонус отряда: <strong class="gold">${esc(bestSpec.heroName)}</strong> — HP/урон/защита +${specPct}% (не стакается).
              </div>`
           : `<div class="muted" style="font-size:11.5px;margin-top:6px;">
-               Даёт +3% HP, +3% урона и +3% защиты за уровень специализации (не стакается между героями в отряде).
+               Даёт +${Math.round(getCreatureSpecPerRankPct(tpl.tierRank || tpl.creatureLevel || 1) * 1000) / 10}% HP, урона и защиты за уровень специализации (не стакается между героями в отряде).
              </div>`
       }
       <div class="homm-sec-label" style="margin-top:10px;">Сопротивление стихиям</div>

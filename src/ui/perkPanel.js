@@ -10,6 +10,7 @@ import {
   getAbilityRequirement,
   formatAuraEffectText,
   getAuraRadius,
+  getCreatureSpecPerRankPct,
   getHeroSpecBonus,
   getMeleeDebuffSpec,
   getPerkUpgradeCost,
@@ -70,11 +71,12 @@ function getBranchSummary(perks, branchId, hero = null) {
     const bonus = hero ? getHeroSpecBonus(hero, uid) : null;
     const rankNum = meta?.tierRank || meta?.creatureLevel || 1;
     const minLvNote = (meta?.requiredHeroLevel || 1) > 1 ? `герой ≥ ${meta.requiredHeroLevel}` : 'с 1 ур.';
-    const statPct = bonus && r > 0 ? Math.round(bonus.statPct * 100) : 0;
+    const perRankPct = Math.round(getCreatureSpecPerRankPct(rankNum) * 1000) / 10;
+    const statPct = bonus && r > 0 ? Math.round(bonus.statPct * 1000) / 10 : 0;
     const prefix = meta?.kind === 'wandering' ? `Бродячее (ранг ${rankNum}, ${minLvNote})` : `Ранг ${rankNum} (${minLvNote})`;
     return r > 0
       ? `${prefix} · +${statPct}% HP/урон/защита (${meta?.name || ''}, макс. в отряде)`
-      : `${prefix} · +3% HP/урон/защита за ур. (макс. в отряде)`;
+      : `${prefix} · +${perRankPct}% HP/урон/защита за ур. (макс. в отряде)`;
   }
   return '';
 }

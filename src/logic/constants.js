@@ -292,9 +292,9 @@ export function getDefaultCreatureResists(tpl) {
   return res;
 }
 
-// Единые базовые характеристики для всех образов — выбор внешности НЕ влияет на статы!
+// Единые базовые характеристики для всех образов — выбор внешности и уровень НЕ дают автоматического прироста статов!
 export const BASE_HERO_STATS = { hp: 120, atk: 12, def: 8, ranged: 11, mag: 11, mp: 35, spd: 10 };
-export const BASE_HERO_GROWTH = { hp: 22, atk: 2.2, def: 0.9, ranged: 2.0, mag: 2.2, mp: 7, spd: 0.2 };
+export const BASE_HERO_GROWTH = { hp: 0, atk: 0, def: 0, ranged: 0, mag: 0, mp: 0, spd: 0 };
 
 // Образы героев — ТОЛЬКО внешность (имя/цвет/силуэт). Никаких встроенных способностей, заклинаний или бонусов статов!
 export const ROLES = {
@@ -1680,8 +1680,8 @@ export const ENEMY_TEMPLATES = {
   bandit: { id: 'bandit', creatureType: 'living', resists: { water: 5, earth: 10, air: 5, fire: 0, light: 200, dark: -5 }, name: 'Разбойник', short: 'РЗБ', color: '#9c6244', tier: 2, cost: 65, isCreature: true, hp: 48, atk: 10, def: 8, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 34 },
   orc: { id: 'orc', creatureType: 'living', resists: { water: 0, earth: 20, air: 0, fire: 15, light: 200, dark: 0 }, name: 'Орк-боец', short: 'ОРК', color: '#4f7a4b', tier: 2, cost: 85, isCreature: true, hp: 68, atk: 14, def: 12, mag: 0, spd: 8, moveRange: 4, range: 1, powerWeight: 48 },
   cultist: { id: 'cultist', creatureType: 'living', resists: { water: 10, earth: 0, air: 10, fire: 15, light: 200, dark: 40 }, name: 'Культист', short: 'КЛТ', color: '#7b529c', tier: 2, cost: 70, isCreature: true, hp: 40, atk: 11, def: 6, mag: 10, spd: 10, moveRange: 4, range: 6, powerWeight: 36 },
-  dark_knight: { id: 'dark_knight', creatureType: 'undead', faction: 'undead', resists: { water: 20, earth: 25, air: 10, fire: 15, light: -20, dark: 200 }, name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, cost: 140, isCreature: true, hp: 115, atk: 22, def: 19, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 84 },
-  captain: { id: 'captain', creatureType: 'living', resists: { water: 15, earth: 20, air: 10, fire: 15, light: 200, dark: 10 }, name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, cost: 175, isCreature: true, hp: 145, atk: 26, def: 22, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 105 },
+  dark_knight: { id: 'dark_knight', creatureType: 'undead', faction: 'undead', resists: { water: 20, earth: 25, air: 10, fire: 15, light: -20, dark: 200 }, name: 'Тёмный рыцарь', short: 'ТМР', color: '#4c4654', tier: 3, cost: 140, isCreature: true, hp: 88, atk: 16, def: 14, mag: 0, spd: 9, moveRange: 5, range: 1, powerWeight: 62 },
+  captain: { id: 'captain', creatureType: 'living', resists: { water: 15, earth: 20, air: 10, fire: 15, light: 200, dark: 10 }, name: 'Комендант', short: 'КМД', color: '#7c3c3c', tier: 3, cost: 155, isCreature: true, hp: 96, atk: 17, def: 15, mag: 0, spd: 10, moveRange: 5, range: 1, powerWeight: 68 },
   elder_dragon: { id: 'elder_dragon', creatureType: 'fire', element: 'fire', resists: { water: -15, earth: 35, air: 25, fire: 200, light: 25, dark: 20 }, name: 'Древний дракон', short: 'ДРК', color: '#c44b3b', tier: 7, cost: 850, isCreature: true, isBossMonster: true, hp: 720, atk: 58, def: 46, mag: 18, spd: 12, moveRange: 6, range: 1, powerWeight: 520 },
   lich_archon: { id: 'lich_archon', creatureType: 'undead', faction: 'undead', resists: { water: 40, earth: 20, air: 25, fire: 0, light: -15, dark: 200 }, name: 'Архонт личей', short: 'ЛЧХ', color: '#4d7a8f', tier: 7, cost: 800, isCreature: true, isBossMonster: true, hp: 580, atk: 48, def: 38, mag: 32, spd: 11, moveRange: 4, range: 6, powerWeight: 500 },
   void_behemoth: { id: 'void_behemoth', creatureType: 'dark', element: 'dark', resists: { water: 25, earth: 40, air: 20, fire: 25, light: -20, dark: 200 }, name: 'Бегемот бездны', short: 'БГМ', color: '#6b4280', tier: 8, cost: 1100, isCreature: true, isBossMonster: true, hp: 960, atk: 68, def: 56, mag: 14, spd: 10, moveRange: 5, range: 1, powerWeight: 680 },

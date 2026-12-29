@@ -1,12 +1,12 @@
-import { BASE_HERO_GROWTH, BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, CREATURE_TYPES, ELEMENT_IDS, INVESTABLE_STATS, createZeroResists, getCreatureTemplate } from './constants.js';
-import { countSpentPerks } from '../perks.js';
+import { BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, CREATURE_TYPES, ELEMENT_IDS, INVESTABLE_STATS, createZeroResists, getCreatureSpecMeta, getCreatureTemplate } from './constants.js';
+import { SPELL_CATALOG, countSpentPerks, getCreatureSpecBonusPct } from '../perks.js';
 import { getHeroVisualStatBonus, getHeroWeaponDamageProfile, hasDualWieldAttack, isMountItem } from '../state.js';
 
 export function xpToNextLevel(level) {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
   let xp = 90;
   for (let i = 2; i <= lv; i++) {
-    const mult = i <= 20 ? 1.5 : Math.floor((i - 1) / 10);
+    const mult = i <= 30 ? 1.2 : i <= 50 ? 1.5 : i <= 80 ? 2 : 3;
     xp = Math.round(xp * mult);
     if (!Number.isFinite(xp) || xp >= Number.MAX_SAFE_INTEGER) {
       return Number.MAX_SAFE_INTEGER;
@@ -15,16 +15,15 @@ export function xpToNextLevel(level) {
   return xp;
 }
 
-export function getHeroBaseStats(hero) {
-  const lvBonus = Math.max(0, (hero?.level || 1) - 1);
+export function getHeroBaseStats() {
   return {
-    hp: Math.round(BASE_HERO_STATS.hp + BASE_HERO_GROWTH.hp * lvBonus),
-    atk: Math.round(BASE_HERO_STATS.atk + BASE_HERO_GROWTH.atk * lvBonus),
-    def: Math.round(BASE_HERO_STATS.def + BASE_HERO_GROWTH.def * lvBonus),
-    ranged: Math.round(BASE_HERO_STATS.ranged + BASE_HERO_GROWTH.ranged * lvBonus),
-    mag: Math.round(BASE_HERO_STATS.mag + BASE_HERO_GROWTH.mag * lvBonus),
-    mp: Math.round(BASE_HERO_STATS.mp + BASE_HERO_GROWTH.mp * lvBonus),
-    spd: Math.round(BASE_HERO_STATS.spd + BASE_HERO_GROWTH.spd * lvBonus),
+    hp: BASE_HERO_STATS.hp,
+    atk: BASE_HERO_STATS.atk,
+    def: BASE_HERO_STATS.def,
+    ranged: BASE_HERO_STATS.ranged,
+    mag: BASE_HERO_STATS.mag,
+    mp: BASE_HERO_STATS.mp,
+    spd: BASE_HERO_STATS.spd,
   };
 }
 
@@ -169,28 +168,169 @@ export function calcItemPower(item) {
   );
 }
 
+// Калибровка: герой 1 ур. со стартовым мечом (physDmg 10, HP 120, DEF 8, ATK 12, SPD 10) = 145
+const BASE_LV1_EHP = 120 / (1 - 8 / 58);
+const BASE_LV1_DPS = 10 * (1 + 12 * 0.05) * (1 + (10 - 8) * 0.015);
+const HERO_POWER_SCALE = 145 / Math.sqrt(BASE_LV1_EHP * BASE_LV1_DPS);
+
+function getHeroSpecRankSum(hero) {
+  const perks = hero?.perks;
+  if (!perks) return 0;
+  if (perks.creatureSpecs && typeof perks.creatureSpecs === 'object') {
+    const sum = Object.values(perks.creatureSpecs).reduce(
+      (acc, v) => acc + Math.max(0, Math.floor(Number(v || 0))),
+      0
+    );
+    if (sum > 0) return sum;
+  }
+  return Math.max(0, Math.floor(Number(perks.creatureSpec?.rank || 0)));
+}
+
+function getHeroSummonRankSum(hero) {
+  const spells = hero?.perks?.spells;
+  if (!spells || typeof spells !== 'object') return 0;
+  let sum = 0;
+  for (const [id, rawRank] of Object.entries(spells)) {
+    if (SPELL_CATALOG[id]?.summonUnitId) {
+      sum += Math.max(0, Math.floor(Number(rawRank || 0)));
+    }
+  }
+  return sum;
+}
+
+function getHeroAuraBuckets(hero) {
+  const auras = hero?.perks?.auras || {};
+  let buffRankSum = 0;
+  let debuffRankSum = 0;
+  let elemRankSum = 0;
+  let bestValorRank = 0;
+  let bestBulwarkRank = 0;
+  let bestWeaknessRank = 0;
+  let bestFearRank = 0;
+
+  for (const [id, rawRank] of Object.entries(auras)) {
+    const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
+    if (rank <= 0) continue;
+    if (id.startsWith('valor')) {
+      buffRankSum += rank;
+      bestValorRank = Math.max(bestValorRank, rank);
+    } else if (id.startsWith('bulwark')) {
+      buffRankSum += rank;
+      bestBulwarkRank = Math.max(bestBulwarkRank, rank);
+    } else if (id.startsWith('weakness')) {
+      debuffRankSum += rank;
+      bestWeaknessRank = Math.max(bestWeaknessRank, rank);
+    } else if (id.startsWith('fear')) {
+      debuffRankSum += rank;
+      bestFearRank = Math.max(bestFearRank, rank);
+    } else if (id.startsWith('aura_light')) {
+      // Против живых (200% сопр. свету) аура света не даёт боевого плюса
+      continue;
+    } else {
+      elemRankSum += rank;
+    }
+  }
+  if (!Object.keys(auras).length && hero?.perks?.aura?.rank > 0) {
+    buffRankSum += Math.max(0, Math.floor(Number(hero.perks.aura.rank || 0)));
+  }
+  return { buffRankSum, debuffRankSum, elemRankSum, bestValorRank, bestBulwarkRank, bestWeaknessRank, bestFearRank };
+}
+
 /**
- * Рейтинг силы одного героя через реальную боевую эффективность:
- * нелинейная связка эффективного HP (с учётом защиты DEF/(DEF+50), лимит 99.9%)
- * и лучшей наступательной силы (атака/стрельба/магия + урон оружия и стихий),
- * умноженная на скорость, вампиризм, сопротивления, мобильность и вложенные перки.
- * Переносимые предметы (пояс/рюкзак) и базовый вклад аур добавляются линейно.
+ * Вычисляет реальные боевые показатели героя для рейтинга:
+ * - ehp: эффективное HP с учётом защиты DEF/(DEF+50), сопротивлений стихиям и половинного эффекта вампиризма;
+ * - dps: реальный урон удара по боевой формуле (урон оружия × (1 + стат * 0.05) + стихийный урон × (1 + маг * 0.05))
+ *   с учётом скорости, доп. ударов (attack_speed), контрударов, отсутствия ответки, AoE-пассивок,
+ *   мобильности, маны и прочих перков (специализации и призывы считаются отдельными виртуальными стеками);
+ * - extraFlat: переносимые предметы (пояс/рюкзак) и базовый вклад аур/навыков.
  */
-export function calcHeroPower(hero) {
+function calcHeroCombatMetrics(hero) {
   const s = getHeroTotalStats(hero);
-  const spentPerks = countSpentPerks(hero);
-  const auraSum = hero?.perks?.auras
-    ? Object.values(hero.perks.auras).reduce((a, v) => a + Math.max(0, v || 0), 0)
-    : hero?.perks?.aura?.rank || 0;
+  const cs = hero?.perks?.combatSkills || {};
+  const rs = hero?.perks?.rangedSkills || {};
+  const mp = hero?.perks?.magicPassives || {};
+
+  const attackSpeedRank = Math.max(0, Math.floor(Number(cs.attack_speed || 0)));
+  const retalRank = Math.max(0, Math.floor(Number(cs.retaliation || 0)));
+  const cfRank = Math.max(0, Math.floor(Number(cs.counter_frequency || 0)));
+  const noRetalRank = Math.max(0, Math.floor(Number(cs.no_retaliation || 0)));
+  const horizRank = Math.max(0, Math.floor(Number(cs.horizontal_strike || 0)));
+  const whirlRank = Math.max(
+    Number(cs.whirlwind_strike || 0),
+    Number(cs.whirlwind_strike_2 || 0),
+    Number(cs.whirlwind_strike_3 || 0)
+  );
+  const pierceRank = Math.max(
+    Number(cs.piercing_strike || 0),
+    Number(cs.piercing_strike_2 || 0),
+    Number(cs.piercing_strike_3 || 0)
+  );
+  const splashRank = Math.max(
+    Number(rs.splash || 0),
+    Number(rs.splash_2 || 0),
+    Number(rs.splash_3 || 0)
+  );
+  const lineRank = Math.max(
+    Number(rs.line || 0),
+    Number(rs.line_2 || 0),
+    Number(rs.line_3 || 0)
+  );
+  const explRank = Math.max(
+    Number(mp.explosive_magic_2 || 0),
+    Number(mp.explosive_magic_3 || 0),
+    Number(mp.explosive_magic_4 || 0)
+  );
+
+  const explicitlyModeled =
+    getHeroSpecRankSum(hero) +
+    getHeroSummonRankSum(hero) +
+    attackSpeedRank +
+    retalRank +
+    cfRank +
+    noRetalRank +
+    horizRank +
+    Math.max(0, Math.floor(whirlRank)) +
+    Math.max(0, Math.floor(pierceRank)) +
+    Math.max(0, Math.floor(splashRank)) +
+    Math.max(0, Math.floor(lineRank)) +
+    Math.max(0, Math.floor(explRank));
+  const spentPerks = Math.max(0, countSpentPerks(hero) - explicitlyModeled);
+
+  const auraBuckets = getHeroAuraBuckets(hero);
   const rangedRank = hero?.perks?.ranged?.rank || 0;
   const magicRank = hero?.perks?.magic?.rank || 0;
   const meleeRank = hero?.perks?.meleeDebuff?.rank || 0;
 
   const mainWep = getHeroWeaponDamageProfile(hero, false);
   const offWep = hasDualWieldAttack(hero) ? getHeroWeaponDamageProfile(hero, true) : null;
-  let totalPhysDmg = mainWep.physDmg + (offWep ? offWep.physDmg : 0);
-  let totalFlatElem = mainWep.totalFlatElem + (offWep ? offWep.totalFlatElem : 0);
+  const isMagicWep = Boolean(mainWep.isMagicWeaponEquipped);
+  const mainWt = hero?.mainHand?.weaponType || '';
+  const isRangedWep = mainWt === 'bow' || mainWt === 'crossbow' || (isMagicWep && (mp.magic_attack || 0) > 0);
+
+  const physStat = (mainWt === 'bow' || mainWt === 'crossbow')
+    ? Math.max(0, Number(s.ranged || 0))
+    : Math.max(0, Number(s.atk || 0));
+  const magStat = Math.max(0, Number(s.mag || 0));
+  const physScale = 1 + (isMagicWep ? magStat : physStat) * 0.05;
+  const magScale = 1 + magStat * 0.05;
+
+  const elemPctBonus = (el) => 1 + Math.max(0, Number(s.elemDmg?.[el] || 0)) / 100;
+  const sumElemDmg = (elemFlat) => {
+    if (!elemFlat) return 0;
+    let total = 0;
+    for (const el of ELEMENT_IDS) {
+      const v = Math.max(0, Number(elemFlat[el] || 0));
+      if (v > 0) total += v * magScale * elemPctBonus(el);
+    }
+    return total;
+  };
+
+  let strikeDmg = mainWep.physDmg * physScale + sumElemDmg(mainWep.elemFlat);
+  if (offWep) {
+    strikeDmg += offWep.physDmg * physScale + sumElemDmg(offWep.elemFlat);
+  }
   let lifestealPct = mainWep.lifestealPct || 0;
+
   const gearBonus = getHeroVisualStatBonus(hero);
   let gearResSum = ELEMENT_IDS.reduce((acc, el) => acc + Math.max(0, Number(gearBonus[`res_${el}`] || 0)), 0);
   let gearMoveRange = Math.max(0, Number(gearBonus.moveRange || 0));
@@ -200,14 +340,23 @@ export function calcHeroPower(hero) {
   for (const key of ['weapon', 'armor']) {
     const it = legacyEq[key];
     if (!it || !it.stats) continue;
-    totalPhysDmg += Math.max(0, Number(it.stats.physDmg || 0));
+    strikeDmg += Math.max(0, Number(it.stats.physDmg || 0)) * physScale;
     lifestealPct += Math.max(0, Number(it.stats.lifesteal || 0));
     gearMoveRange += Math.max(0, Number(it.stats.moveRange || 0));
     for (const el of ELEMENT_IDS) {
-      totalFlatElem += Math.max(0, Number(it.stats[`flat_${el}`] || 0));
+      const fv = Math.max(0, Number(it.stats[`flat_${el}`] || 0));
+      if (fv > 0) strikeDmg += fv * magScale * elemPctBonus(el);
       gearResSum += Math.max(0, Number(it.stats[`res_${el}`] || 0));
     }
   }
+
+  // Запасной расчёт урона, если у героя нет ни физ., ни стихийного урона оружия
+  if (strikeDmg <= 0) {
+    strikeDmg = Math.max(8, isMagicWep ? magStat * 1.45 : physStat);
+  }
+
+  // Небольшой вклад запаса маны (для магов/хилеров/бафферов)
+  const mpMult = 1 + Math.min(0.25, Math.max(0, Number(s.mp || 0) - 35) * 0.0025);
 
   // Все переносимые предметы отряда: пояс расходников и рюкзак героя
   let carriedItemsPower = 0;
@@ -218,98 +367,242 @@ export function calcHeroPower(hero) {
     if (item) carriedItemsPower += calcItemPower(item);
   }
 
-  // Эффективное HP с учётом процентной защиты (как в calcDamage, лимит 99.9%)
+  // Эффективное HP с учётом процентной защиты DEF / (DEF + 50), лимит 99.9%
   const safeDef = Math.max(0, Number(s.def || 0));
   const mitigation = Math.min(0.999, safeDef / (safeDef + 50));
-  const ehp = Math.max(1, Number(s.hp || 1)) / (1 - mitigation);
+  const baseEhp = Math.max(1, Number(s.hp || 1)) / (1 - mitigation);
 
-  // Основная наступательная сила + частичный вклад вторичных статов и маны
-  const mainStat = Math.max(0, Number(s.atk || 0), Number(s.ranged || 0), Number(s.mag || 0));
-  const totalTri = Math.max(0, Number(s.atk || 0)) + Math.max(0, Number(s.ranged || 0)) + Math.max(0, Number(s.mag || 0));
-  const mainOffense = mainStat + totalPhysDmg + totalFlatElem * 1.15;
-  const secOffense = Math.max(0, totalTri - mainStat) * 0.18;
-  const offense = Math.max(1, mainOffense + secOffense + Math.max(0, Number(s.mp || 0)) * 0.06);
-
-  // Боевые множители
   const spdMult = 1 + Math.max(0, Number(s.spd || 0) - 8) * 0.015;
-  const lifestealMult = 1 + Math.min(0.6, Math.max(0, lifestealPct) * 0.008);
+  const lifestealSqrt = Math.sqrt(1 + Math.min(0.6, Math.max(0, lifestealPct) * 0.008));
   const resAvg = gearResSum / Math.max(1, ELEMENT_IDS.length);
   const resMult = 1 + Math.min(0.6, Math.max(0, resAvg) * 0.004);
   const moveMult = 1 + Math.min(0.25, gearMoveRange * 0.035);
-  const perkMult = 1 + spentPerks * 0.003;
+  const perkMult = 1 + spentPerks * 0.005;
 
-  // Калибровка: герой 1 ур. со стартовым мечом (без доп. экипировки и перков) ≈ 145
-  const POWER_EXP = 0.6;
-  const BASE_RAW_LV1 = (120 / (1 - 8 / 58)) * (22 + (11 + 11) * 0.18 + 35 * 0.06) * 1.03;
-  const POWER_SCALE = 145 / Math.pow(BASE_RAW_LV1, POWER_EXP);
+  // Реальный вклад боевых пассивок, доп. ударов, контрударов и дальнего боя без ответки
+  const atkSpeedMult = 1 + attackSpeedRank * 0.58;
+  const retalMult = isRangedWep ? 1 : 1 + Math.min(0.55, retalRank * 0.02 + cfRank * 0.08);
+  const noRetalMult = isRangedWep
+    ? 1.18
+    : (noRetalRank > 0 ? 1 + Math.min(0.14, 0.06 + noRetalRank * 0.02) : 1);
+  const aoeMult =
+    1 +
+    Math.min(0.32, splashRank > 0 ? 0.08 + splashRank * 0.018 : 0) +
+    Math.min(0.24, horizRank * 0.014) +
+    Math.min(0.22, whirlRank > 0 ? 0.03 + whirlRank * 0.011 : 0) +
+    Math.min(0.2, pierceRank * 0.012) +
+    Math.min(0.2, lineRank * 0.013) +
+    Math.min(0.2, explRank * 0.012);
 
-  const combatProduct = Math.max(1, ehp * offense * spdMult * lifestealMult * resMult * moveMult);
-  const combatPower = POWER_SCALE * Math.pow(combatProduct, POWER_EXP) * perkMult;
+  const ehp = baseEhp * resMult * lifestealSqrt * (isRangedWep ? 1.08 : 1);
+  const dps = Math.max(1, strikeDmg) * atkSpeedMult * retalMult * noRetalMult * aoeMult * spdMult * moveMult * mpMult * lifestealSqrt * perkMult;
 
+  const baseAuraFlat = (auraBuckets.buffRankSum + auraBuckets.debuffRankSum + auraBuckets.elemRankSum) * 10;
   const extraFlat =
     carriedItemsPower +
-    auraSum * 10 +
+    baseAuraFlat +
     (rangedRank > 0 ? 5 : 0) +
     (magicRank > 0 ? 5 : 0) +
     (meleeRank > 0 ? 4 : 0);
 
-  return Math.round(combatPower + extraFlat);
+  const power = Math.round(HERO_POWER_SCALE * Math.sqrt(ehp * dps) + extraFlat);
+  return { ehp, dps, extraFlat, power, auraBuckets };
 }
 
 /**
- * Вес одного стартового существа поддержки / специализации (намеренно меньше веса героя).
+ * Собирает виртуальные стеки существ, доступные отряду по специализациям героев:
+ * - количество существ каждого вида = сумма рангов специализации в отряде;
+ * - бонус к HP, атаке и защите зависит от тира существа (+0.5%/ур. для T1 до +6.0%/ур. для T8 с потолком).
+ * Фактическое количество существ в отряде в рейтинге НЕ учитывается.
  */
-export function calcSupportUnitPower(unit) {
-  const tpl = getCreatureTemplate(unit?.typeId);
-  if (!tpl) return 18;
-  return Math.round(18 + (tpl.hp * 0.08 + tpl.def * 0.4 + (unit.specRank || 0) * 4));
-}
+function collectSpecVirtualStacks(heroes) {
+  const countByType = new Map();
+  const maxRankByType = new Map();
 
-/**
- * Рейтинг отряда с учётом героев, перков, аур, стартовых существ специализации
- * и нелинейного штрафа за перекос силы в одного героя.
- */
-export function calcSquadPower(heroes, extraUnits = []) {
-  const unitsWeight = (extraUnits || []).reduce((acc, u) => acc + calcSupportUnitPower(u), 0);
-
-  if (!heroes || heroes.length === 0) {
-    return {
-      sum: 0,
-      unitsWeight,
-      avg: 0,
-      maxHeroPower: 0,
-      skewPenalty: 0,
-      skewRatio: 0,
-      total: unitsWeight,
-      perHero: [],
-    };
-  }
-
-  const perHero = heroes.map((h) => ({ id: h.id, name: h.name, power: calcHeroPower(h) }));
-  const sum = perHero.reduce((acc, p) => acc + p.power, 0);
-  const avg = sum / perHero.length;
-  const maxHeroPower = Math.max(...perHero.map((p) => p.power));
-
-  let skewPenalty = 0;
-  if (perHero.length >= 2 && avg > 0) {
-    for (const p of perHero) {
-      const threshold = avg * 1.1;
-      if (p.power > threshold) {
-        const excessRatio = (p.power - threshold) / avg;
-        skewPenalty += Math.pow(excessRatio, 1.85) * avg * 1.15;
+  for (const h of heroes || []) {
+    const perks = h?.perks;
+    if (!perks) continue;
+    let hadAny = false;
+    const specs = perks.creatureSpecs;
+    if (specs && typeof specs === 'object') {
+      for (const [uid, rawRank] of Object.entries(specs)) {
+        const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
+        if (rank <= 0 || !getCreatureTemplate(uid)) continue;
+        hadAny = true;
+        countByType.set(uid, (countByType.get(uid) || 0) + rank);
+        maxRankByType.set(uid, Math.max(maxRankByType.get(uid) || 0, rank));
+      }
+    }
+    if (!hadAny && perks.creatureSpec?.rank > 0 && perks.creatureSpec.unitTypeId) {
+      const uid = perks.creatureSpec.unitTypeId;
+      const rank = Math.max(0, Math.floor(Number(perks.creatureSpec.rank || 0)));
+      if (rank > 0 && getCreatureTemplate(uid)) {
+        countByType.set(uid, (countByType.get(uid) || 0) + rank);
+        maxRankByType.set(uid, Math.max(maxRankByType.get(uid) || 0, rank));
       }
     }
   }
 
-  const roundedPenalty = Math.round(skewPenalty);
+  const stacks = [];
+  for (const [uid, count] of countByType.entries()) {
+    const tpl = getCreatureTemplate(uid);
+    if (!tpl || count <= 0) continue;
+    const bestRank = maxRankByType.get(uid) || 1;
+    const meta = getCreatureSpecMeta(uid);
+    const tier = Math.max(1, Math.floor(Number(meta?.tierRank || meta?.creatureLevel || tpl.tier || 1)));
+    const specMult = 1 + getCreatureSpecBonusPct(tier, bestRank);
+    const unitHp = Math.max(1, Math.round(Number(tpl.hp || 1) * specMult));
+    const unitDef = Math.max(0, Math.round(Number(tpl.def || 0) * specMult));
+    const baseAtk = Math.max(Number(tpl.atk || 0), Number(tpl.ranged || 0));
+    const unitAtk = Math.max(1, Math.round(baseAtk * specMult));
+    const mit = Math.min(0.999, unitDef / (unitDef + 50));
+    const ehp = (unitHp * count) / (1 - mit);
+    const spdMult = 1 + Math.max(0, Number(tpl.spd || 10) - 8) * 0.015;
+    const dps = unitAtk * count * spdMult;
+    stacks.push({ typeId: uid, count, specRank: bestRank, ehp, dps });
+  }
+  return stacks;
+}
+
+/**
+ * Собирает виртуальные стеки существ от заклинаний призыва (summon_*).
+ * Берётся один сильнейший призыв героя (по весу стека), с поправкой 0.78 на потерю первого хода и MP.
+ */
+function collectSummonVirtualStacks(heroes) {
+  const stacks = [];
+  for (const h of heroes || []) {
+    const spells = h?.perks?.spells;
+    if (!spells || typeof spells !== 'object') continue;
+    const s = getHeroTotalStats(h);
+    let best = null;
+    for (const [id, rawRank] of Object.entries(spells)) {
+      const meta = SPELL_CATALOG[id];
+      const rank = Math.max(0, Math.floor(Number(rawRank || 0)));
+      if (!meta?.summonUnitId || rank <= 0) continue;
+      const tpl = getCreatureTemplate(meta.summonUnitId);
+      if (!tpl) continue;
+      const mpCost = Number(meta.mpCost || 16);
+      if (s.mp < mpCost) continue;
+      const count = calcSummonCount(s.mag, rank, meta.tierRank || 1);
+      const effCount = count * 0.5;
+      const mit = Math.min(0.999, Math.max(0, Number(tpl.def || 0)) / (Math.max(0, Number(tpl.def || 0)) + 50));
+      const ehp = (Math.max(1, Number(tpl.hp || 1)) * effCount) / (1 - mit);
+      const baseAtk = Math.max(1, Number(tpl.atk || 0), Number(tpl.ranged || 0));
+      const spdMult = 1 + Math.max(0, Number(tpl.spd || 10) - 8) * 0.015;
+      const dps = baseAtk * effCount * spdMult;
+      const score = ehp * dps;
+      if (!best || score > best.score) {
+        best = { typeId: meta.summonUnitId, count: Math.max(1, Math.round(effCount)), ehp, dps, score };
+      }
+    }
+    if (best) stacks.push(best);
+  }
+  return stacks;
+}
+
+/**
+ * Рейтинг силы одного героя вместе с виртуальными стеками от специализаций и призывов.
+ */
+export function calcHeroPower(hero) {
+  if (!hero) return 0;
+  return calcSquadPower([hero]).total;
+}
+
+/**
+ * Фактическое количество существ в отряде не влияет на рейтинг:
+ * предполагается, что игрок берёт лимит существ, открытый его специализациями.
+ */
+export function calcSupportUnitPower() {
+  return 0;
+}
+
+/**
+ * Рейтинг отряда через дискретный интеграл Ланчестера (сортировка целей по угрозе dps/ehp):
+ * включает всех героев, виртуальные стеки от специализаций и сильнейший призыв каждого героя
+ * (фактическое количество существ в отряде игнорируется).
+ * На малых отрядах (1–2 героя) ауры оцениваются мягко (плоско), а при 3–7 героях —
+ * дополнительно учитывается их командный множитель на весь отряд.
+ */
+export function calcSquadPower(heroes) {
+  if (!heroes || heroes.length === 0) {
+    return {
+      sum: 0,
+      unitsWeight: 0,
+      avg: 0,
+      maxHeroPower: 0,
+      skewPenalty: 0,
+      skewRatio: 0,
+      total: 0,
+      perHero: [],
+    };
+  }
+
+  const metrics = heroes.map((h) => {
+    const m = calcHeroCombatMetrics(h);
+    const heroSoloPower = heroes.length === 1
+      ? null
+      : calcSquadPower([h]).total;
+    return {
+      id: h.id,
+      name: h.name,
+      personalPower: m.power,
+      soloPower: heroSoloPower,
+      ehp: m.ehp,
+      dps: m.dps,
+      extraFlat: m.extraFlat,
+      auraBuckets: m.auraBuckets,
+    };
+  });
+  const totalExtraFlat = metrics.reduce((acc, p) => acc + p.extraFlat, 0);
+  const specStacks = collectSpecVirtualStacks(heroes);
+  const summonStacks = collectSummonVirtualStacks(heroes);
+
+  // Для малых отрядов (1–2 героя) ауры уже учтены плоско; на 3–7 героях добавляем командный множитель
+  let teamAuraMult = 1;
+  if (heroes.length >= 3) {
+    let bestBuff = 0;
+    let bestDebuff = 0;
+    for (const m of metrics) {
+      bestBuff = Math.max(bestBuff, m.auraBuckets.bestValorRank + m.auraBuckets.bestBulwarkRank);
+      bestDebuff = Math.max(bestDebuff, m.auraBuckets.bestWeaknessRank + m.auraBuckets.bestFearRank);
+    }
+    const extraAllies = heroes.length - 2;
+    teamAuraMult = 1 + Math.min(0.35, (bestBuff * 0.008 + bestDebuff * 0.006) * extraAllies);
+  }
+
+  const fighters = [
+    ...metrics.map((p) => ({ ehp: p.ehp, dps: p.dps, count: 1 })),
+    ...specStacks.map((st) => ({ ehp: st.ehp, dps: st.dps, count: st.count })),
+    ...summonStacks.map((st) => ({ ehp: st.ehp, dps: st.dps, count: st.count })),
+  ].sort((a, b) => (b.dps / Math.max(1, b.ehp)) - (a.dps / Math.max(1, a.ehp)));
+
+  let remDps = fighters.reduce((acc, f) => acc + f.dps, 0);
+  let area = 0;
+  for (const f of fighters) {
+    const attrition = (2 * f.count - 1) / (4 * f.count);
+    area += f.ehp * Math.max(0, remDps - f.dps * attrition);
+    remDps -= f.dps;
+  }
+  const combatTotal = Math.round(HERO_POWER_SCALE * Math.sqrt(Math.max(0, area) / 0.75) * teamAuraMult);
+  const total = combatTotal + totalExtraFlat;
+
+  const perHero = metrics.map((p) => ({
+    id: p.id,
+    name: p.name,
+    power: heroes.length === 1 ? total : p.soloPower,
+  }));
+  const sum = perHero.reduce((acc, p) => acc + p.power, 0);
+  const avg = sum / perHero.length;
+  const maxHeroPower = Math.max(...perHero.map((p) => p.power));
+
   return {
     sum,
-    unitsWeight,
+    unitsWeight: 0,
     avg: Math.round(avg),
     maxHeroPower,
-    skewPenalty: roundedPenalty,
+    skewPenalty: 0,
     skewRatio: avg > 0 ? Number((maxHeroPower / avg).toFixed(2)) : 1,
-    total: sum + roundedPenalty + unitsWeight,
+    total,
     perHero,
   };
 }
