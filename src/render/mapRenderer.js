@@ -1,7 +1,7 @@
 import { drawDwellingFromCastle, preloadTownPanoramas } from '../castleScene.js';
 import { OBJECT_TYPES, TILE_TYPES } from '../logic/constants.js';
-import { getEnemyThreatInfo } from '../logic/mapGen.js';
-import { findMapPath, getActiveSquad, getAggroEnemyAt, getSquadAt, getStepCost, getValidSplitTiles, isPassable } from '../logic/mapLogic.js';
+import { getEnemyThreatInfo, isPassable } from '../logic/mapGen.js';
+import { findMapPath, getActiveSquad, getAggroEnemyAt, getSquadAt, getStepCost, getValidSplitTiles } from '../logic/mapLogic.js';
 import { drawUnitSprite } from '../sprites.js';
 import {
   fbm2D,
