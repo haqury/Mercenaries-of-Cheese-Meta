@@ -8,6 +8,7 @@ import {
   MAX_SUPPORT_UNITS,
   OBJECT_TYPES,
   RESOURCE_META,
+  ROAD_MOVE_COST,
   TOWN_HALL_LEVELS,
   getCastleDwellingsDef,
   getCreatureTemplate,
@@ -273,7 +274,8 @@ export function isValidSplitTile(expedition, sourceSquad, x, y, maxDist = 2) {
   if (
     obj &&
     ((obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) ||
-      (obj.type === OBJECT_TYPES.CASTLE && !obj.captured))
+      obj.type === OBJECT_TYPES.CASTLE ||
+      obj.type === OBJECT_TYPES.MINE)
   ) {
     return false;
   }
@@ -729,15 +731,38 @@ class MinHeap {
   }
 }
 
-function octileHeuristic(ax, ay, bx, by) {
-  const dx = Math.abs(bx - ax);
-  const dy = Math.abs(by - ay);
-  // Минимальная стоимость шага по дороге = 0.75
-  return (Math.max(dx, dy) + (1.41 - 1) * Math.min(dx, dy)) * 0.75;
+export function isSouthOnlyEntranceObject(obj) {
+  return Boolean(obj && (obj.type === OBJECT_TYPES.CASTLE || obj.type === OBJECT_TYPES.MINE));
 }
 
 /**
- * Поиск кратчайшего 8-направленного пути (HoMM3 A*) с учётом дорог, лесов и диагоналей ×1.41.
+ * Проверка перехода с (fromX, fromY) на (toX, toY):
+ * - в замки и шахты можно зайти строго с южной клетки (x, y + 1);
+ * - из замков и шахт отряд выходит также строго на юг (x, y + 1).
+ */
+export function canEnterTileFrom(expedition, fromX, fromY, toX, toY) {
+  const fromTile = expedition?.tiles?.[fromY]?.[fromX];
+  const toTile = expedition?.tiles?.[toY]?.[toX];
+  if (!toTile || !isPassable(toTile)) return false;
+  if (fromTile && isSouthOnlyEntranceObject(fromTile.object)) {
+    if (toX !== fromX || toY !== fromY + 1) return false;
+  }
+  if (isSouthOnlyEntranceObject(toTile.object)) {
+    return fromX === toX && fromY === toY + 1;
+  }
+  return true;
+}
+
+function octileHeuristic(ax, ay, bx, by) {
+  const dx = Math.abs(bx - ax);
+  const dy = Math.abs(by - ay);
+  // Допустимая эвристика с минимальной стоимостью шага по дороге (ROAD_MOVE_COST)
+  return (Math.max(dx, dy) + (1.41 - 1) * Math.min(dx, dy)) * ROAD_MOVE_COST;
+}
+
+/**
+ * Поиск кратчайшего 8-направленного пути (HoMM3 A*) с приоритетом ускоренных дорог,
+ * запретом диагонального протискивания и входом в замки/шахты строго с юга.
  */
 export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
   const sq = fromSquad || getActiveSquad(expedition);
@@ -764,7 +789,7 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
   heap.push({ idx: startIdx, x: sq.x, y: sq.y, g: 0, f: octileHeuristic(sq.x, sq.y, targetX, targetY) });
 
   let iterations = 0;
-  const maxIterations = Math.min(18000, size * 2);
+  const maxIterations = Math.min(45000, Math.round(size * 2.5));
 
   while (heap.size > 0 && iterations++ < maxIterations) {
     const cur = heap.pop();
@@ -783,13 +808,13 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
     }
     closed[cur.idx] = 1;
 
-    // Не проходим сквозь живых врагов или незахваченные замки, кроме конечной цели
+    // Не проходим сквозь живых врагов, замки и шахты (кроме конечной цели)
     if (cur.idx !== startIdx) {
       const curObj = expedition.tiles[cur.y][cur.x].object;
       const isBlockedByEncounter =
         curObj &&
         ((curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared) ||
-          (curObj.type === OBJECT_TYPES.CASTLE && !curObj.captured));
+          isSouthOnlyEntranceObject(curObj));
       if (isBlockedByEncounter) continue;
     }
 
@@ -800,16 +825,16 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const nextIdx = ny * cols + nx;
       if (closed[nextIdx]) continue;
-      const nextTile = expedition.tiles[ny][nx];
-      if (!isPassable(nextTile)) continue;
+      if (!canEnterTileFrom(expedition, cur.x, cur.y, nx, ny)) continue;
 
-      // Запрет «протискивания» по диагонали между двумя горами/водой
+      // Запрет «протискивания» по диагонали между двумя горами/водой/лесом
       if (d.dx !== 0 && d.dy !== 0) {
         const side1 = expedition.tiles[cur.y][nx];
         const side2 = expedition.tiles[ny][cur.x];
         if (!isPassable(side1) && !isPassable(side2)) continue;
       }
 
+      const nextTile = expedition.tiles[ny][nx];
       const stepCost = getTileMoveCost(nextTile) * d.mult;
       const tentativeG = cur.g + stepCost;
       if (tentativeG < gScore[nextIdx]) {

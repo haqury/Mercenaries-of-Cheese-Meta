@@ -9,11 +9,13 @@ import {
   EXPEDITION_DIFFICULTY_IDS,
   ENEMY_GROUPS,
   ENEMY_TEMPLATES,
+  GRASS_MOVE_COST,
   MAP_SIZES,
   MAX_EXPEDITION_UNITS,
   MINE_RESOURCE_DEFS,
   OBJECT_TYPES,
   RIVAL_FACTION_COLORS,
+  ROAD_MOVE_COST,
   SHRINE_TYPES,
   SUPPORT_TYPE_IDS,
   SUPPORT_UNIT_TYPES,
@@ -43,7 +45,7 @@ function markRoadTile(tiles, cols, rows, x, y) {
  * вливается в неё Т-образным перекрёстком — это математически гарантирует
  * отсутствие замкнутых колец и петель даже на тайловой сетке.
  */
-function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale = 1) {
+function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale = 1, noRoadSet = null) {
   const sx = Math.max(0, Math.min(cols - 1, Math.round(child.x)));
   const sy = Math.max(0, Math.min(rows - 1, Math.round(child.y)));
   const tx = Math.max(0, Math.min(cols - 1, Math.round(parent.x)));
@@ -53,15 +55,20 @@ function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale
   const dist = Math.hypot(dx, dy);
   const startKey = `${sx},${sy}`;
 
+  const isNoRoad = (x, y) => Boolean(noRoadSet && noRoadSet.has(`${x},${y}`));
+  const canRoad = (x, y) => x >= 1 && y >= 1 && x < cols - 1 && y < rows - 1 && !isNoRoad(x, y);
+
   if (dist < 0.5) {
-    markRoadTile(tiles, cols, rows, sx, sy);
-    roadSet.add(startKey);
+    if (!isNoRoad(sx, sy)) {
+      markRoadTile(tiles, cols, rows, sx, sy);
+      roadSet.add(startKey);
+    }
     return [{ x: sx + 0.5, y: sy + 0.5 }];
   }
 
   const nx = -dy / dist;
   const ny = dx / dist;
-  const amp = Math.min(3.6, Math.max(0.55, dist * 0.11)) * meanderScale;
+  const amp = Math.min(3.2, Math.max(0.5, dist * 0.1)) * meanderScale;
   const phase1 = Math.random() * Math.PI * 2;
   const phase2 = Math.random() * Math.PI * 2;
   const freq1 = dist > 16 ? 2.0 : 1.0;
@@ -71,9 +78,33 @@ function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale
   let prevX = sx;
   let prevY = sy;
   const polyPoints = [{ x: sx + 0.5, y: sy + 0.5 }];
-  markRoadTile(tiles, cols, rows, prevX, prevY);
-  roadSet.add(startKey);
+  if (!isNoRoad(prevX, prevY)) {
+    markRoadTile(tiles, cols, rows, prevX, prevY);
+    roadSet.add(startKey);
+  }
   const localAdded = new Set([startKey]);
+
+  const tryStepToward = (cx, cy) => {
+    const preferX = Math.abs(cx - prevX) >= Math.abs(cy - prevY) && prevX !== cx;
+    const candidates = [];
+    if (preferX) {
+      candidates.push([prevX + Math.sign(cx - prevX), prevY]);
+      if (prevY !== cy) candidates.push([prevX, prevY + Math.sign(cy - prevY)]);
+    } else if (prevY !== cy) {
+      candidates.push([prevX, prevY + Math.sign(cy - prevY)]);
+      if (prevX !== cx) candidates.push([prevX + Math.sign(cx - prevX), prevY]);
+    }
+    // Если мешает корпус замка/шахты — сначала обходим с юга (вниз)
+    candidates.push([prevX, prevY + 1]);
+    candidates.push([prevX + (cx >= prevX ? 1 : -1), prevY + 1]);
+    candidates.push([prevX + (cx >= prevX ? 1 : -1), prevY]);
+    candidates.push([prevX - (cx >= prevX ? 1 : -1), prevY]);
+    candidates.push([prevX, prevY - 1]);
+    for (const [nxp, nyp] of candidates) {
+      if (canRoad(nxp, nyp)) return { x: nxp, y: nyp };
+    }
+    return null;
+  };
 
   let joinedExisting = false;
   for (let i = 1; i <= steps && !joinedExisting; i++) {
@@ -91,11 +122,11 @@ function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale
 
     let stepGuard = cols + rows;
     while ((prevX !== cx || prevY !== cy) && stepGuard-- > 0) {
-      if (Math.abs(cx - prevX) >= Math.abs(cy - prevY) && prevX !== cx) {
-        prevX += Math.sign(cx - prevX);
-      } else if (prevY !== cy) {
-        prevY += Math.sign(cy - prevY);
-      }
+      const next = tryStepToward(cx, cy);
+      if (!next) break;
+      if (next.x === prevX && next.y === prevY) break;
+      prevX = next.x;
+      prevY = next.y;
       const key = `${prevX},${prevY}`;
       // Стыкуемся с уже проложенным деревом дорог без создания циклов
       if (roadSet.has(key) && !localAdded.has(key)) {
@@ -107,10 +138,14 @@ function carveRoadToTree(tiles, cols, rows, child, parent, roadSet, meanderScale
       roadSet.add(key);
       localAdded.add(key);
       polyPoints.push({ x: prevX + 0.5, y: prevY + 0.5 });
+      if (prevX === tx && prevY === ty) {
+        joinedExisting = true;
+        break;
+      }
     }
   }
 
-  if (!joinedExisting) {
+  if (!joinedExisting && !isNoRoad(tx, ty)) {
     const tKey = `${tx},${ty}`;
     markRoadTile(tiles, cols, rows, tx, ty);
     roadSet.add(tKey);
@@ -182,12 +217,12 @@ function paintTerrainBlob(tiles, cols, rows, cx, cy, rx, ry, type) {
   }
 }
 
-// HoMM3-шкала проходимости: дорога = 0.75, луг = 1.0; лес, горы и вода непроходимы
+// Шкала проходимости: дорога заметно быстрее обычной земли; лес, горы и вода непроходимы
 export function getTileMoveCost(tile) {
   if (!tile) return Infinity;
   if (tile.type === TILE_TYPES.MOUNTAIN || tile.type === TILE_TYPES.WATER || tile.type === TILE_TYPES.FOREST) return Infinity;
-  if (tile.type === TILE_TYPES.ROAD) return 0.75;
-  return 1.0;
+  if (tile.type === TILE_TYPES.ROAD) return ROAD_MOVE_COST;
+  return GRASS_MOVE_COST;
 }
 
 export function isPassable(tile) {
@@ -519,24 +554,29 @@ export function createExpedition(
     }
   };
 
+  const reservedEntranceSet = new Set();
+  const noRoadSet = new Set();
+
   const isFreeNear = (x, y, minSpacing = 4) => {
-    if (x < 2 || y < 2 || x >= cols - 2 || y >= rows - 2) return false;
+    if (x < 2 || y < 2 || x >= cols - 2 || y >= rows - 3) return false;
     const t = tiles[y][x];
     if (t.object) return false;
+    if (reservedEntranceSet.has(`${x},${y}`)) return false;
+    if (noRoadSet.has(`${x},${y}`)) return false;
     if (Math.hypot(x - start.x, y - start.y) < minSpacing) return false;
     if (Math.hypot(x - portal.x, y - portal.y) < minSpacing) return false;
     return true;
   };
 
   const pickPoint = (minSpacing = 4, preferMinX = 2, preferMaxX = cols - 3) => {
-    for (let tries = 0; tries < 220; tries++) {
+    for (let tries = 0; tries < 260; tries++) {
       const x = randInt(preferMinX, preferMaxX);
-      const y = randInt(2, rows - 3);
+      const y = randInt(2, rows - 4);
       if (isFreeNear(x, y, minSpacing)) return { x, y };
     }
-    for (let y = 2; y < rows - 2; y++) {
+    for (let y = 2; y < rows - 3; y++) {
       for (let x = 2; x < cols - 2; x++) {
-        if (!tiles[y][x].object) return { x, y };
+        if (!tiles[y][x].object && !reservedEntranceSet.has(`${x},${y}`) && !noRoadSet.has(`${x},${y}`)) return { x, y };
       }
     }
     return { x: Math.floor(cols / 2), y: Math.floor(rows / 2) };
@@ -621,13 +661,14 @@ export function createExpedition(
       }
       pos = found || {
         x: Math.max(2, Math.min(cols - 3, start.x + 7)),
-        y: Math.max(2, Math.min(rows - 3, start.y)),
+        y: Math.max(2, Math.min(rows - 4, start.y)),
       };
-      // Расчищаем прямой коридор от старта к первичному замку
-      const steps = Math.max(Math.abs(pos.x - start.x), Math.abs(pos.y - start.y), 1);
+      // Расчищаем коридор от старта к южным воротам первичного замка
+      const gateTargetY = Math.min(rows - 2, pos.y + 1);
+      const steps = Math.max(Math.abs(pos.x - start.x), Math.abs(gateTargetY - start.y), 1);
       for (let s = 0; s <= steps; s++) {
         const rx = Math.round(start.x + ((pos.x - start.x) * s) / steps);
-        const ry = Math.round(start.y + ((pos.y - start.y) * s) / steps);
+        const ry = Math.round(start.y + ((gateTargetY - start.y) * s) / steps);
         if (rx >= 0 && ry >= 0 && rx < cols && ry < rows && !isPassable(tiles[ry][rx])) {
           tiles[ry][rx].type = TILE_TYPES.GRASS;
         }
@@ -637,14 +678,21 @@ export function createExpedition(
       const maxX = Math.min(cols - 5, Math.max(minX + 4, Math.floor(cols * (0.3 + (i / Math.max(1, sizeSpec.castles)) * 0.58))));
       pos = pickPoint(Math.max(5, Math.floor(cols * 0.14)), minX, maxX);
     }
+    pos.y = Math.max(2, Math.min(rows - 4, pos.y));
     castlePositions.push(pos);
-    // Расчищаем землю под визуальный силуэт замка (2×2–3×2), оставляя проходимую дорогу прямо к воротам
-    for (let dy = -1; dy <= 1; dy++) {
+    // Замок стоит чуть выше дороги: защищаем корпус замка от прокладки дорог, а вход строго с юга (x, y + 1)
+    noRoadSet.add(`${pos.x},${pos.y}`);
+    noRoadSet.add(`${pos.x - 1},${pos.y}`);
+    noRoadSet.add(`${pos.x + 1},${pos.y}`);
+    noRoadSet.add(`${pos.x},${pos.y - 1}`);
+    reservedEntranceSet.add(`${pos.x},${pos.y + 1}`);
+    reservedEntranceSet.add(`${pos.x},${pos.y + 2}`);
+    for (let dy = -1; dy <= 2; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const cx = pos.x + dx;
         const cy = pos.y + dy;
         if (cx >= 0 && cy >= 0 && cx < cols && cy < rows) {
-          if (!isPassable(tiles[cy][cx]) || (dy === -1 && tiles[cy][cx].type === TILE_TYPES.FOREST)) {
+          if (!isPassable(tiles[cy][cx])) {
             tiles[cy][cx].type = TILE_TYPES.GRASS;
           }
         }
@@ -698,11 +746,11 @@ export function createExpedition(
     castleMetaList.push({ x: pos.x, y: pos.y, faction: castleFaction });
   }
 
-  // Узлы для минимального остовного дерева (MST) — единая сеть дорог без колец и петель
+  // Узлы для минимального остовного дерева (MST) — дороги идут к ЮЖНЫМ воротам замков, а не сквозь замки
   const roadNodes = [
     { x: start.x, y: start.y, kind: 'start' },
     { x: nearDwellPos.x, y: nearDwellPos.y, kind: 'dwelling' },
-    ...castlePositions.map((cp) => ({ x: cp.x, y: cp.y, kind: 'castle' })),
+    ...castlePositions.map((cp) => ({ x: cp.x, y: Math.min(rows - 2, cp.y + 1), kind: 'castle_gate' })),
     { x: portal.x, y: portal.y, kind: 'portal' },
   ];
   const roadSet = new Set();
@@ -710,14 +758,19 @@ export function createExpedition(
 
   const findFreeNearTile = (bx, by) => {
     const sx = Math.max(2, Math.min(cols - 3, bx));
-    const sy = Math.max(2, Math.min(rows - 3, by));
-    if (!tiles[sy][sx].object) return { x: sx, y: sy };
-    for (let r = 1; r <= 5; r++) {
+    const sy = Math.max(2, Math.min(rows - 4, by));
+    if (!tiles[sy][sx].object && !reservedEntranceSet.has(`${sx},${sy}`) && !noRoadSet.has(`${sx},${sy}`)) return { x: sx, y: sy };
+    for (let r = 1; r <= 6; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const cx = sx + dx;
           const cy = sy + dy;
-          if (cx >= 2 && cy >= 2 && cx < cols - 2 && cy < rows - 2 && !tiles[cy][cx].object) {
+          if (
+            cx >= 2 && cy >= 2 && cx < cols - 2 && cy < rows - 3 &&
+            !tiles[cy][cx].object &&
+            !reservedEntranceSet.has(`${cx},${cy}`) &&
+            !noRoadSet.has(`${cx},${cy}`)
+          ) {
             return { x: cx, y: cy };
           }
         }
@@ -726,13 +779,20 @@ export function createExpedition(
     return pickPoint(3);
   };
 
-  // Золотые рудники — один прямо рядом со стартом, остальные по регионам
+  // Шахты — вход строго с юга (x, y + 1); запоминаем для расстановки охраны и проверок проходимости
+  const minePositions = [];
   for (let i = 0; i < sizeSpec.mines; i++) {
     const pos =
       i === 0
         ? findFreeNearTile(start.x + randInt(3, 5), start.y - randInt(2, 4))
         : pickPoint(4);
+    pos.y = Math.max(2, Math.min(rows - 3, pos.y));
     const mineDef = MINE_RESOURCE_DEFS[i % MINE_RESOURCE_DEFS.length];
+    noRoadSet.add(`${pos.x},${pos.y}`);
+    reservedEntranceSet.add(`${pos.x},${pos.y + 1}`);
+    if (pos.y + 1 < rows && !isPassable(tiles[pos.y + 1][pos.x])) {
+      tiles[pos.y + 1][pos.x].type = TILE_TYPES.GRASS;
+    }
     placeObject(pos.x, pos.y, {
       id: makeId('mine'),
       type: OBJECT_TYPES.MINE,
@@ -742,7 +802,8 @@ export function createExpedition(
       captured: false,
       income: mineDef.resource === 'gold' ? 45 + (i % 2) * 15 : mineDef.income,
     });
-    if (i === 0) roadNodes.push({ x: pos.x, y: pos.y, kind: 'mine' });
+    minePositions.push({ x: pos.x, y: pos.y, isStarter: i === 0 });
+    if (i === 0) roadNodes.push({ x: pos.x, y: Math.min(rows - 2, pos.y + 1), kind: 'mine_gate' });
   }
 
   // Жилища существ (HoMM3 dwellings)
@@ -770,6 +831,7 @@ export function createExpedition(
     }
     return best && bestDist <= nearCastleRadius ? best.faction : null;
   };
+  const poiList = [];
   for (let i = 0; i < sizeSpec.dwellings; i++) {
     const pos =
       i === 0
@@ -794,6 +856,7 @@ export function createExpedition(
       weeklyGrowth: def.weeklyGrowth,
     });
     if (i === 0) roadNodes.push({ x: pos.x, y: pos.y, kind: 'dwelling' });
+    else poiList.push({ x: pos.x, y: pos.y, kind: 'dwelling', priority: 0.88 });
   }
 
   // Святилища / Обелиски / Источники
@@ -811,6 +874,7 @@ export function createExpedition(
       color: def.color,
       visited: false,
     });
+    poiList.push({ x: pos.x, y: pos.y, kind: 'shrine', priority: 0.9 });
   }
 
   // Сундуки (как в HoMM3: в 80% случаев предлагают 2 награды на выбор: золото, ресурсы, существа или фиксированный опыт 1→2 ур.)
@@ -877,8 +941,8 @@ export function createExpedition(
     const pos =
       i === 0
         ? { x: Math.min(cols - 2, start.x + 2), y: Math.max(2, start.y - 1) }
-        : pickPoint(2);
-    if (tiles[pos.y][pos.x].object) continue;
+        : pickPoint(3);
+    if (tiles[pos.y][pos.x].object || reservedEntranceSet.has(`${pos.x},${pos.y}`)) continue;
     const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.max(1, Math.hypot(cols, rows));
     const isChoice = i === 0 ? true : Math.random() < 0.8;
     const k1 = pick(allChestKinds);
@@ -896,15 +960,16 @@ export function createExpedition(
       gold: 0,
       opened: false,
     });
+    if (i > 0) poiList.push({ x: pos.x, y: pos.y, kind: 'chest', priority: 0.95 });
   }
 
-  // Кучки золота
+  // Кучки золота / ресурсов
   for (let i = 0; i < sizeSpec.goldPiles; i++) {
     const pos =
       i === 0
         ? { x: Math.min(cols - 2, start.x + 1), y: Math.min(rows - 2, start.y + 2) }
-        : pickPoint(2);
-    if (tiles[pos.y][pos.x].object) continue;
+        : pickPoint(3);
+    if (tiles[pos.y][pos.x].object || reservedEntranceSet.has(`${pos.x},${pos.y}`)) continue;
     placeObject(pos.x, pos.y, {
       id: makeId('gold'),
       type: OBJECT_TYPES.GOLD_PILE,
@@ -912,23 +977,25 @@ export function createExpedition(
       gold: randInt(35, 75),
       collected: false,
     });
+    if (i > 0) poiList.push({ x: pos.x, y: pos.y, kind: 'gold', priority: 0.86 });
   }
 
-  // Бродячие отряды обычных существ-стеков (на сложностях выше 1 их больше)
+  // Целевое количество отрядов охраны (проходы + охрана точек интереса + патрули)
   const wanderingEnemyCount = Math.max(
     diffId,
     Math.round(sizeSpec.enemies * (diffSpec.enemyCountMult || 1))
   );
-  for (let i = 0; i < wanderingEnemyCount; i++) {
-    const pos =
-      i === 0
-        ? { x: Math.min(cols - 3, start.x + 4), y: start.y }
-        : pickPoint(3);
-    if (tiles[pos.y][pos.x].object) continue;
-    const distNorm = Math.hypot(pos.x - start.x, pos.y - start.y) / Math.hypot(cols, rows);
-    const distFactor = (i === 0 ? 0.38 : 0.44 + distNorm * 0.76) * diffSpec.enemyPowerMult;
+  const placedGuardPositions = [];
+  const spawnEnemyAt = (ex, ey, distFactorOverride = null) => {
+    if (ex < 1 || ey < 1 || ex >= cols - 1 || ey >= rows - 1) return false;
+    const t = tiles[ey][ex];
+    if (!t || t.object) return false;
+    if (ex === start.x && ey === start.y) return false;
+    if (!isPassable(t)) t.type = TILE_TYPES.GRASS;
+    const distNorm = Math.hypot(ex - start.x, ey - start.y) / Math.max(1, Math.hypot(cols, rows));
+    const distFactor = (distFactorOverride ?? (0.42 + distNorm * 0.76)) * diffSpec.enemyPowerMult;
     const group = buildEnemyGroup(Math.max(32, Math.round(scaledSquadPower * distFactor)), false);
-    placeObject(pos.x, pos.y, {
+    t.object = {
       id: makeId('enemy'),
       type: OBJECT_TYPES.ENEMY,
       label: group.name,
@@ -936,8 +1003,10 @@ export function createExpedition(
       lootLevel: lootLevel + (distNorm > 0.55 ? 1 : 0),
       goldReward: Math.round((32 + group.power * 0.45) * diffSpec.goldRewardMult),
       cleared: false,
-    });
-  }
+    };
+    placedGuardPositions.push({ x: ex, y: ey });
+    return true;
+  };
 
   const initialSlotOrder = Array(MAX_EXPEDITION_UNITS).fill(null);
   const placedHeroIds = new Set();
@@ -1283,16 +1352,400 @@ export function createExpedition(
     };
   }
 
-  // Строим минимальное остовное дерево (Prim MST) и прокладываем тракт без единой петли
+  // Строим минимальное остовное дерево (Prim MST) и прокладываем тракт, огибая корпуса замков и шахт
   const mstEdges = buildRoadMst(roadNodes);
   for (const edge of mstEdges) {
-    const poly = carveRoadToTree(tiles, cols, rows, edge.child, edge.parent, roadSet, 0.92);
+    const poly = carveRoadToTree(tiles, cols, rows, edge.child, edge.parent, roadSet, 0.9, noRoadSet);
     if (poly.length >= 2) {
       roadPaths.push({
         from: { x: edge.parent.x, y: edge.parent.y, kind: edge.parent.kind },
         to: { x: edge.child.x, y: edge.child.y, kind: edge.child.kind },
         points: poly,
       });
+    }
+  }
+
+  // Короткий прямой подъезд с юга к воротам каждого замка, чтобы замок стоял чуть выше дороги
+  for (const cp of castlePositions) {
+    const gateY = Math.min(rows - 2, cp.y + 1);
+    const approachY = Math.min(rows - 1, cp.y + 2);
+    markRoadTile(tiles, cols, rows, cp.x, gateY);
+    roadSet.add(`${cp.x},${gateY}`);
+    if (approachY !== gateY) {
+      markRoadTile(tiles, cols, rows, cp.x, approachY);
+      roadSet.add(`${cp.x},${approachY}`);
+      roadPaths.push({
+        from: { x: cp.x, y: approachY, kind: 'castle_approach' },
+        to: { x: cp.x, y: gateY, kind: 'castle_gate' },
+        points: [{ x: cp.x + 0.5, y: approachY + 0.5 }, { x: cp.x + 0.5, y: gateY + 0.5 }],
+      });
+    }
+    // Сам тайл замка не является дорогой — визуально замок стоит чуть выше тракта
+    if (tiles[cp.y]?.[cp.x]?.type === TILE_TYPES.ROAD) {
+      tiles[cp.y][cp.x].type = TILE_TYPES.GRASS;
+    }
+  }
+
+  // 1) Природные барьеры между зонами (горные/лесные гряды) с узкими проходами по дорогам
+  //    Изредка (1–2 прохода на всю карту) оставляем узкий боковой обход.
+  const canPlaceBarrierTile = (bx, by) => {
+    if (bx < 1 || by < 0 || bx >= cols - 1 || by >= rows) return false;
+    const t = tiles[by][bx];
+    if (!t || t.object) return false;
+    const key = `${bx},${by}`;
+    if (roadSet.has(key) || reservedEntranceSet.has(key) || noRoadSet.has(key)) return false;
+    if (Math.hypot(bx - start.x, by - start.y) < 4) return false;
+    if (Math.hypot(bx - portal.x, by - portal.y) < 3) return false;
+    for (const cp of castlePositions) {
+      if (Math.abs(bx - cp.x) <= 1 && Math.abs(by - cp.y) <= 1) return false;
+    }
+    for (const mp of minePositions) {
+      if (Math.abs(bx - mp.x) <= 1 && Math.abs(by - mp.y) <= 1) return false;
+    }
+    return true;
+  };
+
+  const barrierCount = sizeSpec.id === 'S' ? 1 : sizeSpec.id === 'M' ? 2 : sizeSpec.id === 'L' ? 3 : 4;
+  const minBarrierX = Math.min(cols - 10, start.x + 11);
+  const maxBarrierX = Math.max(minBarrierX + 2, portal.x - 5);
+  const maxBypasses = barrierCount <= 2 ? 1 : 2;
+  const bypassesLeft = { count: maxBypasses };
+  const chokepointRoadTiles = [];
+  let totalBypassesCreated = 0;
+  const barrierLineTiles = new Set();
+
+  for (let b = 0; b < barrierCount && maxBarrierX > minBarrierX; b++) {
+    const baseX = Math.round(minBarrierX + ((maxBarrierX - minBarrierX) * (b + 0.5)) / barrierCount);
+    const biome = b % 2 === 0 ? TILE_TYPES.MOUNTAIN : TILE_TYPES.FOREST;
+    const phase = Math.random() * Math.PI * 2;
+    const allowBypass = bypassesLeft.count > 0 && Math.random() < 0.25;
+    const bypassY = allowBypass ? randInt(4, rows - 5) : -99;
+    if (allowBypass) {
+      bypassesLeft.count -= 1;
+      totalBypassesCreated += 1;
+    }
+
+    let prevBx = null;
+    for (let y = 0; y < rows; y++) {
+      const wave = Math.round(Math.sin(y * 0.17 + phase) * 2.1);
+      const bx = Math.max(2, Math.min(cols - 3, baseX + wave));
+      if (allowBypass && y === bypassY && !roadSet.has(`${bx},${y}`)) {
+        // Редкий узкий обход в стороне от дороги
+        prevBx = bx;
+        continue;
+      }
+      const xStart = prevBx === null ? bx : Math.min(prevBx, bx);
+      const xEnd = (prevBx === null ? bx : Math.max(prevBx, bx)) + 1;
+      prevBx = bx;
+      let hitRoadOnRow = false;
+      for (let tx = xStart; tx <= xEnd; tx++) {
+        if (roadSet.has(`${tx},${y}`)) {
+          chokepointRoadTiles.push({ x: tx, y, dir: 'v', barrierIdx: b });
+          hitRoadOnRow = true;
+          continue;
+        }
+        barrierLineTiles.add(`${tx},${y}`);
+        if (canPlaceBarrierTile(tx, y)) {
+          tiles[y][tx].type = (y + tx) % 5 === 0 ? TILE_TYPES.FOREST : biome;
+        }
+      }
+      if (!hitRoadOnRow && roadSet.has(`${bx},${y}`)) {
+        chokepointRoadTiles.push({ x: bx, y, dir: 'v', barrierIdx: b });
+      }
+    }
+  }
+
+  // 2) Расстановка охраны на узких проходах дорог (с укреплением флангов, чтобы нельзя было обойти)
+  const reinforceFlanks = (gx, gy, horiz) => {
+    const flanks = horiz ? [[0, -1], [0, 1], [0, -2], [0, 2]] : [[-1, 0], [1, 0], [-2, 0], [2, 0]];
+    for (const [fx, fy] of flanks) {
+      const tx = gx + fx;
+      const ty = gy + fy;
+      if (canPlaceBarrierTile(tx, ty)) {
+        tiles[ty][tx].type = Math.random() < 0.55 ? TILE_TYPES.MOUNTAIN : TILE_TYPES.FOREST;
+      }
+    }
+  };
+
+  const isFarFromGuards = (x, y, minDist = 5) =>
+    placedGuardPositions.every((g) => Math.hypot(g.x - x, g.y - y) >= minDist);
+
+  const starterGateKey = castlePositions[0]
+    ? `${castlePositions[0].x},${Math.min(rows - 2, castlePositions[0].y + 1)}`
+    : '';
+
+  // Каждый проход через природный барьер обязан охраняться мобом
+  for (const cp of chokepointRoadTiles) {
+    if (`${cp.x},${cp.y}` === starterGateKey) continue;
+    if (Math.hypot(cp.x - start.x, cp.y - start.y) < 3) continue;
+    if (tiles[cp.y]?.[cp.x]?.object) continue;
+    const roadN = roadSet.has(`${cp.x},${cp.y - 1}`) || roadSet.has(`${cp.x},${cp.y + 1}`);
+    const horiz = !roadN;
+    reinforceFlanks(cp.x, cp.y, horiz);
+    spawnEnemyAt(cp.x, cp.y);
+  }
+
+  // Дополнительно перекрываем ключевые перегоны тракта к порталу и замкам
+  const roadList = Array.from(roadSet)
+    .map((k) => {
+      const [rx, ry] = k.split(',').map(Number);
+      return { x: rx, y: ry };
+    })
+    .filter((p) => {
+      if (`${p.x},${p.y}` === starterGateKey) return false;
+      if (tiles[p.y]?.[p.x]?.object) return false;
+      if (Math.hypot(p.x - start.x, p.y - start.y) < 5) return false;
+      if (Math.hypot(p.x - portal.x, p.y - portal.y) < 2) return false;
+      return true;
+    })
+    .sort((a, b) => Math.hypot(a.x - start.x, a.y - start.y) - Math.hypot(b.x - start.x, b.y - start.y));
+
+  const targetRoadGuards = Math.max(2, Math.min(Math.floor(wanderingEnemyCount * 0.4), Math.ceil(roadList.length / 10)));
+  let roadGuardsPlaced = placedGuardPositions.length;
+  for (let i = 0; i < roadList.length && roadGuardsPlaced < targetRoadGuards; i++) {
+    const p = roadList[i];
+    if (!isFarFromGuards(p.x, p.y, 7)) continue;
+    const isVert = roadSet.has(`${p.x},${p.y - 1}`) || roadSet.has(`${p.x},${p.y + 1}`);
+    reinforceFlanks(p.x, p.y, !isVert);
+    if (spawnEnemyAt(p.x, p.y)) roadGuardsPlaced += 1;
+  }
+
+  // 3) Охрана шахт — моб встаёт строго на южный вход (x, y + 1), обойти невозможно!
+  for (const mp of minePositions) {
+    if (mp.isStarter && diffId === 1) continue;
+    const gx = mp.x;
+    const gy = Math.min(rows - 1, mp.y + 1);
+    if (!tiles[gy]?.[gx]?.object && Math.hypot(gx - start.x, gy - start.y) >= 3) {
+      spawnEnemyAt(gx, gy, mp.isStarter ? 0.42 : null);
+    }
+  }
+
+  // 4) Охрана большинства точек интереса (сундуки, ресурсы/золото, святилища, не-стартовые жилища):
+  //    окружаем нишей из леса/гор и ставим стража на единственный вход.
+  const canWrapPoiTile = (wx, wy) => {
+    if (wx < 0 || wy < 0 || wx >= cols || wy >= rows) return false;
+    const key = `${wx},${wy}`;
+    if (roadSet.has(key) || reservedEntranceSet.has(key) || noRoadSet.has(key)) return false;
+    const t = tiles[wy][wx];
+    if (!t || t.object) return false;
+    if (Math.hypot(wx - start.x, wy - start.y) <= 2) return false;
+    if (Math.hypot(wx - portal.x, wy - portal.y) <= 2) return false;
+    for (const cp of castlePositions) {
+      if (Math.abs(wx - cp.x) <= 1 && Math.abs(wy - cp.y) <= 2) return false;
+    }
+    for (const mp of minePositions) {
+      if (Math.abs(wx - mp.x) <= 1 && Math.abs(wy - mp.y) <= 1) return false;
+    }
+    return true;
+  };
+
+  for (const poi of poiList) {
+    if (Math.random() > poi.priority) continue;
+    if (Math.hypot(poi.x - start.x, poi.y - start.y) < 3) continue;
+    const approaches = [
+      { dx: 0, dy: 1 },
+      { dx: 1, dy: 0 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: -1 },
+    ];
+    // Предпочитаем ставить стража на уже открытый проход (дорогу или неблокируемый соседний тайл)
+    const candidates = [];
+    for (const d of approaches) {
+      const ax = poi.x + d.dx;
+      const ay = poi.y + d.dy;
+      if (ax < 1 || ay < 1 || ax >= cols - 1 || ay >= rows - 1) continue;
+      if (tiles[ay][ax].object) continue;
+      if (reservedEntranceSet.has(`${ax},${ay}`)) continue;
+      const score = (roadSet.has(`${ax},${ay}`) ? 4 : 0) + (!canWrapPoiTile(ax, ay) ? 2 : 0) + (d.dx === 0 && d.dy === 1 ? 1 : 0);
+      candidates.push({ x: ax, y: ay, score });
+    }
+    if (!candidates.length) continue;
+    candidates.sort((a, b) => b.score - a.score);
+    const chosen = candidates[0];
+
+    // Окружаем 7 остальных соседей (где безопасно), формируя нишу под охраной
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const wx = poi.x + dx;
+        const wy = poi.y + dy;
+        if (wx === chosen.x && wy === chosen.y) continue;
+        if (canWrapPoiTile(wx, wy)) {
+          tiles[wy][wx].type = (dx === 0 || dy === 0) && Math.random() < 0.55
+            ? TILE_TYPES.MOUNTAIN
+            : TILE_TYPES.FOREST;
+        }
+      }
+    }
+    if (!isPassable(tiles[chosen.y][chosen.x])) tiles[chosen.y][chosen.x].type = TILE_TYPES.GRASS;
+    spawnEnemyAt(chosen.x, chosen.y);
+
+    // Если какой-то другой проход к точке остался открытым (например, соседняя дорога), прикрываем и его (макс. 2 стража на точку)
+    let extraGuards = 0;
+    for (let dy = -1; dy <= 1 && extraGuards < 2; dy++) {
+      for (let dx = -1; dx <= 1 && extraGuards < 2; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const wx = poi.x + dx;
+        const wy = poi.y + dy;
+        if (wx === chosen.x && wy === chosen.y) continue;
+        if (wx < 1 || wy < 1 || wx >= cols - 1 || wy >= rows - 1) continue;
+        const nt = tiles[wy][wx];
+        if (!isPassable(nt) || nt.object) continue;
+        if (`${wx},${wy}` === starterGateKey) continue;
+        // Для диагонали проверяем, не закрыта ли она двумя ортогональными стенами/врагами
+        if (dx !== 0 && dy !== 0) {
+          const s1 = tiles[poi.y][wx];
+          const s2 = tiles[wy][poi.x];
+          const b1 = !isPassable(s1) || (s1.object?.type === OBJECT_TYPES.ENEMY && !s1.object.cleared);
+          const b2 = !isPassable(s2) || (s2.object?.type === OBJECT_TYPES.ENEMY && !s2.object.cleared);
+          if (b1 && b2) continue;
+        }
+        if (spawnEnemyAt(wx, wy)) extraGuards += 1;
+      }
+    }
+  }
+
+  // 5) Добираем оставшиеся патрули на карте до целевой численности
+  let fillTries = 0;
+  while (placedGuardPositions.length < wanderingEnemyCount && fillTries++ < 280) {
+    const pos = pickPoint(3);
+    if (tiles[pos.y][pos.x].object) continue;
+    if (!isFarFromGuards(pos.x, pos.y, 4)) continue;
+    spawnEnemyAt(pos.x, pos.y);
+  }
+
+  // 6) Гарантия связности (игнорируя врагов, но соблюдая южный вход в замки и шахты!)
+  const isSouthOnlyObj = (obj) => Boolean(obj && (obj.type === OBJECT_TYPES.CASTLE || obj.type === OBJECT_TYPES.MINE));
+  const computeReachable = (blockEnemies = false) => {
+    const vis = new Uint8Array(cols * rows);
+    const q = [{ x: start.x, y: start.y }];
+    vis[start.y * cols + start.x] = 1;
+    const dirs = [
+      [1, 0], [-1, 0], [0, 1], [0, -1],
+      [1, 1], [-1, 1], [1, -1], [-1, -1],
+    ];
+    let head = 0;
+    while (head < q.length) {
+      const cur = q[head++];
+      const curTile = tiles[cur.y][cur.x];
+      const curIsSouthOnly = isSouthOnlyObj(curTile.object);
+      for (const [dx, dy] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const idx = ny * cols + nx;
+        if (vis[idx]) continue;
+        const nextTile = tiles[ny][nx];
+        if (!isPassable(nextTile)) continue;
+        if (blockEnemies && nextTile.object?.type === OBJECT_TYPES.ENEMY && !nextTile.object.cleared) continue;
+        if (curIsSouthOnly && (dx !== 0 || dy !== 1)) continue;
+        if (isSouthOnlyObj(nextTile.object) && (dx !== 0 || dy !== -1)) continue;
+        if (dx !== 0 && dy !== 0) {
+          if (!isPassable(tiles[cur.y][nx]) && !isPassable(tiles[ny][cur.x])) continue;
+        }
+        vis[idx] = 1;
+        // Через замки и шахты транзитом не идём, но помечаем их достижимыми
+        if (!isSouthOnlyObj(nextTile.object)) q.push({ x: nx, y: ny });
+      }
+    }
+    return vis;
+  };
+
+  let reachable = computeReachable(false);
+  const mustReach = [
+    portal,
+    ...castlePositions.map((cp) => ({ x: cp.x, y: Math.min(rows - 2, cp.y + 1), forceOpen: true })),
+    ...minePositions.map((mp) => ({ x: mp.x, y: Math.min(rows - 1, mp.y + 1), forceOpen: true })),
+    ...poiList.map((p) => ({ x: p.x, y: p.y })),
+  ];
+  for (const target of mustReach) {
+    const tIdx = target.y * cols + target.x;
+    if (reachable[tIdx]) continue;
+    // Прорубаем чистый проход к ближайшей достижимой клетке
+    let best = start;
+    let bestD = Infinity;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        if (!reachable[y * cols + x]) continue;
+        if (isSouthOnlyObj(tiles[y][x].object)) continue;
+        const d = Math.abs(x - target.x) + Math.abs(y - target.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { x, y };
+        }
+      }
+    }
+    let cx = target.x;
+    let cy = target.y;
+    let guard = cols + rows;
+    let guardedCarve = false;
+    while ((cx !== best.x || cy !== best.y) && guard-- > 0) {
+      if (!isPassable(tiles[cy][cx])) {
+        tiles[cy][cx].type = TILE_TYPES.GRASS;
+        if (!guardedCarve && barrierLineTiles.has(`${cx},${cy}`) && !tiles[cy][cx].object) {
+          guardedCarve = spawnEnemyAt(cx, cy);
+        }
+      }
+      if (Math.abs(best.x - cx) >= Math.abs(best.y - cy) && cx !== best.x) cx += Math.sign(best.x - cx);
+      else if (cy !== best.y) cy += Math.sign(best.y - cy);
+    }
+    reachable = computeReachable(false);
+  }
+
+  // 7) Финальная проверка герметичности прохода к порталу: если обходов не задумано,
+  //    закрываем случайные узкие дыры в барьерах (например, возле границ замков) стражами.
+  if (totalBypassesCreated === 0) {
+    let sealAttempts = 0;
+    while (sealAttempts++ < 8) {
+      const visE = computeReachable(true);
+      if (!visE[portal.y * cols + portal.x]) break;
+      // Находим кратчайший путь от старта до портала в обход живых врагов и перекрываем его на линии барьера
+      const parent = new Int32Array(cols * rows).fill(-1);
+      const seen = new Uint8Array(cols * rows);
+      const q = [start.y * cols + start.x];
+      seen[start.y * cols + start.x] = 1;
+      const targetIdx = portal.y * cols + portal.x;
+      let found = false;
+      let head = 0;
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+      while (head < q.length) {
+        const idx = q[head++];
+        if (idx === targetIdx) { found = true; break; }
+        const cx = idx % cols;
+        const cy = (idx - cx) / cols;
+        const curIsSO = isSouthOnlyObj(tiles[cy][cx].object);
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const nIdx = ny * cols + nx;
+          if (seen[nIdx]) continue;
+          const nt = tiles[ny][nx];
+          if (!isPassable(nt)) continue;
+          if (nt.object?.type === OBJECT_TYPES.ENEMY && !nt.object.cleared) continue;
+          if (curIsSO && (dx !== 0 || dy !== 1)) continue;
+          if (isSouthOnlyObj(nt.object) && (dx !== 0 || dy !== -1)) continue;
+          if (dx !== 0 && dy !== 0) {
+            if (!isPassable(tiles[cy][nx]) && !isPassable(tiles[ny][cx])) continue;
+          }
+          seen[nIdx] = 1;
+          parent[nIdx] = idx;
+          if (!isSouthOnlyObj(nt.object)) q.push(nIdx);
+        }
+      }
+      if (!found) break;
+      let placedSeal = false;
+      let p = targetIdx;
+      while (p !== -1 && p !== start.y * cols + start.x) {
+        const px = p % cols;
+        const py = (p - px) / cols;
+        if (barrierLineTiles.has(`${px},${py}`) && !tiles[py][px].object && Math.hypot(px - start.x, py - start.y) >= 3) {
+          placedSeal = spawnEnemyAt(px, py);
+          if (placedSeal) break;
+        }
+        p = parent[p];
+      }
+      if (!placedSeal) break;
     }
   }
 

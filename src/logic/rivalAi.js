@@ -10,7 +10,7 @@ import {
   getStackSizeLabel,
 } from './constants.js';
 import { applyHeroXp, calcSquadPower, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from './formulas.js';
-import { findMapPath, getStepCost, getActiveSquad, ensureCastleState, getDwellingUpgradeInfo, checkResourceCost, spendResourceCost, recalcCastleBonuses } from './mapLogic.js';
+import { findMapPath, getStepCost, getActiveSquad, ensureCastleState, getDwellingUpgradeInfo, checkResourceCost, spendResourceCost, recalcCastleBonuses, isSouthOnlyEntranceObject } from './mapLogic.js';
 import { isPassable } from './mapGen.js';
 import { getSquadGlobalBonuses } from '../perks.js';
 import { makeId } from './rng.js';
@@ -241,6 +241,17 @@ export function runRivalCastleManagement(expedition, faction) {
 }
 
 function findNearestEmptyNeighbor(expedition, tx, ty, fromX, fromY) {
+  const targetObj = expedition.tiles[ty]?.[tx]?.object;
+  if (isSouthOnlyEntranceObject(targetObj)) {
+    const sy = ty + 1;
+    if (sy < expedition.rows) {
+      const sTile = expedition.tiles[sy]?.[tx];
+      if (sTile && isPassable(sTile) && (!sTile.object || (tx === fromX && sy === fromY))) {
+        return { x: tx, y: sy };
+      }
+    }
+    return null;
+  }
   let best = null;
   let bestDist = Infinity;
   for (let dy = -1; dy <= 1; dy++) {
@@ -476,8 +487,12 @@ export function executeRivalTurn(expedition, faction, isNewWeek = false) {
     const target = pickRivalTarget(expedition, faction);
     if (!target) break;
 
-    const alreadyAdjacent = Math.max(Math.abs(target.x - faction.x), Math.abs(target.y - faction.y)) <= 1;
-    if (alreadyAdjacent) {
+    const targetObj = expedition.tiles[target.y]?.[target.x]?.object;
+    const isSouthOnlyTarget = isSouthOnlyEntranceObject(targetObj);
+    const alreadyAtEntrance = isSouthOnlyTarget
+      ? (faction.x === target.x && faction.y === target.y + 1)
+      : Math.max(Math.abs(target.x - faction.x), Math.abs(target.y - faction.y)) <= 1;
+    if (alreadyAtEntrance) {
       const res = resolveRivalInteraction(expedition, faction, target, objEntry);
       if (res.event) events.push(res.event);
       if (res.attackedPlayer) {
@@ -488,8 +503,8 @@ export function executeRivalTurn(expedition, faction, isNewWeek = false) {
       continue;
     }
 
-    // Выбираем проходимую цель для pathfinder (рядом с занятым объектом)
-    const walkTarget = expedition.tiles[target.y]?.[target.x]?.object
+    // Выбираем проходимую цель для pathfinder (для замков и шахт — строго южный вход)
+    const walkTarget = targetObj
       ? findNearestEmptyNeighbor(expedition, target.x, target.y, faction.x, faction.y)
       : { x: target.x, y: target.y };
     if (!walkTarget) break;

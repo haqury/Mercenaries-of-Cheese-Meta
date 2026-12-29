@@ -136,19 +136,19 @@ function describeTile(tile, exp) {
       const comp = obj.enemy ? formatEnemyGroupComposition(obj.enemy) : '';
       const rOwner = obj.owner && obj.owner !== 'p1' ? (exp?.rivalFactions || []).find((f) => f.id === obj.owner) : null;
       text += obj.captured
-        ? ` · Ваш замок «${obj.label}» ур.${obj.level}${obj.garrisonHero ? ` (гарнизон: ${obj.garrisonHero.name})` : ''}`
+        ? ` · Ваш замок «${obj.label}» ур.${obj.level}${obj.garrisonHero ? ` (гарнизон: ${obj.garrisonHero.name})` : ''} (вход с юга)`
         : rOwner
-          ? ` · Замок соперника «${rOwner.name}»: ${obj.label} (${comp})`
-          : ` · Нейтральный замок «${obj.label}» (${comp})`;
+          ? ` · Замок соперника «${rOwner.name}»: ${obj.label} (${comp}, вход с юга)`
+          : ` · Нейтральный замок «${obj.label}» (${comp}, вход с юга)`;
     } else if (obj.type === OBJECT_TYPES.MINE) {
       const rMeta = RESOURCE_META[obj.resource || 'gold'] || RESOURCE_META.gold;
       const rOwner = obj.owner && obj.owner !== 'p1' ? (exp?.rivalFactions || []).find((f) => f.id === obj.owner) : null;
       const incTxt = `+${obj.income} ${rMeta.short.toLowerCase()}/ход`;
       text += obj.captured
-        ? ` · Ваша шахта «${obj.label}» (${incTxt})`
+        ? ` · Ваша шахта «${obj.label}» (${incTxt}, вход с юга)`
         : rOwner
-          ? ` · Шахта соперника «${rOwner.name}»: ${obj.label} (${incTxt})`
-          : ` · ${obj.label} (захватить: ${incTxt})`;
+          ? ` · Шахта соперника «${rOwner.name}»: ${obj.label} (${incTxt}, вход с юга)`
+          : ` · ${obj.label} (захватить: ${incTxt}, вход с юга)`;
     } else if (obj.type === OBJECT_TYPES.DWELLING) {
       text += ` · ${obj.label} (${obj.unitName}: ${obj.stock || 0} ед., +${obj.weeklyGrowth || 2}/нед.)`;
     } else if (obj.type === OBJECT_TYPES.SHRINE) {
