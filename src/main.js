@@ -116,6 +116,7 @@ import {
   placeConsumableInBelt,
   resolveDollSlotForItem,
   resolveSelectedServantStacks,
+  setHeroUse3DModel,
   setHeroVisualSlot,
   storeItemInBackpackOrChest,
   syncExpeditionCreaturesToReserve,
@@ -123,6 +124,7 @@ import {
   unequipDollSlot,
   updateHeroPerkOption,
 } from './state.js';
+import { hasHero3DModel, setTestHero3DModel } from './hero3dRegistry.js';
 import {
   createCombatAnimator,
   enqueueBattleEvents,
@@ -1745,6 +1747,10 @@ const actions = {
       typeof config === 'string'
         ? createHeroOfRole(config, app.save.heroes, hireHeroLevel)
         : createCustomHero(config, app.save.heroes, hireHeroLevel);
+    if (typeof config === 'object' && config?.testModelFile) {
+      setTestHero3DModel(hero.id, config.testModelFile);
+      if (config.use3DModel) hero.use3DModel = true;
+    }
     const roleLabel = ROLES[hero.role]?.name || hero.role;
     app.save.metaGold -= price;
     app.save.heroes.push(hero);
@@ -1857,6 +1863,16 @@ const actions = {
     const hero = app.save.heroes.find((h) => h.id === heroId);
     if (!hero) return;
     setHeroVisualSlot(hero, slot, value || null);
+    sfx.click();
+    saveProgress();
+    render();
+  },
+
+  setHeroUse3DModel(heroId, enabled) {
+    const hero = app.save.heroes.find((h) => h.id === heroId);
+    if (!hero) return;
+    const allow = Boolean(enabled) && hasHero3DModel(hero);
+    setHeroUse3DModel(hero, allow);
     sfx.click();
     saveProgress();
     render();

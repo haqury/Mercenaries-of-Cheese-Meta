@@ -30,6 +30,7 @@ export function createHero(roleId, options = {}) {
     perkPoints: options.perkPoints ?? options.statPoints ?? (Math.max(2, (level - 1) * 4) + 1),
     bonusStats: options.bonusStats ? { ...createEmptyBonusStats(), ...options.bonusStats } : createEmptyBonusStats(),
     portraitSeed: options.portraitSeed ?? pick(PORTRAIT_VARIANTS),
+    use3DModel: Boolean(options.use3DModel),
     mainHand: vis.mainHand,
     offHand: vis.offHand,
     armor: vis.armor,
@@ -94,6 +95,7 @@ export function createCustomHero(config = {}, existingHeroes = [], _avgLevel = 1
     avoidNames,
     level,
     portraitSeed: typeof config.portraitSeed === 'number' ? config.portraitSeed : 0,
+    use3DModel: Boolean(config.use3DModel),
     bonusStats: preset.bonusStats,
   });
 

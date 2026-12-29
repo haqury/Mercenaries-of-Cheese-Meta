@@ -324,7 +324,16 @@ export function normalizeHeroProgressionAndStorage(hero) {
     hero.quickSpells = next;
   }
 
+  // Гибридный 3D-режим отображения героя (по умолчанию выключен — 2D-спрайты)
+  hero.use3DModel = Boolean(hero.use3DModel);
+
   return hero;
+}
+
+export function setHeroUse3DModel(hero, enabled) {
+  if (!hero) return false;
+  hero.use3DModel = Boolean(enabled);
+  return hero.use3DModel;
 }
 
 export function setHeroVisualSlot(hero, slot, rawValue) {

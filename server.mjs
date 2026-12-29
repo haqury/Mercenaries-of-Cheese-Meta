@@ -35,6 +35,11 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.fbx': 'application/octet-stream',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json; charset=utf-8',
+  '.bin': 'application/octet-stream',
+  '.tga': 'image/x-tga',
 };
 
 const BLOCKED_PREFIXES = [
@@ -418,6 +423,44 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
       res.end(JSON.stringify({ files }));
+      return;
+    }
+
+    if (cleanPath === '/api/hero-3d-assets') {
+      if (AUTH_ENABLED && !isAuthenticated(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ models: [], textures: [], animations: [] }));
+        return;
+      }
+      const heroesDir = path.join(__dirname, 'assets', 'models', 'heroes');
+      const animDir = path.join(__dirname, 'assets', 'models', 'animations');
+      let models = [];
+      let textures = [];
+      let animations = [];
+      try {
+        const entries = await fs.readdir(heroesDir, { withFileTypes: true });
+        for (const e of entries) {
+          if (!e.isFile()) continue;
+          if (/\.(fbx|glb|gltf)$/i.test(e.name)) models.push(e.name);
+          else if (/\.(png|jpg|jpeg|webp)$/i.test(e.name)) textures.push(e.name);
+        }
+        models.sort();
+        textures.sort();
+      } catch {
+        models = [];
+        textures = [];
+      }
+      try {
+        const entries = await fs.readdir(animDir, { withFileTypes: true });
+        animations = entries
+          .filter((e) => e.isFile() && /\.(fbx|glb|gltf)$/i.test(e.name))
+          .map((e) => e.name)
+          .sort();
+      } catch {
+        animations = [];
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ models, textures, animations }));
       return;
     }
 

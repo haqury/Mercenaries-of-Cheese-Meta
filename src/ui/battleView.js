@@ -35,6 +35,7 @@ import {
   getHeroUnlockedSpells,
 } from '../perks.js';
 import { renderBattleCanvas } from '../render/battleRenderer.js';
+import { createScene3DOverlay } from '../threeHeroLayer.js';
 import { QUICK_SPELL_SLOTS, isMagicWeapon } from '../state.js';
 import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderConsumableIconSvg } from './gearIcons.js';
@@ -808,6 +809,7 @@ export function renderBattleView(container, app, actions) {
   const canvas = container.querySelector('#battle-canvas');
   const tipEl = container.querySelector('#battle-hover-tip');
   const ctx = canvas.getContext('2d');
+  const scene3dOverlay = createScene3DOverlay(canvas.parentElement);
   let rafId = null;
   let lastMetrics = null;
   let lastTs = performance.now();
@@ -1072,6 +1074,12 @@ export function renderBattleView(container, app, actions) {
 
     const rect = canvas.parentElement?.getBoundingClientRect();
     if (!rect) return;
+    const hero3dDescriptors = [];
+    const renderOpts = {
+      ...app.battleOptions,
+      hero3dActiveIds: scene3dOverlay.getReadyIds(),
+      hero3dDescriptors,
+    };
     lastMetrics = renderBattleCanvas(
       ctx,
       rect.width,
@@ -1081,14 +1089,16 @@ export function renderBattleView(container, app, actions) {
       ts / 1000,
       isCombatAnimating(app.combatAnimator),
       undefined,
-      app.battleOptions
+      renderOpts
     );
+    scene3dOverlay.sync(hero3dDescriptors, rect.width, rect.height, dt, ts / 1000);
     rafId = requestAnimationFrame(frame);
   };
   rafId = requestAnimationFrame(frame);
 
   return () => {
     if (rafId) cancelAnimationFrame(rafId);
+    scene3dOverlay.dispose();
     window.removeEventListener('resize', resize);
     window.removeEventListener('keydown', onKeyDown);
     canvas.removeEventListener('mousemove', onMove);

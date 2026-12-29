@@ -180,6 +180,7 @@ function createHeroUnit(hero, team, q, r, castleAtkPct = 0, castleDefPct = 0) {
     team,
     color: role.color,
     portraitSeed: hero.portraitSeed || 0,
+    use3DModel: Boolean(hero.use3DModel),
     level: hero.level,
     perks: clone(hero.perks),
     mainHand: clone(hero.mainHand),

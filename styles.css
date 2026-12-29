@@ -2059,6 +2059,7 @@ input[type='range'] {
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  z-index: 5;
 }
 
 .tavern-hero-badge {
@@ -5778,3 +5779,163 @@ input[type='range'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------------- HYBRID 3D HERO SUPPORT ---------------- */
+.hero-doll-preview-frame,
+.hire-preview-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.hero-doll-preview-frame {
+  width: 210px;
+  height: 230px;
+}
+
+.hire-preview-frame {
+  width: 132px;
+  height: 152px;
+  background: radial-gradient(circle at 50% 45%, rgba(223, 179, 80, 0.14), rgba(16, 18, 16, 0.25));
+  border: 1px solid var(--border-subtle);
+}
+
+.hero-doll-3d-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.hero-3d-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hero-3d-status {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(16, 19, 16, 0.86);
+  border: 1px solid rgba(212, 184, 122, 0.28);
+  color: var(--text-soft);
+  font-size: 10px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hero-3d-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.hero-3d-controls.compact {
+  gap: 4px;
+}
+
+.hero-3d-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(18, 22, 18, 0.72);
+  border: 1px solid rgba(212, 184, 122, 0.34);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.hero-3d-check input[type="checkbox"] {
+  accent-color: #dfb350;
+  margin: 0;
+  cursor: pointer;
+}
+
+.hero-3d-check.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  border-color: rgba(212, 184, 122, 0.16);
+}
+
+.hero-3d-check.disabled input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+.hero-3d-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.hero-3d-clear-btn {
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.hero-3d-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hire-preview-layout {
+  display: grid;
+  grid-template-columns: 158px 1fr;
+  gap: 10px;
+  align-items: start;
+  min-height: 0;
+}
+
+.hire-preview-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 600px) {
+  .hire-preview-layout {
+    grid-template-columns: 1fr;
+  }
+  .hire-preview-panel {
+    width: 100%;
+  }
+}
+
+.scene-3d-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+

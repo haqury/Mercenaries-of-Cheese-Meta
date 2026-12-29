@@ -41,6 +41,7 @@ import {
   resolveSelectedServantStacks,
 } from '../state.js';
 import { drawHeroPortraitSprite, drawUnitSprite } from '../sprites.js';
+import { createScene3DOverlay } from '../threeHeroLayer.js';
 import { esc, renderResistsRowHtml, renderTypeBadgeHtml } from './dom.js';
 import { renderItemIconSvg } from './gearIcons.js';
 
@@ -1139,9 +1140,11 @@ export function renderTavernView(container, app, actions) {
   const badgesEl = container.querySelector('#tavern-hero-badges');
   if (!canvas || !badgesEl) return undefined;
   const ctx = canvas.getContext('2d');
+  const scene3dOverlay = createScene3DOverlay(canvas.parentElement);
 
   let hoverHit = null;
   let rafId = null;
+  let lastTs = performance.now();
 
   const updateBadges = (width, height) => {
     const entries = buildTavernSquadUnits(save);
@@ -1275,19 +1278,26 @@ export function renderTavernView(container, app, actions) {
   canvas.addEventListener('click', onClick);
 
   const frame = (ts) => {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
     const rect = canvas.parentElement?.getBoundingClientRect();
     if (!rect) return;
+    const hero3dDescriptors = [];
     renderTavernScene(ctx, rect.width, rect.height, {
       save,
       hoverHit,
       timeSec: ts / 1000,
+      hero3dActiveIds: scene3dOverlay.getReadyIds(),
+      hero3dDescriptors,
     });
+    scene3dOverlay.sync(hero3dDescriptors, rect.width, rect.height, dt, ts / 1000);
     rafId = requestAnimationFrame(frame);
   };
   rafId = requestAnimationFrame(frame);
 
   return () => {
     if (rafId) cancelAnimationFrame(rafId);
+    scene3dOverlay.dispose();
     window.removeEventListener('resize', resize);
     canvas.removeEventListener('mousemove', onMove);
     canvas.removeEventListener('click', onClick);

@@ -1,5 +1,12 @@
 import { onSpriteSheetLoad } from '../spriteSheet.js';
 import {
+  getHero3DModelSource,
+  hasHero3DModel,
+  setTestHero3DModel,
+  clearTestHero3DModel,
+} from '../hero3dRegistry.js';
+import { createHero3DPreview } from '../threeHeroLayer.js';
+import {
   ALL_CREATURE_SPEC_IDS,
   BACKPACK_SIZE,
   BELT_SIZE,
@@ -623,18 +630,62 @@ export function renderHeroView(container, app, actions) {
               ${(() => {
                 const availAppearances = getAvailableAppearanceRolesForHero(hero);
                 const canCycleAppearance = availAppearances.length > 1;
+                const modelSource = getHero3DModelSource(hero);
+                const has3D = Boolean(modelSource);
+                const use3D = Boolean(hero.use3DModel && has3D);
+                const checkboxTitle = has3D
+                  ? `Переключить отображение на 3D-модель (${modelSource.fileName})`
+                  : '3D-модель не добавлена';
                 return `
-                  <canvas
-                    id="hero-doll-canvas"
-                    width="220"
-                    height="250"
-                    ${canCycleAppearance ? 'data-action="cycle-appearance" title="Кликните, чтобы сменить внешность" style="cursor:pointer;"' : 'title="Для текущего оружия доступна только одна внешность"'}
-                  ></canvas>
+                  <div class="hero-doll-preview-frame">
+                    <canvas
+                      id="hero-doll-canvas"
+                      width="220"
+                      height="250"
+                      style="${use3D ? 'visibility:hidden;' : ''}${canCycleAppearance ? 'cursor:pointer;' : ''}"
+                      ${canCycleAppearance ? 'data-action="cycle-appearance" title="Кликните, чтобы сменить внешность"' : 'title="Для текущего оружия доступна только одна внешность"'}
+                    ></canvas>
+                    <div id="hero-doll-3d-mount" class="hero-doll-3d-mount" style="${use3D ? '' : 'display:none;'}"></div>
+                    <div id="hero-doll-3d-status" class="hero-3d-status" style="display:none;"></div>
+                  </div>
+                  <div class="hero-3d-controls">
+                    <label
+                      class="hero-3d-check ${has3D ? '' : 'disabled'}"
+                      title="${esc(checkboxTitle)}"
+                    >
+                      <input
+                        type="checkbox"
+                        id="hero-use-3d-toggle"
+                        ${use3D ? 'checked' : ''}
+                        ${has3D ? '' : 'disabled'}
+                      />
+                      <span>3D-модель</span>
+                    </label>
+                    <label
+                      class="btn-xs btn-ghost hero-3d-upload-btn"
+                      title="Загрузить локальный .fbx/.glb файл для быстрого теста в браузере"
+                    >
+                      Загрузить .fbx/.glb
+                      <input type="file" id="hero-3d-file-input" accept=".fbx,.glb,.gltf" hidden />
+                    </label>
+                    ${
+                      modelSource?.isTest
+                        ? `<button type="button" class="btn-xs btn-ghost hero-3d-clear-btn" data-action="clear-test-3d" title="Сбросить тестовый файл (${esc(modelSource.fileName)})">×</button>`
+                        : ''
+                    }
+                  </div>
+                  ${
+                    !has3D
+                      ? `<div class="hero-3d-hint">3D-модель не добавлена</div>`
+                      : modelSource.isTest
+                        ? `<div class="hero-3d-hint" title="${esc(modelSource.fileName)}">Тест: ${esc(modelSource.fileName)}</div>`
+                        : ''
+                  }
                   <button
                     type="button"
                     class="btn-xs btn-ghost"
                     data-action="cycle-appearance"
-                    style="margin-top:-4px;font-size:10.5px;opacity:${canCycleAppearance ? '0.85' : '0.45'};"
+                    style="margin-top:-2px;font-size:10.5px;opacity:${canCycleAppearance ? '0.85' : '0.45'};"
                     ${canCycleAppearance ? '' : 'disabled'}
                   >${canCycleAppearance ? `Внешность (${availAppearances.length})` : 'Одна внешность для оружия'}</button>
                 `;
@@ -820,7 +871,53 @@ export function renderHeroView(container, app, actions) {
     });
   }
 
+  // Интерактивное 3D-превью героя, когда включена галочка «3D-модель» и файл доступен
+  const mount3d = container.querySelector('#hero-doll-3d-mount');
+  const status3d = container.querySelector('#hero-doll-3d-status');
+  let dispose3dPreview = null;
+  if (mount3d && hero.use3DModel && hasHero3DModel(hero)) {
+    dispose3dPreview = createHero3DPreview(mount3d, hero, {
+      width: 210,
+      height: 230,
+      onStatus: ({ status, error }) => {
+        if (!status3d) return;
+        if (status === 'loading') {
+          status3d.textContent = 'Загрузка 3D...';
+          status3d.style.display = 'block';
+          if (dollCanvas) dollCanvas.style.visibility = 'visible';
+        } else if (status === 'ready') {
+          status3d.style.display = 'none';
+          if (dollCanvas) dollCanvas.style.visibility = 'hidden';
+        } else if (status === 'error') {
+          status3d.textContent = error || 'Ошибка 3D';
+          status3d.style.display = 'block';
+          if (dollCanvas) dollCanvas.style.visibility = 'visible';
+        }
+      },
+    });
+  }
+
   // События
+  container.querySelector('#hero-use-3d-toggle')?.addEventListener('change', (e) => {
+    actions.setHeroUse3DModel(hero.id, Boolean(e.target.checked));
+  });
+  container.querySelector('#hero-3d-file-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const entry = setTestHero3DModel(hero.id, file);
+    if (entry) {
+      actions.setHeroUse3DModel(hero.id, true);
+    }
+    e.target.value = '';
+  });
+  container.querySelector('[data-action="clear-test-3d"]')?.addEventListener('click', () => {
+    clearTestHero3DModel(hero.id);
+    if (!hasHero3DModel(hero)) {
+      actions.setHeroUse3DModel(hero.id, false);
+    } else {
+      actions.setHeroUse3DModel(hero.id, Boolean(hero.use3DModel));
+    }
+  });
   container.querySelector('[data-action="back-tavern"]')?.addEventListener('click', () => actions.returnToTavern());
   container.querySelector('[data-action="prev-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(-1));
   container.querySelector('[data-action="next-hero"]')?.addEventListener('click', () => actions.cycleInspectedHero(1));
@@ -879,5 +976,6 @@ export function renderHeroView(container, app, actions) {
 
   return () => {
     if (typeof unsubSheet === 'function') unsubSheet();
+    if (typeof dispose3dPreview === 'function') dispose3dPreview();
   };
 }

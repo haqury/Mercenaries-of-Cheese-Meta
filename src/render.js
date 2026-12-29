@@ -52,3 +52,16 @@ export {
   getSpriteSheetFrame,
   drawSpriteSheetFrame,
 } from './spriteSheet.js';
+export {
+  HERO_3D_MODEL_REGISTRY,
+  getHero3DModelSource,
+  hasHero3DModel,
+  registerHero3DModel,
+  setTestHero3DModel,
+  clearTestHero3DModel,
+  onHero3DRegistryChange,
+} from './hero3dRegistry.js';
+export {
+  createHero3DPreview,
+  createScene3DOverlay,
+} from './threeHeroLayer.js';

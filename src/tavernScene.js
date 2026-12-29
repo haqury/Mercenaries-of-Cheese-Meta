@@ -517,7 +517,7 @@ function drawProceduralFallbackBackdrop(ctx, w, h, zones, hoverZoneId, save) {
 }
 
 export function renderTavernScene(ctx, width, height, state) {
-  const { save, hoverHit = null, timeSec = 0 } = state;
+  const { save, hoverHit = null, timeSec = 0, hero3dActiveIds = null, hero3dDescriptors = null } = state;
   ensureBackdropImage();
 
   ctx.clearRect(0, 0, width, height);
@@ -585,6 +585,24 @@ export function renderTavernScene(ctx, width, height, state) {
       ctx.stroke();
     }
     ctx.restore();
+
+    const use3D = p.kind === 'hero' && Boolean(p.hero?.use3DModel);
+    if (use3D && Array.isArray(hero3dDescriptors)) {
+      hero3dDescriptors.push({
+        id: p.hero.id,
+        hero: p.hero,
+        x: p.x,
+        footY: p.footY,
+        facing: p.facing,
+        drawSize: p.drawSize * 1.04,
+        animState: 'idle',
+        alpha: p.isPosted ? 0.65 : 1,
+      });
+    }
+
+    if (use3D && hero3dActiveIds instanceof Set && hero3dActiveIds.has(p.hero.id)) {
+      continue;
+    }
 
     tavernAdapter.syncEquipment(renderUnit);
     tavernAdapter.setPosition(renderUnit.id, p.x, p.footY, { facing: p.facing, drawSize: p.drawSize });

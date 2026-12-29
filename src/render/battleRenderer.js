@@ -1556,6 +1556,33 @@ export function renderBattleCanvas(
     return { unit: u, vis, x, footY, altitude, soaring, facing, drawSize };
   });
 
+  const hero3dActiveIds = viewOptions?.hero3dActiveIds instanceof Set ? viewOptions.hero3dActiveIds : null;
+  const hero3dDescriptors = Array.isArray(viewOptions?.hero3dDescriptors) ? viewOptions.hero3dDescriptors : null;
+  if (hero3dDescriptors) {
+    for (const e of unitEntries) {
+      if (e.unit?.unitKind === 'hero' && e.unit?.use3DModel) {
+        const animDur = e.vis.animState === 'attack' || e.vis.animState === 'ranged' || e.vis.animState === 'cast'
+          ? 0.5
+          : e.vis.animState === 'hit'
+            ? 0.22
+            : 0.5;
+        hero3dDescriptors.push({
+          id: e.unit.id,
+          hero: e.unit,
+          x: e.x,
+          footY: e.footY,
+          altitude: e.altitude || 0,
+          recoilX: e.vis.recoilX || 0,
+          facing: e.facing,
+          drawSize: e.drawSize,
+          animState: e.vis.animState || 'idle',
+          animProgress: animDur > 0 ? Math.min(1, (e.vis.animTime || 0) / animDur) : 0,
+          alpha: e.vis.alpha ?? 1,
+        });
+      }
+    }
+  }
+
   // ---------------- ПРОХОД 2: Препятствия, спрайты (включая анимации и затухание смерти) и снаряды/лучи ----------------
   const depthItems = [
     ...obstacles.map((o) => {
@@ -1569,6 +1596,10 @@ export function renderBattleCanvas(
     ...unitEntries.map((e) => ({
       sortY: e.footY + (e.soaring ? 1000 : 0),
       draw: (c) => {
+        // Герои с включённой и готовой 3D-моделью скрывают 2D-спрайт и рисуются в Three.js-оверлее
+        if (hero3dActiveIds && e.unit?.unitKind === 'hero' && e.unit?.use3DModel && hero3dActiveIds.has(e.unit.id)) {
+          return;
+        }
         adapter.render(c, e.unit, {
           x: e.x,
           y: e.footY,
