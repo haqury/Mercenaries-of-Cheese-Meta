@@ -29,6 +29,7 @@ import {
   checkResourceCost,
   ensureCastleState,
   getActiveSquad,
+  getAggroEnemyAt,
   getCapturedCastles,
   getCapturedMines,
   getCastleGarrisonSlots,
@@ -159,12 +160,21 @@ function describeTile(tile, exp) {
         ? ` · ${obj.label} (посещено)`
         : ` · ${obj.label}: ${obj.desc}`;
     } else if (obj.type === OBJECT_TYPES.GOLD_PILE && !obj.collected) {
-      text += ` · ${obj.label} (+${obj.gold} зол.)`;
+      const resKey = obj.resource || 'gold';
+      const rMeta = RESOURCE_META[resKey] || RESOURCE_META.gold;
+      const amt = Math.max(1, Number(obj.amount ?? obj.gold ?? 1));
+      text += ` · ${obj.label} (+${amt} ${rMeta.short.toLowerCase()})`;
     } else if (obj.type === OBJECT_TYPES.CHEST && !obj.opened) {
       text += ` · ${obj.label}`;
     } else if (obj.type === OBJECT_TYPES.PORTAL) {
       text += ` · Портал выхода в таверну`;
     }
+  }
+  const aggro = getAggroEnemyAt(exp, x, y);
+  if (aggro && !aggro.direct && !(obj?.type === OBJECT_TYPES.ENEMY && !obj.cleared && obj.isRivalHeroSquad)) {
+    const comp = formatEnemyGroupComposition(aggro.obj.enemy);
+    const threat = getEnemyThreatInfo(aggro.obj.enemy, exp?.entryPower);
+    text += ` · ⚔ Бой: ${aggro.obj.label} (${comp}, ${threat.label})`;
   }
   return text;
 }

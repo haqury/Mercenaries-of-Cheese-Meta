@@ -51,6 +51,7 @@ import {
   ensureCastleState,
   findMapPath,
   getActiveSquad,
+  getAggroEnemyAt,
   getAllExpeditionHeroes,
   getCapturedCastles,
   getGarrisonedHeroes,
@@ -638,6 +639,37 @@ function render() {
 function resolveTileArrival(exp, step) {
   const tile = exp.tiles[step.y][step.x];
   const obj = tile.object;
+
+  // HoMM3-агр: сначала проверяем саму клетку и 8 соседних на наличие бродячего врага (не соперника)
+  const isDirectRival = Boolean(obj && obj.type === OBJECT_TYPES.ENEMY && !obj.cleared && obj.isRivalHeroSquad);
+  const aggro = isDirectRival ? null : getAggroEnemyAt(exp, step.x, step.y);
+  if (aggro) {
+    const enemyObj = aggro.obj;
+    sfx.click();
+    const battleSq = getActiveSquad(exp);
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+    app.battle = createBattleState({
+      mode: 'map_enemy',
+      title: aggro.direct ? enemyObj.label : `Нападение: ${enemyObj.label}`,
+      playerHeroes: battleSq.heroes,
+      supportUnits: battleSq.supportUnits,
+      slotOrder: battleSq.slotOrder,
+      enemyGroup: enemyObj.enemy,
+      castleAtkPct: exp.capturedCastleBonusAtk,
+      castleDefPct: exp.capturedCastleBonusDef,
+      castleRegenPct: exp.capturedCastleRegenPct || 0,
+      lootLevel: enemyObj.lootLevel,
+      goldReward: enemyObj.goldReward,
+      mapTilePos: { x: aggro.x, y: aggro.y },
+    });
+    if (!aggro.direct) {
+      exp.log.unshift(`Отряд «${enemyObj.label}» перехватил вас с соседней клетки!`);
+      showToast(`⚔ Перехват: ${enemyObj.label}!`);
+    }
+    app.screen = 'BATTLE';
+    return 'battle';
+  }
+
   if (!obj) return false;
 
   if (obj.type === OBJECT_TYPES.CHEST && !obj.opened) {
@@ -759,10 +791,19 @@ function resolveTileArrival(exp, step) {
 
   if (obj.type === OBJECT_TYPES.GOLD_PILE && !obj.collected) {
     obj.collected = true;
-    exp.localGold += obj.gold;
-    exp.log.unshift(`Подобран золотой клад: +${obj.gold} зол. карты.`);
+    const resKey = obj.resource || 'gold';
+    const amount = Math.max(1, Number(obj.amount ?? obj.gold ?? 1));
+    const resMeta = RESOURCE_META[resKey] || RESOURCE_META.gold;
+    if (resKey === 'gold') {
+      exp.localGold += amount;
+      exp.log.unshift(`Подобран золотой клад: +${amount} зол. карты.`);
+      showToast(`Золотой клад: +${amount} зол. карты`);
+    } else {
+      exp[resKey] = (exp[resKey] || 0) + amount;
+      exp.log.unshift(`Подобран ресурс «${obj.label}»: +${amount} ${resMeta.short.toLowerCase()}.`);
+      showToast(`${obj.label}: +${amount} ${resMeta.name.toLowerCase()}`);
+    }
     sfx.coin();
-    showToast(`Золотой клад: +${obj.gold} зол. карты`);
     return true;
   }
 

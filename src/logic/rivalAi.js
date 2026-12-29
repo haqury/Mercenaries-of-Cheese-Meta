@@ -412,7 +412,13 @@ function resolveRivalInteraction(expedition, faction, target, objEntry) {
   }
   if (target.kind === 'gold' && o && !o.collected) {
     o.collected = true;
-    faction.localGold = (faction.localGold || 0) + Number(o.gold || 50);
+    const resKey = o.resource || 'gold';
+    const amount = Math.max(1, Number(o.amount ?? o.gold ?? 50));
+    if (resKey === 'gold') {
+      faction.localGold = (faction.localGold || 0) + amount;
+    } else {
+      faction[resKey] = (faction[resKey] || 0) + amount;
+    }
     return { event: null };
   }
   if (target.kind === 'mine' && o && o.owner !== faction.id) {

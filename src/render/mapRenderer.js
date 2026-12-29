@@ -1,7 +1,7 @@
 import { drawDwellingFromCastle, preloadTownPanoramas } from '../castleScene.js';
 import { OBJECT_TYPES, TILE_TYPES } from '../logic/constants.js';
 import { getEnemyThreatInfo } from '../logic/mapGen.js';
-import { findMapPath, getActiveSquad, getSquadAt, getStepCost, getValidSplitTiles } from '../logic/mapLogic.js';
+import { findMapPath, getActiveSquad, getAggroEnemyAt, getSquadAt, getStepCost, getValidSplitTiles, isPassable } from '../logic/mapLogic.js';
 import { drawUnitSprite } from '../sprites.js';
 import {
   fbm2D,
@@ -851,6 +851,166 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
 }
 
 // ---------- Стрелки маршрута (скрываем стрелки в неразведанном тумане войны!) ----------
+function drawCrossedSwordsIcon(ctx, cx, cy, sz, col = '#ff7b6b') {
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.rotate(dir * Math.PI * 0.25);
+    // Лезвие
+    ctx.strokeStyle = 'rgba(18, 12, 10, 0.92)';
+    ctx.lineWidth = Math.max(4, sz * 0.42);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, sz * 0.65);
+    ctx.lineTo(0, -sz * 0.85);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#f2f5f9';
+    ctx.lineWidth = Math.max(2, sz * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(0, sz * 0.45);
+    ctx.lineTo(0, -sz * 0.82);
+    ctx.stroke();
+
+    // Гарда
+    ctx.strokeStyle = col;
+    ctx.lineWidth = Math.max(2.2, sz * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(-sz * 0.4, sz * 0.28);
+    ctx.lineTo(sz * 0.4, sz * 0.28);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawResourcePile(ctx, resource, cx, cy, size, timeSec, seed) {
+  const s = size * 0.46;
+  const glowA = 0.22 + Math.sin(timeSec * 3.8 + seed) * 0.12;
+  ctx.save();
+  if (resource === 'wood') {
+    drawSoftHalo(ctx, cx, cy + s * 0.35, s * 1.15, s * 0.62, 'rgba(12, 10, 6, 0.38)', 'rgba(0,0,0,0)');
+    // Стопка брёвен
+    const logs = [
+      { ox: -s * 0.22, oy: s * 0.16, r: s * 0.22 },
+      { ox: s * 0.22, oy: s * 0.16, r: s * 0.22 },
+      { ox: 0, oy: -s * 0.14, r: s * 0.22 },
+    ];
+    for (const lg of logs) {
+      ctx.fillStyle = '#7c4d25';
+      ctx.strokeStyle = '#3b220e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(cx + lg.ox - s * 0.34, cy + lg.oy - lg.r, s * 0.68, lg.r * 2, lg.r);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d9b17c';
+      ctx.beginPath();
+      ctx.ellipse(cx + lg.ox + s * 0.24, cy + lg.oy, lg.r * 0.55, lg.r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (resource === 'metal') {
+    drawSoftHalo(ctx, cx, cy + s * 0.35, s * 1.15, s * 0.6, 'rgba(14, 18, 24, 0.42)', 'rgba(0,0,0,0)');
+    ctx.fillStyle = '#8fa4ba';
+    ctx.strokeStyle = '#2d3744';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.72, cy + s * 0.36);
+    ctx.lineTo(cx - s * 0.44, cy - s * 0.22);
+    ctx.lineTo(cx + s * 0.05, cy - s * 0.48);
+    ctx.lineTo(cx + s * 0.55, cy - s * 0.1);
+    ctx.lineTo(cx + s * 0.72, cy + s * 0.36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d2e2f2';
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.24, cy - s * 0.08);
+    ctx.lineTo(cx + s * 0.05, cy - s * 0.38);
+    ctx.lineTo(cx + s * 0.28, cy + s * 0.02);
+    ctx.closePath();
+    ctx.fill();
+  } else if (resource === 'sulfur') {
+    drawSoftHalo(ctx, cx, cy, s * 1.1, s * 0.8, `rgba(235, 208, 70, ${glowA.toFixed(3)})`, 'rgba(235, 208, 70, 0)');
+    ctx.fillStyle = '#e5c63a';
+    ctx.strokeStyle = '#5c4b0c';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.6, cy + s * 0.32);
+    ctx.lineTo(cx - s * 0.18, cy - s * 0.42);
+    ctx.lineTo(cx + s * 0.25, cy - s * 0.18);
+    ctx.lineTo(cx + s * 0.62, cy + s * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (resource === 'crystals') {
+    drawSoftHalo(ctx, cx, cy, s * 1.1, s * 0.85, `rgba(116, 224, 255, ${glowA.toFixed(3)})`, 'rgba(116, 224, 255, 0)');
+    const shards = [
+      { ox: -s * 0.28, h: s * 0.62, w: s * 0.22, tilt: -0.25 },
+      { ox: 0, h: s * 0.86, w: s * 0.26, tilt: 0 },
+      { ox: s * 0.3, h: s * 0.56, w: s * 0.2, tilt: 0.28 },
+    ];
+    for (const sh of shards) {
+      ctx.save();
+      ctx.translate(cx + sh.ox, cy + s * 0.3);
+      ctx.rotate(sh.tilt);
+      ctx.fillStyle = '#73dcf7';
+      ctx.strokeStyle = '#1b5066';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-sh.w, 0);
+      ctx.lineTo(-sh.w * 0.6, -sh.h * 0.72);
+      ctx.lineTo(0, -sh.h);
+      ctx.lineTo(sh.w * 0.6, -sh.h * 0.72);
+      ctx.lineTo(sh.w, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (resource === 'mercury') {
+    drawSoftHalo(ctx, cx, cy, s * 1.05, s * 0.8, `rgba(195, 220, 245, ${glowA.toFixed(3)})`, 'rgba(195, 220, 245, 0)');
+    ctx.fillStyle = '#c9d8eb';
+    ctx.strokeStyle = '#38465a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy + s * 0.08, s * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#8aa4c2';
+    ctx.fillRect(cx - s * 0.14, cy - s * 0.48, s * 0.28, s * 0.24);
+    ctx.strokeRect(cx - s * 0.14, cy - s * 0.48, s * 0.28, s * 0.24);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx - s * 0.14, cy - s * 0.04, s * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // gems
+    drawSoftHalo(ctx, cx, cy, s * 1.1, s * 0.8, `rgba(218, 128, 255, ${glowA.toFixed(3)})`, 'rgba(218, 128, 255, 0)');
+    const gems = [
+      { ox: -s * 0.3, oy: s * 0.14, col: '#e85d75' },
+      { ox: s * 0.3, oy: s * 0.14, col: '#69c2ff' },
+      { ox: 0, oy: -s * 0.12, col: '#c77dff' },
+    ];
+    for (const gm of gems) {
+      ctx.fillStyle = gm.col;
+      ctx.strokeStyle = '#2d1638';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cx + gm.ox, cy + gm.oy - s * 0.28);
+      ctx.lineTo(cx + gm.ox + s * 0.24, cy + gm.oy);
+      ctx.lineTo(cx + gm.ox, cy + gm.oy + s * 0.26);
+      ctx.lineTo(cx + gm.ox - s * 0.24, cy + gm.oy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawPathArrows(ctx, expedition, activeSquad, path, m) {
   if (!path || !path.length || !activeSquad) return;
   let acc = 0;
@@ -871,31 +1031,41 @@ function drawPathArrows(ctx, expedition, activeSquad, path, m) {
     const explored = tile ? tile.explored !== false : false;
 
     if (isLast) {
-      // Конечный маркер цели (всегда показываем, в тумане — слегка приглушённым)
-      const col = explored ? (affordable ? '#76f59e' : '#f2786a') : 'rgba(242, 202, 108, 0.8)';
-      const fillCol = explored
-        ? (affordable ? 'rgba(90, 235, 134, 0.28)' : 'rgba(235, 86, 74, 0.28)')
-        : 'rgba(242, 202, 108, 0.16)';
-      drawSoftHalo(ctx, cx, cy, m.size * 0.44, m.size * 0.34, fillCol, 'rgba(0, 0, 0, 0)');
+      const aggroHere = explored ? getAggroEnemyAt(expedition, step.x, step.y) : null;
+      const isCombatGoal = Boolean(aggroHere);
+      // Конечный маркер цели (скрещённые мечи для боя/агра, иначе крестик пути)
+      const col = isCombatGoal
+        ? (affordable ? '#ff8b73' : '#f2574c')
+        : explored ? (affordable ? '#76f59e' : '#f2786a') : 'rgba(242, 202, 108, 0.8)';
+      const fillCol = isCombatGoal
+        ? 'rgba(235, 72, 62, 0.34)'
+        : explored
+          ? (affordable ? 'rgba(90, 235, 134, 0.28)' : 'rgba(235, 86, 74, 0.28)')
+          : 'rgba(242, 202, 108, 0.16)';
+      drawSoftHalo(ctx, cx, cy, m.size * 0.48, m.size * 0.36, fillCol, 'rgba(0, 0, 0, 0)');
       ctx.strokeStyle = 'rgba(18, 14, 10, 0.85)';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(8, m.size * 0.21), 0, Math.PI * 2);
+      ctx.arc(cx, cy, Math.max(9, m.size * 0.23), 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = col;
       ctx.lineWidth = 2.3;
       ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(8, m.size * 0.21), 0, Math.PI * 2);
+      ctx.arc(cx, cy, Math.max(9, m.size * 0.23), 0, Math.PI * 2);
       ctx.stroke();
 
-      const cr = Math.max(4, m.size * 0.1);
-      ctx.beginPath();
-      ctx.moveTo(cx - cr, cy - cr);
-      ctx.lineTo(cx + cr, cy + cr);
-      ctx.moveTo(cx + cr, cy - cr);
-      ctx.lineTo(cx - cr, cy + cr);
-      ctx.stroke();
+      if (isCombatGoal) {
+        drawCrossedSwordsIcon(ctx, cx, cy, Math.max(6.5, m.size * 0.155), affordable ? '#ffd166' : '#ff8b73');
+      } else {
+        const cr = Math.max(4, m.size * 0.1);
+        ctx.beginPath();
+        ctx.moveTo(cx - cr, cy - cr);
+        ctx.lineTo(cx + cr, cy + cr);
+        ctx.moveTo(cx + cr, cy - cr);
+        ctx.lineTo(cx - cr, cy + cr);
+        ctx.stroke();
+      }
     } else if (explored) {
       // Стрелки промежуточного маршрута рисуем ТОЛЬКО на разведанной территории!
       const dx = step.x - px;
@@ -1050,22 +1220,87 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
     }
   } else if (hoverTile && !travelState?.active && activeSquad) {
     hoverPath = findMapPath(expedition, hoverTile.x, hoverTile.y, activeSquad);
+    const hoverExplored = getTile(expedition, hoverTile.x, hoverTile.y)?.explored !== false;
+    const hoverAggro = hoverExplored ? getAggroEnemyAt(expedition, hoverTile.x, hoverTile.y) : null;
     const hx = m.offsetX + (hoverTile.x + 0.5) * m.size;
     const hy = m.offsetY + (hoverTile.y + 0.5) * m.size;
     const pulse = 0.86 + Math.sin(timeSec * 3.8) * 0.14;
     if (hoverPath) {
-      drawSoftHalo(ctx, hx, hy, m.size * 0.62 * pulse, m.size * 0.48 * pulse, 'rgba(255, 224, 128, 0.42)', 'rgba(255, 198, 72, 0)');
-      // Мягкий золотой эллиптический контур
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 228, 146, 0.55)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(hx, hy, m.size * 0.42, m.size * 0.32, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      if (hoverAggro) {
+        drawSoftHalo(ctx, hx, hy, m.size * 0.62 * pulse, m.size * 0.48 * pulse, 'rgba(240, 82, 72, 0.46)', 'rgba(240, 82, 72, 0)');
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 130, 112, 0.72)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(hx, hy, m.size * 0.42, m.size * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        if (!hoverAggro.direct) {
+          const ax = m.offsetX + (hoverAggro.x + 0.5) * m.size;
+          const ay = m.offsetY + (hoverAggro.y + 0.5) * m.size;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = 'rgba(255, 110, 96, 0.72)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.lineTo(ax, ay);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        drawSoftHalo(ctx, hx, hy, m.size * 0.62 * pulse, m.size * 0.48 * pulse, 'rgba(255, 224, 128, 0.42)', 'rgba(255, 198, 72, 0)');
+        // Мягкий золотой эллиптический контур
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 228, 146, 0.55)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(hx, hy, m.size * 0.42, m.size * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else {
       drawSoftHalo(ctx, hx, hy, m.size * 0.52, m.size * 0.4, 'rgba(232, 92, 78, 0.34)', 'rgba(232, 92, 78, 0)');
     }
+  }
+
+  // Тонкая подсветка зон агра бродячих существ (HoMM3, без наслоения при соседних мобах)
+  const aggroZoneSet = new Set();
+  const zY0 = Math.max(0, m.startY - 1);
+  const zY1 = Math.min(m.rows - 1, m.endY + 1);
+  const zX0 = Math.max(0, m.startX - 1);
+  const zX1 = Math.min(m.cols - 1, m.endX + 1);
+  for (let zy = zY0; zy <= zY1; zy++) {
+    for (let zx = zX0; zx <= zX1; zx++) {
+      const zt = expedition.tiles[zy]?.[zx];
+      if (!zt || zt.explored === false) continue;
+      const zo = zt.object;
+      if (!zo || zo.type !== OBJECT_TYPES.ENEMY || zo.cleared || zo.isRivalHeroSquad) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const ax = zx + dx;
+          const ay = zy + dy;
+          if (ax < m.startX || ay < m.startY || ax > m.endX || ay > m.endY) continue;
+          const at = expedition.tiles[ay]?.[ax];
+          if (!at || at.explored === false || !isPassable(at)) continue;
+          if (dx !== 0 && dy !== 0 && !isPassable(expedition.tiles[zy]?.[ax]) && !isPassable(expedition.tiles[ay]?.[zx])) continue;
+          aggroZoneSet.add(`${ax},${ay}`);
+        }
+      }
+    }
+  }
+  if (aggroZoneSet.size > 0) {
+    ctx.save();
+    for (const k of aggroZoneSet) {
+      const [ax, ay] = k.split(',').map(Number);
+      const px = m.offsetX + ax * m.size;
+      const py = m.offsetY + ay * m.size;
+      ctx.fillStyle = 'rgba(220, 68, 58, 0.11)';
+      ctx.fillRect(px + 1, py + 1, m.size - 2, m.size - 2);
+      ctx.strokeStyle = 'rgba(235, 92, 80, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 1.5, py + 1.5, m.size - 3, m.size - 3);
+    }
+    ctx.restore();
   }
 
   // 2) Единая Y-сортировка (painter's algorithm) всех гор, лесов, построек и отрядов
@@ -1350,15 +1585,20 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         drawList.push({
           sortY: y + 0.44,
           draw: () => {
-            const spr = getMapSprite('gold_pile');
-            drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.18, m.size * 0.94);
-            const gx = cx + Math.sin(timeSec * 3.1 + x) * m.size * 0.08;
-            const gy = cy - m.size * 0.04;
-            const sa = 0.35 + Math.sin(timeSec * 5.2 + y) * 0.35;
-            ctx.fillStyle = `rgba(255, 250, 200, ${Math.max(0, sa).toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(gx, gy, Math.max(1.5, m.size * 0.045), 0, Math.PI * 2);
-            ctx.fill();
+            const resKey = obj.resource || 'gold';
+            if (resKey === 'gold') {
+              const spr = getMapSprite('gold_pile');
+              drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.18, m.size * 0.94);
+              const gx = cx + Math.sin(timeSec * 3.1 + x) * m.size * 0.08;
+              const gy = cy - m.size * 0.04;
+              const sa = 0.35 + Math.sin(timeSec * 5.2 + y) * 0.35;
+              ctx.fillStyle = `rgba(255, 250, 200, ${Math.max(0, sa).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(gx, gy, Math.max(1.5, m.size * 0.045), 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              drawResourcePile(ctx, resKey, cx, cy + m.size * 0.04, m.size, timeSec, x + y * 3);
+            }
           },
         });
       } else if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) {

@@ -792,8 +792,50 @@ function octileHeuristic(ax, ay, bx, by) {
 }
 
 /**
+ * HoMM3-зона контроля (агра) бродячих существ:
+ * сначала проверяет саму клетку (прямой бой), затем 8 соседних проходимых клеток.
+ * Если рядом сразу 2+ моба, выбор детерминированный (ближайший, затем сильнее, затем по id).
+ */
+export function getAggroEnemyAt(expedition, x, y) {
+  if (!expedition || !inMapBounds(x, y, expedition)) return null;
+  const direct = expedition.tiles[y]?.[x]?.object;
+  if (direct && direct.type === OBJECT_TYPES.ENEMY && !direct.cleared && !direct.isRivalHeroSquad) {
+    return { x, y, obj: direct, direct: true };
+  }
+  let best = null;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inMapBounds(nx, ny, expedition)) continue;
+      const obj = expedition.tiles[ny]?.[nx]?.object;
+      if (!obj || obj.type !== OBJECT_TYPES.ENEMY || obj.cleared || obj.isRivalHeroSquad) continue;
+      const isDiag = dx !== 0 && dy !== 0;
+      if (isDiag) {
+        const side1 = expedition.tiles[y]?.[nx];
+        const side2 = expedition.tiles[ny]?.[x];
+        if (!isPassable(side1) && !isPassable(side2)) continue;
+      }
+      const dist = Math.hypot(dx, dy);
+      const power = Number(obj.enemy?.power || 0);
+      if (
+        !best ||
+        dist < best.dist - 0.001 ||
+        (Math.abs(dist - best.dist) <= 0.001 && power > best.power) ||
+        (Math.abs(dist - best.dist) <= 0.001 && power === best.power && String(obj.id).localeCompare(String(best.obj.id)) < 0)
+      ) {
+        best = { x: nx, y: ny, obj, direct: false, dist, power };
+      }
+    }
+  }
+  return best ? { x: best.x, y: best.y, obj: best.obj, direct: false } : null;
+}
+
+/**
  * Поиск кратчайшего 8-направленного пути (HoMM3 A*) с приоритетом ускоренных дорог,
- * запретом диагонального протискивания и входом в замки/шахты строго с юга.
+ * запретом диагонального протискивания, входом в замки/шахты строго с юга
+ * и запретом прокладывать маршрут сквозь зоны агра бродячих существ.
  */
 export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
   const sq = fromSquad || getActiveSquad(expedition);
@@ -842,13 +884,14 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
     }
     closed[cur.idx] = 1;
 
-    // Не проходим сквозь живых врагов, замки и шахты (кроме конечной цели)
+    // Не проходим сквозь живых врагов, их зоны агра (HoMM3), замки и шахты (кроме конечной цели)
     if (cur.idx !== startIdx) {
       const curObj = expedition.tiles[cur.y][cur.x].object;
       const isBlockedByEncounter =
-        curObj &&
-        ((curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared) ||
-          isSouthOnlyEntranceObject(curObj));
+        (curObj &&
+          ((curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared) ||
+            isSouthOnlyEntranceObject(curObj))) ||
+        Boolean(getAggroEnemyAt(expedition, cur.x, cur.y));
       if (isBlockedByEncounter) continue;
     }
 

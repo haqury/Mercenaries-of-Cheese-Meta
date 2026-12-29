@@ -1053,7 +1053,9 @@ export function renderBattleView(container, app, actions) {
               fromR: anchorHex.r,
             };
             const est = estimateStrikeDamage(battle, active, unit, { isRanged: false });
-            extraCombatInfo = ` · Удар ~${est.final}${best.isSelf ? ' (с места)' : ' (подход + удар)'}`;
+            const elTag = est.attackElement && ELEMENTS[est.attackElement] ? ` [${ELEMENTS[est.attackElement].short}]` : '';
+            const dmgText = est.elemHealTotal > 0 && est.final <= 0 ? `леч. +${est.elemHealTotal}` : `~${est.final}`;
+            extraCombatInfo = ` · Удар ${dmgText}${elTag}${best.isSelf ? ' (с места)' : ' (подход + удар)'}`;
           }
         }
       } else if (
@@ -1069,8 +1071,10 @@ export function renderBattleView(container, app, actions) {
           const est = estimateStrikeDamage(battle, active, unit, { isRanged: true, useMagic: isMagicStaff, mult: isMagicStaff ? 1.15 : 1.0 });
           const pen = isMagicStaff ? null : getRangedPenalty(battle, active, unit);
           const expSpec = isMagicStaff ? getHeroExplosiveMagicSpec(active) : null;
+          const elTag = est.attackElement && ELEMENTS[est.attackElement] ? ` [${ELEMENTS[est.attackElement].short}]` : '';
+          const dmgText = est.elemHealTotal > 0 && est.final <= 0 ? `леч. +${est.elemHealTotal}` : `~${est.final}`;
           const blastNote = expSpec ? ` · Взрыв R${expSpec.maxRadius} (${Math.round(expSpec.blastPctNear * 100)}%)` : '';
-          extraCombatInfo = ` · ${isMagicStaff ? 'Маг. атака' : 'Выстрел'} ~${est.final}${pen?.label ? ` [${pen.label}]` : ''}${blastNote}`;
+          extraCombatInfo = ` · ${isMagicStaff ? 'Маг. атака' : 'Выстрел'} ${dmgText}${elTag}${pen?.label ? ` [${pen.label}]` : ''}${blastNote}`;
         }
       }
     }

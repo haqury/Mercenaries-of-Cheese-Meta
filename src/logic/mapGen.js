@@ -915,29 +915,199 @@ export function createExpedition(
 
   // Шахты — вход строго с юга (x, y + 1); запоминаем для расстановки охраны и проверок проходимости
   const minePositions = [];
-  for (let i = 0; i < sizeSpec.mines; i++) {
-    const pos =
-      i === 0
-        ? findFreeNearTile(start.x + randInt(3, 5), start.y - randInt(2, 4))
-        : pickPoint(4);
-    pos.y = Math.max(2, Math.min(rows - 3, pos.y));
-    const mineDef = MINE_RESOURCE_DEFS[i % MINE_RESOURCE_DEFS.length];
-    noRoadSet.add(`${pos.x},${pos.y}`);
-    reservedEntranceSet.add(`${pos.x},${pos.y + 1}`);
-    if (pos.y + 1 < rows && !isPassable(tiles[pos.y + 1][pos.x])) {
-      tiles[pos.y + 1][pos.x].type = TILE_TYPES.GRASS;
+  const woodMineDef = MINE_RESOURCE_DEFS.find((d) => d.resource === 'wood') || MINE_RESOURCE_DEFS[1];
+  const stoneMineDef = MINE_RESOURCE_DEFS.find((d) => d.resource === 'metal') || MINE_RESOURCE_DEFS[2];
+  const isNearAnyCastleWall = (tx, ty) => {
+    for (const cp of castlePositions) {
+      if (Math.abs(tx - cp.x) <= 1 && ty >= cp.y - 1 && ty <= cp.y) return true;
     }
-    placeObject(pos.x, pos.y, {
+    return false;
+  };
+  const isNearAnyCastleEntrance = (tx, ty) => {
+    for (const cp of castlePositions) {
+      if (Math.abs(tx - cp.x) <= 1 && Math.abs(ty - cp.y) <= 2) return true;
+    }
+    return false;
+  };
+  const placeMineAt = (pos, mineDef, { isStarter = false, castleIndex = null, label = null } = {}) => {
+    const mx = Math.max(2, Math.min(cols - 3, pos.x));
+    const my = Math.max(2, Math.min(rows - 3, pos.y));
+    noRoadSet.add(`${mx},${my}`);
+    reservedEntranceSet.add(`${mx},${my + 1}`);
+    if (my + 1 < rows && !isPassable(tiles[my + 1][mx])) {
+      tiles[my + 1][mx].type = TILE_TYPES.GRASS;
+    }
+    placeObject(mx, my, {
       id: makeId('mine'),
       type: OBJECT_TYPES.MINE,
       resource: mineDef.resource,
-      label: i === 0 ? 'Старая золотая шахта' : mineDef.label,
+      label: label || mineDef.label,
       owner: null,
       captured: false,
-      income: mineDef.resource === 'gold' ? 45 + (i % 2) * 15 : mineDef.income,
+      income: mineDef.resource === 'gold' ? 45 + (minePositions.length % 2) * 15 : mineDef.income,
     });
-    minePositions.push({ x: pos.x, y: pos.y, isStarter: i === 0 });
-    if (i === 0) roadNodes.push({ x: pos.x, y: Math.min(rows - 2, pos.y + 1), kind: 'mine_gate' });
+    minePositions.push({ x: mx, y: my, resource: mineDef.resource, castleIndex, isStarter });
+    return { x: mx, y: my };
+  };
+  const findMinePosForCastle = (cp, minDist = 15, maxDist = 25) => {
+    const tiers = [
+      { minMineSpacing: 4, requirePassable: true, minStartPortal: 4, avoidCastleEntrance: true },
+      { minMineSpacing: 3, requirePassable: true, minStartPortal: 3, avoidCastleEntrance: true },
+      { minMineSpacing: 2, requirePassable: true, minStartPortal: 2, avoidCastleEntrance: true },
+      { minMineSpacing: 2, requirePassable: false, minStartPortal: 2, avoidCastleEntrance: true },
+      { minMineSpacing: 1, requirePassable: false, minStartPortal: 1, avoidCastleEntrance: false },
+    ];
+    for (const tier of tiers) {
+      const candidates = [];
+      for (let cy = 2; cy <= rows - 3; cy++) {
+        for (let cx = 2; cx <= cols - 3; cx++) {
+          const dist = Math.hypot(cx - cp.x, cy - cp.y);
+          if (dist < minDist || dist > maxDist) continue;
+          const tile = tiles[cy]?.[cx];
+          const southTile = tiles[cy + 1]?.[cx];
+          if (!tile || !southTile) continue;
+          if (tile.object || southTile.object) continue;
+          if (reservedEntranceSet.has(`${cx},${cy}`) || noRoadSet.has(`${cx},${cy}`)) continue;
+          if (isNearAnyCastleWall(cx, cy) || isNearAnyCastleWall(cx, cy + 1)) continue;
+          if (tier.avoidCastleEntrance && (isNearAnyCastleEntrance(cx, cy) || isNearAnyCastleEntrance(cx, cy + 1))) continue;
+          if (Math.hypot(cx - start.x, cy - start.y) < tier.minStartPortal) continue;
+          if (Math.hypot(cx - portal.x, cy - portal.y) < tier.minStartPortal) continue;
+          if (tier.requirePassable && (!isPassable(tile) || !isPassable(southTile))) continue;
+          let tooClose = false;
+          for (const mp of minePositions) {
+            if (Math.hypot(cx - mp.x, cy - mp.y) < tier.minMineSpacing) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+          candidates.push({ x: cx, y: cy, dist });
+        }
+      }
+      if (candidates.length > 0) {
+        // Предпочитаем середину диапазона 15–25 и более просторные участки рядом с другими шахтами
+        const scored = candidates.map((c) => {
+          let nearestMine = 30;
+          for (const mp of minePositions) {
+            nearestMine = Math.min(nearestMine, Math.hypot(c.x - mp.x, c.y - mp.y));
+          }
+          const score = nearestMine * 1.4 - Math.abs(c.dist - (minDist + maxDist) * 0.5) * 0.35 + Math.random() * 2.5;
+          return { x: c.x, y: c.y, score };
+        });
+        scored.sort((a, b) => b.score - a.score);
+        const topPool = scored.slice(0, Math.max(1, Math.min(12, Math.ceil(scored.length * 0.2))));
+        const pick = topPool[randInt(0, topPool.length - 1)];
+        return { x: pick.x, y: pick.y };
+      }
+    }
+    return null;
+  };
+
+  // Стартовый золотой рудник у входа
+  if (sizeSpec.mines > 0) {
+    const starterPos = findFreeNearTile(start.x + randInt(3, 5), start.y - randInt(2, 4));
+    const placedStarter = placeMineAt(starterPos, MINE_RESOURCE_DEFS[0], {
+      isStarter: true,
+      label: 'Старая золотая шахта',
+    });
+    roadNodes.push({ x: placedStarter.x, y: Math.min(rows - 2, placedStarter.y + 1), kind: 'mine_gate' });
+  }
+
+  // Рядом с каждым городом гарантируем лесопилку (wood) и рудную/каменную шахту (metal) на расстоянии 15–25 клеток
+  for (let ci = 0; ci < castlePositions.length; ci++) {
+    const cp = castlePositions[ci];
+    const woodPos = findMinePosForCastle(cp, 15, 25);
+    if (woodPos) {
+      placeMineAt(woodPos, woodMineDef, { castleIndex: ci });
+    }
+    const stonePos = findMinePosForCastle(cp, 15, 25);
+    if (stonePos) {
+      placeMineAt(stonePos, stoneMineDef, { castleIndex: ci });
+    }
+  }
+
+  // Гарантируем хотя бы одну шахту каждого ресурса (gold, wood, metal, sulfur, crystals, mercury, gems)
+  let extraPlaced = 0;
+  for (const mineDef of MINE_RESOURCE_DEFS) {
+    if (minePositions.some((mp) => mp.resource === mineDef.resource)) continue;
+    const pos = pickPoint(4);
+    placeMineAt(pos, mineDef);
+    extraPlaced += 1;
+  }
+
+  // Дополнительные шахты (сверх обязательного минимума по одной на ресурс)
+  const extraMineCount = Math.max(0, sizeSpec.mines - 1 - extraPlaced);
+  for (let i = 0; i < extraMineCount; i++) {
+    const pos = pickPoint(4);
+    const mineDef = MINE_RESOURCE_DEFS[(i + 3) % MINE_RESOURCE_DEFS.length];
+    placeMineAt(pos, mineDef);
+  }
+
+  // Рядом с каждой шахтой кладём 2–3 кучки её ресурса (не перекрывая саму шахту и её южный вход с охраной)
+  const RESOURCE_PILE_LABELS = {
+    gold: 'Золотой клад',
+    wood: 'Кучка дерева',
+    metal: 'Залежь металла',
+    sulfur: 'Кучка серы',
+    crystals: 'Самородки хрусталя',
+    mercury: 'Флакон ртути',
+    gems: 'Россыпь самоцветов',
+  };
+  const pileOffsetsNearMine = [];
+  for (let r = 1; r <= 3; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        // Оставляем южный вход (0, +1) свободным под охрану шахты
+        if (dx === 0 && dy === 1) continue;
+        pileOffsetsNearMine.push({ dx, dy, dist: Math.hypot(dx, dy) });
+      }
+    }
+  }
+  pileOffsetsNearMine.sort((a, b) => a.dist - b.dist || Math.random() - 0.5);
+
+  const placedMinePilePositions = [];
+  for (const mp of minePositions) {
+    const resKey = mp.resource || 'gold';
+    const targetPiles = randInt(2, 3);
+    let placedForMine = 0;
+    for (let pass = 0; pass < 2 && placedForMine < targetPiles; pass++) {
+      const requirePassable = pass === 0;
+      const shuffledOffsets = pileOffsetsNearMine
+        .slice()
+        .sort((a, b) => a.dist - b.dist + (Math.random() - 0.5) * 1.4);
+      for (const off of shuffledOffsets) {
+        if (placedForMine >= targetPiles) break;
+        const px = mp.x + off.dx;
+        const py = mp.y + off.dy;
+        if (px < 1 || py < 1 || px >= cols - 1 || py >= rows - 1) continue;
+        const t = tiles[py]?.[px];
+        if (!t || t.object) continue;
+        if (reservedEntranceSet.has(`${px},${py}`)) continue;
+        if (isNearAnyCastleWall(px, py)) continue;
+        if (px === start.x && py === start.y) continue;
+        if (px === portal.x && py === portal.y) continue;
+        if (requirePassable && !isPassable(t)) continue;
+        if (!isPassable(t)) t.type = TILE_TYPES.GRASS;
+        const amount =
+          resKey === 'gold'
+            ? randInt(40, 85)
+            : resKey === 'wood' || resKey === 'metal'
+              ? randInt(2, 4)
+              : randInt(1, 2);
+        placeObject(px, py, {
+          id: makeId('res'),
+          type: OBJECT_TYPES.GOLD_PILE,
+          resource: resKey,
+          amount,
+          gold: resKey === 'gold' ? amount : 0,
+          label: RESOURCE_PILE_LABELS[resKey] || 'Ресурсы',
+          collected: false,
+        });
+        placedMinePilePositions.push({ x: px, y: py });
+        placedForMine += 1;
+      }
+    }
   }
 
   // Жилища существ (HoMM3 dwellings)

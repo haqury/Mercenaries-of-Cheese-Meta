@@ -344,6 +344,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     creatureType: typeMeta.id,
     creatureTypeName: typeMeta.name,
     creatureTypeColor: typeMeta.color,
+    element: tpl.element || null,
     resists: getDefaultCreatureResists(tpl),
     skillType: tpl.skillType,
     skillName: tpl.skillName,
@@ -415,6 +416,7 @@ function createEnemyUnit(entry, scale, q, r, index = 0, explicitStatScale = null
     creatureType: typeMeta.id,
     creatureTypeName: typeMeta.name,
     creatureTypeColor: typeMeta.color,
+    element: tpl.element || null,
     resists: getDefaultCreatureResists(tpl),
     skillName: null,
     skillDesc: null,
@@ -1064,6 +1066,34 @@ function computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult
   return { raw, absorbed, final, physFinal, elemDmgTotal, elemHealTotal, elemDetails, lifestealPct, lifestealHeal };
 }
 
+export function getUnitAttackElement(unit) {
+  if (!unit || unit.unitKind === 'hero') return null;
+  const el = unit.element;
+  if (!el || !ELEMENTS[el]) return null;
+  // Живые существа с element:'light' (фея, элементаль энергии) не должны лечить всех живых врагов (у живых 200% сопр. свету)
+  if (unit.creatureType === 'living' && el === 'light') return null;
+  return el;
+}
+
+function computeNonHeroStrikeValues(attacker, target, atkPower, effectiveDef, effectiveMult, variance = 0.08) {
+  const res = calcDamage(atkPower, effectiveDef, effectiveMult, variance);
+  const elId = getUnitAttackElement(attacker);
+  if (!elId) {
+    return { raw: res.raw, absorbed: res.absorbed, final: res.final, elemHealTotal: 0, elemDetails: [], attackElement: null };
+  }
+  const resistPct = Number(target.resists?.[elId] ?? 0);
+  const out = applyElementalResist(res.final, resistPct);
+  const elemDetails = [{ elId, resistPct, ...out }];
+  return {
+    raw: res.raw,
+    absorbed: res.absorbed,
+    final: out.damage,
+    elemHealTotal: out.heal,
+    elemDetails,
+    attackElement: elId,
+  };
+}
+
 export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
   const aStats = getEffectiveStats(attacker, battle);
   const dStats = getEffectiveStats(target, battle);
@@ -1084,8 +1114,8 @@ export function estimateStrikeDamage(battle, attacker, target, opts = {}) {
   const effectiveDef = useMagic
     ? Math.round(dStats.def * 0.45)
     : Math.max(0, Math.round(dStats.def * (1 - armorPen)));
-  const { raw, absorbed, final } = calcDamage(atkPower, effectiveDef, mult);
-  return { raw, absorbed, final, penalty };
+  const nonHeroRes = computeNonHeroStrikeValues(attacker, target, atkPower, effectiveDef, mult, 0);
+  return { ...nonHeroRes, penalty };
 }
 
 export function rebuildTurnQueue(battle) {
@@ -2014,6 +2044,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
   let lifestealPct = 0;
   let elemDetails = [];
 
+  let attackElement = null;
   if (attacker.unitKind === 'hero') {
     const heroRes = computeHeroStrikeValues(attacker, target, aStats, dStats, effectiveMult, opts);
     raw = heroRes.raw;
@@ -2024,10 +2055,13 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     lifestealPct = heroRes.lifestealPct;
     elemDetails = heroRes.elemDetails;
   } else {
-    const res = calcDamage(atkPower, effectiveDef, effectiveMult);
-    raw = res.raw;
-    absorbed = res.absorbed;
-    final = res.final;
+    const nonHeroRes = computeNonHeroStrikeValues(attacker, target, atkPower, effectiveDef, effectiveMult);
+    raw = nonHeroRes.raw;
+    absorbed = nonHeroRes.absorbed;
+    final = nonHeroRes.final;
+    elemHealTotal = nonHeroRes.elemHealTotal;
+    elemDetails = nonHeroRes.elemDetails;
+    attackElement = nonHeroRes.attackElement;
   }
 
   const isTargetStacked = (target.unitKind === 'support' || target.isStack) && target.unitHp > 0;
@@ -2079,10 +2113,10 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
     dualDagger: Boolean(dualDagger && !opts.useOffHand),
     from: { q: attacker.q, r: attacker.r },
     to: { q: target.q, r: target.r },
-    text: `-${final}`,
+    text: elemHealTotal > 0 && final <= 0 ? `+${elemHealTotal}` : `-${final}`,
     subText: subParts.length ? subParts.join(' · ') : null,
-    color: opts.color || (mult > 1.05 ? '#ffe378' : '#fff8ec'),
-    subColor: killedUnits > 0 ? '#ffd98a' : '#b7bcc2',
+    color: opts.color || (attackElement && ELEMENTS[attackElement] ? ELEMENTS[attackElement].color : mult > 1.05 ? '#ffe378' : '#fff8ec'),
+    subColor: killedUnits > 0 ? '#ffd98a' : elemHealTotal > 0 ? '#7ee39b' : '#b7bcc2',
   });
 
   // Вампиризм (только в ближнем бою)
