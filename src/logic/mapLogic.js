@@ -11,6 +11,7 @@ import {
   ROAD_MOVE_COST,
   TOWN_HALL_LEVELS,
   getCastleDwellingsDef,
+  getCastleFortificationSpec,
   getCreatureTemplate,
 } from './constants.js';
 import { getCalendarDate, getTileMoveCost, isPassable, revealTilesAround } from './mapGen.js';
@@ -732,13 +733,42 @@ class MinHeap {
 }
 
 export function isSouthOnlyEntranceObject(obj) {
-  return Boolean(obj && (obj.type === OBJECT_TYPES.CASTLE || obj.type === OBJECT_TYPES.MINE));
+  return Boolean(
+    obj &&
+      (obj.type === OBJECT_TYPES.CASTLE ||
+        obj.type === OBJECT_TYPES.MINE ||
+        obj.type === OBJECT_TYPES.DWELLING)
+  );
+}
+
+const CASTLE_WALL_INVERSE_OFFSETS = [
+  [0, 1],   // tile is north (cx, cy - 1) of castle
+  [-1, 0],  // tile is east (cx + 1, cy) of castle
+  [1, 0],   // tile is west (cx - 1, cy) of castle
+  [-1, 1],  // tile is north-east (cx + 1, cy - 1) of castle
+  [1, 1],   // tile is north-west (cx - 1, cy - 1) of castle
+];
+
+/**
+ * 5 заблокированных клеток вокруг входа в замок:
+ * сверху (0,-1), справа (+1,0), слева (-1,0), сверху-справа (+1,-1), сверху-слева (-1,-1).
+ */
+export function isBlockedByCastleWall(expedition, x, y) {
+  const tiles = expedition?.tiles;
+  if (!tiles) return false;
+  for (let i = 0; i < CASTLE_WALL_INVERSE_OFFSETS.length; i++) {
+    const [dx, dy] = CASTLE_WALL_INVERSE_OFFSETS[i];
+    const obj = tiles[y + dy]?.[x + dx]?.object;
+    if (obj && obj.type === OBJECT_TYPES.CASTLE) return true;
+  }
+  return false;
 }
 
 /**
  * Проверка перехода с (fromX, fromY) на (toX, toY):
- * - в замки и шахты можно зайти строго с южной клетки (x, y + 1);
- * - из замков и шахт отряд выходит также строго на юг (x, y + 1).
+ * - в замки, шахты и жилища существ можно зайти строго с южной клетки (x, y + 1);
+ * - из них отряд выходит также строго на юг (x, y + 1);
+ * - 5 клеток вокруг замка (N, E, W, NE, NW) полностью заблокированы.
  */
 export function canEnterTileFrom(expedition, fromX, fromY, toX, toY) {
   const fromTile = expedition?.tiles?.[fromY]?.[fromX];
@@ -750,6 +780,7 @@ export function canEnterTileFrom(expedition, fromX, fromY, toX, toY) {
   if (isSouthOnlyEntranceObject(toTile.object)) {
     return fromX === toX && fromY === toY + 1;
   }
+  if (isBlockedByCastleWall(expedition, toX, toY)) return false;
   return true;
 }
 
@@ -773,6 +804,9 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
   if (sq.x === targetX && sq.y === targetY) return { path: [], cost: 0 };
   const targetTile = expedition.tiles[targetY][targetX];
   if (!isPassable(targetTile)) return null;
+  if (!isSouthOnlyEntranceObject(targetTile.object) && isBlockedByCastleWall(expedition, targetX, targetY)) {
+    return null;
+  }
 
   const size = cols * rows;
   const gScore = new Float32Array(size);
@@ -1029,7 +1063,6 @@ export function upgradeTownHall(expedition, castleObj) {
   if (!check.ok) return check;
   spendResourceCost(expedition, next.upgradeCost);
   castleObj.townHall.level = next.level;
-  castleObj.level = Math.max(castleObj.level || 1, next.level);
   castleObj.income = next.goldIncome;
   recalcCastleBonuses(expedition);
   expedition.log.unshift(`В замке «${castleObj.label}» построено: ${next.name} (доход +${next.goldIncome} зол./день).`);
@@ -1295,19 +1328,74 @@ export function upgradeCastleDwelling(expedition, castleObj, unitTypeId) {
   return { ok: true, dwelling: d, addedStock: info.delta };
 }
 
-/** 7 слотов гарнизона замка (как в HoMM3: герой + отряды существ) */
+/** Синхронизирует порядок 7 ячеек гарнизона замка (с сохранением пустых мест). */
+export function syncCastleGarrisonSlotOrder(castleObj) {
+  if (!castleObj) return Array(MAX_EXPEDITION_UNITS).fill(null);
+  if (!Array.isArray(castleObj.garrisonSupports)) castleObj.garrisonSupports = [];
+  const usedSupIds = new Set();
+  for (let i = 0; i < castleObj.garrisonSupports.length; i++) {
+    const s = castleObj.garrisonSupports[i];
+    if (!s) continue;
+    if (!s.id || usedSupIds.has(s.id)) {
+      let idx = i;
+      let candidate = `gsup_${s.typeId || 'unit'}_${idx}`;
+      while (usedSupIds.has(candidate)) {
+        idx += 1;
+        candidate = `gsup_${s.typeId || 'unit'}_${idx}`;
+      }
+      s.id = candidate;
+    }
+    usedSupIds.add(s.id);
+  }
+  const validKeys = new Set();
+  if (castleObj.garrisonHero?.id) validKeys.add(makeSlotKey('hero', castleObj.garrisonHero.id));
+  for (const s of castleObj.garrisonSupports) {
+    if (s?.id) validKeys.add(makeSlotKey('support', s.id));
+  }
+  const next = Array(MAX_EXPEDITION_UNITS).fill(null);
+  const placed = new Set();
+  if (Array.isArray(castleObj.garrisonSlotOrder)) {
+    for (let i = 0; i < MAX_EXPEDITION_UNITS; i++) {
+      const k = castleObj.garrisonSlotOrder[i];
+      if (typeof k === 'string' && validKeys.has(k) && !placed.has(k)) {
+        next[i] = k;
+        placed.add(k);
+      }
+    }
+  }
+  const placeFirstFree = (k) => {
+    if (placed.has(k)) return;
+    const freeIdx = next.findIndex((v) => v === null);
+    if (freeIdx !== -1) {
+      next[freeIdx] = k;
+      placed.add(k);
+    }
+  };
+  if (castleObj.garrisonHero?.id) placeFirstFree(makeSlotKey('hero', castleObj.garrisonHero.id));
+  for (const s of castleObj.garrisonSupports) {
+    if (s?.id) placeFirstFree(makeSlotKey('support', s.id));
+  }
+  castleObj.garrisonSlotOrder = next;
+  return next;
+}
+
+/** 7 слотов гарнизона замка (как в HoMM3: герой + отряды существ с сохранением позиций) */
 export function getCastleGarrisonSlots(castleObj) {
   ensureCastleState(castleObj);
-  const slots = new Array(MAX_EXPEDITION_UNITS).fill(null);
-  let idx = 0;
-  if (castleObj.garrisonHero && idx < MAX_EXPEDITION_UNITS) {
-    slots[idx++] = { kind: 'hero', hero: castleObj.garrisonHero };
-  }
-  for (const su of castleObj.garrisonSupports || []) {
-    if (idx >= MAX_EXPEDITION_UNITS) break;
-    slots[idx++] = { kind: 'support', unit: su };
-  }
-  return slots;
+  const order = syncCastleGarrisonSlotOrder(castleObj);
+  const supMap = new Map((castleObj.garrisonSupports || []).map((u) => [u.id, u]));
+  return order.map((key) => {
+    if (!key) return null;
+    if (key.startsWith('hero:') && castleObj.garrisonHero?.id === key.slice(5)) {
+      return { kind: 'hero', id: castleObj.garrisonHero.id, hero: castleObj.garrisonHero };
+    }
+    if (key.startsWith('support:')) {
+      const id = key.slice(8);
+      const unit = supMap.get(id);
+      return unit ? { kind: 'support', id, unit } : null;
+    }
+    return null;
+  });
 }
 
 function mergeOrPushSupport(list, unit) {
@@ -1322,103 +1410,186 @@ function mergeOrPushSupport(list, unit) {
 
 /**
  * Перемещение/обмен/слияние слотов между гарнизоном замка ('garrison')
- * и отрядом у ворот ('visiting') — точная механика HoMM3.
+ * и отрядом у ворот ('visiting') — сохраняет пустые ячейки и не сдвигает остальных юнитов.
  */
 export function transferCastleSlot(expedition, castleObj, fromRow, fromIdx, toRow, toIdx) {
   if (!castleObj || !castleObj.captured) return { ok: false, reason: 'Замок не захвачен.' };
   ensureCastleState(castleObj, expedition);
   const sq = getActiveSquad(expedition);
   if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
-  if (fromRow === toRow && fromIdx === toIdx) return { ok: true, noop: true };
+  const f = Number(fromIdx);
+  const t = Number(toIdx);
+  if (!Number.isInteger(f) || !Number.isInteger(t) || f < 0 || t < 0 || f >= MAX_EXPEDITION_UNITS || t >= MAX_EXPEDITION_UNITS) {
+    return { ok: false, reason: 'Неверный номер ячейки.' };
+  }
+  if (fromRow === toRow && f === t) return { ok: true, noop: true };
 
   const gSlots = getCastleGarrisonSlots(castleObj);
-  const vSlots = new Array(MAX_EXPEDITION_UNITS).fill(null);
-  {
-    let i = 0;
-    for (const h of sq.heroes || []) if (i < MAX_EXPEDITION_UNITS) vSlots[i++] = { kind: 'hero', hero: h };
-    for (const u of sq.supportUnits || []) if (i < MAX_EXPEDITION_UNITS) vSlots[i++] = { kind: 'support', unit: u };
-  }
+  const vSlots = getSquadSlots(sq).map((s) => {
+    if (!s) return null;
+    return s.kind === 'hero' ? { kind: 'hero', id: s.id, hero: s.data } : { kind: 'support', id: s.id, unit: s.data };
+  });
+  const gOrder = castleObj.garrisonSlotOrder;
+  const vOrder = sq.slotOrder;
 
-  const src = (fromRow === 'garrison' ? gSlots : vSlots)[fromIdx] || null;
-  const dst = (toRow === 'garrison' ? gSlots : vSlots)[toIdx] || null;
+  const src = (fromRow === 'garrison' ? gSlots : vSlots)[f] || null;
+  const dst = (toRow === 'garrison' ? gSlots : vSlots)[t] || null;
   if (!src) return { ok: false, reason: 'Исходный слот пуст.' };
 
-  // Слияние одинаковых существ
+  // Перестановка/слияние внутри отряда у ворот
+  if (fromRow === 'visiting' && toRow === 'visiting') {
+    if (src.kind === 'support' && dst && dst.kind === 'support' && src.unit.typeId === dst.unit.typeId) {
+      const sIdx = sq.supportUnits.findIndex((u) => u.id === src.unit.id);
+      if (sIdx !== -1) sq.supportUnits.splice(sIdx, 1);
+      dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+      vOrder[f] = null;
+      syncSquadSlotOrder(sq);
+      syncActiveSquadMirror(expedition);
+      return { ok: true, action: 'merge', unit: dst.unit };
+    }
+    const mv = moveSquadSlot(sq, f, t);
+    if (!mv.ok) return mv;
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: dst ? 'swap' : 'move' };
+  }
+
+  // Перестановка/слияние внутри гарнизона
+  if (fromRow === 'garrison' && toRow === 'garrison') {
+    if (src.kind === 'support' && dst && dst.kind === 'support' && src.unit.typeId === dst.unit.typeId) {
+      const sIdx = castleObj.garrisonSupports.findIndex((u) => u.id === src.unit.id);
+      if (sIdx !== -1) castleObj.garrisonSupports.splice(sIdx, 1);
+      dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+      gOrder[f] = null;
+      syncCastleGarrisonSlotOrder(castleObj);
+      return { ok: true, action: 'merge', unit: dst.unit };
+    }
+    const tmp = gOrder[t];
+    gOrder[t] = gOrder[f];
+    gOrder[f] = tmp;
+    syncCastleGarrisonSlotOrder(castleObj);
+    return { ok: true, action: dst ? 'swap' : 'move' };
+  }
+
+  // Слияние одинаковых существ между рядами (оставляет пустой слот в исходном ряду)
   if (src.kind === 'support' && dst && dst.kind === 'support' && src.unit.typeId === dst.unit.typeId) {
     const srcList = fromRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
-    const dstList = toRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+    const srcOrder = fromRow === 'garrison' ? gOrder : vOrder;
     const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
     if (sIdx !== -1) srcList.splice(sIdx, 1);
     dst.unit.count = Math.max(1, Number(dst.unit.count || 1)) + Math.max(1, Number(src.unit.count || 1));
+    srcOrder[f] = null;
+    syncSquadSlotOrder(sq);
+    syncCastleGarrisonSlotOrder(castleObj);
     syncActiveSquadMirror(expedition);
     return { ok: true, action: 'merge', unit: dst.unit };
   }
 
-  // Перемещение/обмен героя
+  // Перемещение/обмен героя между рядами (без сдвига остальных слотов!)
   if (src.kind === 'hero' || (dst && dst.kind === 'hero')) {
-    if (fromRow === toRow) return { ok: true, noop: true };
     if (src.kind === 'hero' && fromRow === 'visiting' && toRow === 'garrison') {
-      if (castleObj.garrisonHero) {
-        // Обмен героями между отрядом и гарнизоном
+      if (dst && dst.kind !== 'hero') {
+        return { ok: false, reason: 'Нельзя поменять героя местами с отрядом существ.' };
+      }
+      if (dst && dst.kind === 'hero') {
         const visitingIdx = sq.heroes.findIndex((h) => h.id === src.hero.id);
         const gHero = castleObj.garrisonHero;
         castleObj.garrisonHero = src.hero;
         sq.heroes[visitingIdx] = gHero;
+        vOrder[f] = makeSlotKey('hero', gHero.id);
+        gOrder[t] = makeSlotKey('hero', src.hero.id);
         sq.name = sq.heroes[0]?.name || sq.name;
+        syncSquadSlotOrder(sq);
+        syncCastleGarrisonSlotOrder(castleObj);
         syncActiveSquadMirror(expedition);
         recalcCastleBonuses(expedition);
         expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${src.hero.name} ↔ ${gHero.name}.`);
         return { ok: true, action: 'swap_hero' };
       }
+      if (castleObj.garrisonHero) {
+        return { ok: false, reason: 'В гарнизоне уже есть герой (перетащите на него для обмена).' };
+      }
       if ((sq.heroes?.length || 0) <= 1) {
         return { ok: false, reason: 'В отряде должен остаться хотя бы 1 герой (или обменяйте его с гарнизоном).' };
       }
-      const res = assignHeroToCastle(expedition, castleObj, src.hero.id);
-      return res;
+      const visitingIdx = sq.heroes.findIndex((h) => h.id === src.hero.id);
+      if (visitingIdx === -1) return { ok: false, reason: 'Герой не найден.' };
+      const [movedHero] = sq.heroes.splice(visitingIdx, 1);
+      castleObj.garrisonHero = movedHero;
+      vOrder[f] = null;
+      gOrder[t] = makeSlotKey('hero', movedHero.id);
+      sq.name = sq.heroes[0]?.name || sq.name;
+      syncSquadSlotOrder(sq);
+      syncCastleGarrisonSlotOrder(castleObj);
+      syncActiveSquadMirror(expedition);
+      recalcCastleBonuses(expedition);
+      expedition.log.unshift(`${movedHero.name} оставлен в гарнизоне замка «${castleObj.label}».`);
+      return { ok: true, action: 'move_hero', hero: movedHero };
     }
     if (src.kind === 'hero' && fromRow === 'garrison' && toRow === 'visiting') {
+      if (dst && dst.kind !== 'hero') {
+        return { ok: false, reason: 'Нельзя поменять героя местами с отрядом существ.' };
+      }
       if (dst && dst.kind === 'hero') {
         const visitingIdx = sq.heroes.findIndex((h) => h.id === dst.hero.id);
         const gHero = castleObj.garrisonHero;
         castleObj.garrisonHero = dst.hero;
         sq.heroes[visitingIdx] = gHero;
+        vOrder[t] = makeSlotKey('hero', gHero.id);
+        gOrder[f] = makeSlotKey('hero', dst.hero.id);
         sq.name = sq.heroes[0]?.name || sq.name;
+        syncSquadSlotOrder(sq);
+        syncCastleGarrisonSlotOrder(castleObj);
         syncActiveSquadMirror(expedition);
         recalcCastleBonuses(expedition);
         expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${gHero.name} ↔ ${dst.hero.name}.`);
         return { ok: true, action: 'swap_hero' };
       }
-      return retrieveHeroFromCastle(expedition, castleObj);
+      const hero = castleObj.garrisonHero;
+      castleObj.garrisonHero = null;
+      sq.heroes.push(hero);
+      gOrder[f] = null;
+      vOrder[t] = makeSlotKey('hero', hero.id);
+      sq.name = sq.heroes[0]?.name || sq.name;
+      syncSquadSlotOrder(sq);
+      syncCastleGarrisonSlotOrder(castleObj);
+      syncActiveSquadMirror(expedition);
+      recalcCastleBonuses(expedition);
+      expedition.log.unshift(`${hero.name} вернулся в активный отряд из замка «${castleObj.label}».`);
+      return { ok: true, action: 'move_hero', hero };
     }
     return { ok: false, reason: 'Нельзя поменять героя местами с отрядом существ.' };
   }
 
-  // Перемещение существа между строками (свободный перенос / обмен)
-  if (fromRow !== toRow) {
-    const srcList = fromRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
-    const dstList = toRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
-    if (!dst) {
-      const targetUsed = (toRow === 'garrison' ? (castleObj.garrisonHero ? 1 : 0) : sq.heroes.length) + dstList.length;
-      if (targetUsed >= MAX_EXPEDITION_UNITS) {
-        return { ok: false, reason: 'В целевом ряду все 7 ячеек заняты.' };
-      }
-      const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
-      if (sIdx === -1) return { ok: false, reason: 'Отряд не найден.' };
-      const [moved] = srcList.splice(sIdx, 1);
-      const merged = mergeOrPushSupport(dstList, moved);
-      syncActiveSquadMirror(expedition);
-      return { ok: true, action: merged.merged ? 'merge' : 'move', unit: merged.unit };
-    }
-    // Обмен двух разных стеков существ
+  // Перемещение или обмен существ между рядами (с точным сохранением индексов слотов!)
+  const srcList = fromRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+  const dstList = toRow === 'garrison' ? castleObj.garrisonSupports : sq.supportUnits;
+  const srcOrder = fromRow === 'garrison' ? gOrder : vOrder;
+  const dstOrder = toRow === 'garrison' ? gOrder : vOrder;
+  if (!dst) {
     const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
-    const dIdx = dstList.findIndex((u) => u.id === dst.unit.id);
-    if (sIdx !== -1 && dIdx !== -1) {
-      const tmp = srcList[sIdx];
-      srcList[sIdx] = dstList[dIdx];
-      dstList[dIdx] = tmp;
-      syncActiveSquadMirror(expedition);
-      return { ok: true, action: 'swap' };
-    }
+    if (sIdx === -1) return { ok: false, reason: 'Отряд не найден.' };
+    const [moved] = srcList.splice(sIdx, 1);
+    dstList.push(moved);
+    srcOrder[f] = null;
+    dstOrder[t] = makeSlotKey('support', moved.id);
+    syncSquadSlotOrder(sq);
+    syncCastleGarrisonSlotOrder(castleObj);
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: 'move', unit: moved };
+  }
+  const sIdx = srcList.findIndex((u) => u.id === src.unit.id);
+  const dIdx = dstList.findIndex((u) => u.id === dst.unit.id);
+  if (sIdx !== -1 && dIdx !== -1) {
+    const sUnit = srcList[sIdx];
+    const dUnit = dstList[dIdx];
+    srcList[sIdx] = dUnit;
+    dstList[dIdx] = sUnit;
+    srcOrder[f] = makeSlotKey('support', dUnit.id);
+    dstOrder[t] = makeSlotKey('support', sUnit.id);
+    syncSquadSlotOrder(sq);
+    syncCastleGarrisonSlotOrder(castleObj);
+    syncActiveSquadMirror(expedition);
+    return { ok: true, action: 'swap' };
   }
   return { ok: true, noop: true };
 }
@@ -1431,11 +1602,21 @@ export function swapCastleHeroes(expedition, castleObj) {
     if (sq.heroes.length <= 1) return { ok: false, reason: 'В гарнизоне нет героя для обмена, а в отряде всего 1 герой.' };
     return assignHeroToCastle(expedition, castleObj, sq.heroes[sq.heroes.length - 1].id);
   }
+  const vOrder = syncSquadSlotOrder(sq);
+  const gOrder = syncCastleGarrisonSlotOrder(castleObj);
   const gHero = castleObj.garrisonHero;
   const vHero = sq.heroes[0];
+  const vKey = makeSlotKey('hero', vHero.id);
+  const gKey = makeSlotKey('hero', gHero.id);
+  const vSlotIdx = vOrder.indexOf(vKey);
+  const gSlotIdx = gOrder.indexOf(gKey);
   castleObj.garrisonHero = vHero;
   sq.heroes[0] = gHero;
+  if (vSlotIdx !== -1) vOrder[vSlotIdx] = gKey;
+  if (gSlotIdx !== -1) gOrder[gSlotIdx] = vKey;
   sq.name = gHero.name;
+  syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   syncActiveSquadMirror(expedition);
   recalcCastleBonuses(expedition);
   expedition.log.unshift(`Обмен героями в «${castleObj.label}»: ${vHero.name} ↔ ${gHero.name}.`);
@@ -1447,6 +1628,8 @@ export function storeAllCreaturesInCastle(expedition, castleObj) {
   ensureCastleState(castleObj, expedition);
   const sq = getActiveSquad(expedition);
   if (!sq || !sq.supportUnits?.length) return { ok: false, reason: 'В отряде нет существ для передачи.' };
+  const vOrder = syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   let moved = 0;
   const remaining = [];
   for (const su of sq.supportUnits) {
@@ -1454,12 +1637,16 @@ export function storeAllCreaturesInCastle(expedition, castleObj) {
     const usedSlots = (castleObj.garrisonHero ? 1 : 0) + castleObj.garrisonSupports.length;
     if (canMerge || usedSlots < MAX_EXPEDITION_UNITS) {
       mergeOrPushSupport(castleObj.garrisonSupports, su);
+      const oldSlot = vOrder.indexOf(makeSlotKey('support', su.id));
+      if (oldSlot !== -1) vOrder[oldSlot] = null;
       moved += 1;
     } else {
       remaining.push(su);
     }
   }
   sq.supportUnits = remaining;
+  syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   syncActiveSquadMirror(expedition);
   if (moved > 0) expedition.log.unshift(`В гарнизон замка «${castleObj.label}» оставлено отрядов: ${moved}.`);
   return { ok: moved > 0, moved, reason: moved > 0 ? null : 'Гарнизон заполнен.' };
@@ -1471,6 +1658,8 @@ export function takeAllCreaturesFromCastle(expedition, castleObj) {
   const sq = getActiveSquad(expedition);
   if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
   if (!castleObj.garrisonSupports.length) return { ok: false, reason: 'В гарнизоне нет существ.' };
+  const gOrder = syncCastleGarrisonSlotOrder(castleObj);
+  syncSquadSlotOrder(sq);
   let moved = 0;
   const remaining = [];
   for (const su of castleObj.garrisonSupports) {
@@ -1478,12 +1667,16 @@ export function takeAllCreaturesFromCastle(expedition, castleObj) {
     const usedSlots = (sq.heroes?.length || 0) + sq.supportUnits.length;
     if (canMerge || usedSlots < MAX_EXPEDITION_UNITS) {
       mergeOrPushSupport(sq.supportUnits, su);
+      const oldSlot = gOrder.indexOf(makeSlotKey('support', su.id));
+      if (oldSlot !== -1) gOrder[oldSlot] = null;
       moved += 1;
     } else {
       remaining.push(su);
     }
   }
   castleObj.garrisonSupports = remaining;
+  syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   syncActiveSquadMirror(expedition);
   if (moved > 0) expedition.log.unshift(`Из гарнизона замка «${castleObj.label}» забрано отрядов: ${moved}.`);
   return { ok: moved > 0, moved, reason: moved > 0 ? null : 'В отряде нет свободных ячеек.' };
@@ -1503,9 +1696,14 @@ export function assignHeroToCastle(expedition, castleObj, heroId) {
   const idx = sq.heroes.findIndex((h) => h.id === heroId);
   if (idx === -1) return { ok: false, reason: 'Герой не найден.' };
 
+  const vOrder = syncSquadSlotOrder(sq);
+  const oldSlot = vOrder.indexOf(makeSlotKey('hero', heroId));
   const [hero] = sq.heroes.splice(idx, 1);
+  if (oldSlot !== -1) vOrder[oldSlot] = null;
   sq.name = sq.heroes[0]?.name || sq.name;
   castleObj.garrisonHero = hero;
+  syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   syncActiveSquadMirror(expedition);
   recalcCastleBonuses(expedition);
   expedition.log.unshift(`${hero.name} оставлен в гарнизоне замка «${castleObj.label}».`);
@@ -1518,9 +1716,14 @@ export function retrieveHeroFromCastle(expedition, castleObj) {
   }
   const sq = getActiveSquad(expedition);
   if (!sq) return { ok: false, reason: 'Нет активного отряда.' };
+  const gOrder = syncCastleGarrisonSlotOrder(castleObj);
   const hero = castleObj.garrisonHero;
+  const oldSlot = gOrder.indexOf(makeSlotKey('hero', hero.id));
+  if (oldSlot !== -1) gOrder[oldSlot] = null;
   castleObj.garrisonHero = null;
   sq.heroes.push(hero);
+  syncSquadSlotOrder(sq);
+  syncCastleGarrisonSlotOrder(castleObj);
   syncActiveSquadMirror(expedition);
   recalcCastleBonuses(expedition);
   expedition.log.unshift(`${hero.name} вернулся в активный отряд из замка «${castleObj.label}».`);
@@ -1882,16 +2085,17 @@ export function upgradeCastle(expedition, castleObj) {
   if (!castleObj || castleObj.type !== OBJECT_TYPES.CASTLE || !castleObj.captured) {
     return { ok: false, reason: 'Замок не захвачен.' };
   }
-  if (expedition.localGold < castleObj.upgradeCost) {
+  const cost = Math.max(10, Math.round(Number(castleObj.upgradeCost || 120)));
+  if (expedition.localGold < cost) {
     return { ok: false, reason: 'Недостаточно золота карты.' };
   }
-  expedition.localGold -= castleObj.upgradeCost;
-  castleObj.level += 1;
-  castleObj.income += 25;
-  castleObj.upgradeCost = Math.round(castleObj.upgradeCost * 1.45);
+  expedition.localGold -= cost;
+  castleObj.level = Math.max(1, Number(castleObj.level || 1)) + 1;
+  castleObj.upgradeCost = Math.round(cost * 1.45);
+  const fort = getCastleFortificationSpec(castleObj.level);
   recalcCastleBonuses(expedition);
-  expedition.log.unshift(`Замок «${castleObj.label}» улучшен до ур. ${castleObj.level}.`);
-  return { ok: true };
+  expedition.log.unshift(`Укрепления замка «${castleObj.label}» улучшены до ур. ${castleObj.level}: ${fort.name}.`);
+  return { ok: true, fortification: fort };
 }
 
 export function getRivalFactionById(expedition, factionId) {

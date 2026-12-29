@@ -10,6 +10,7 @@ import {
   getMagicMpCost,
   getRangedPenalty,
   getReachableForActive,
+  getSiegeWallAt,
   getUnitAt,
   getUnitAuraUpkeep,
   getUnitById,
@@ -19,6 +20,7 @@ import {
   getValidMagicTargets,
   getValidMeleeApproachHexes,
   getValidRangedTargets,
+  getValidSiegeWallTargets,
   getValidSkillTargets,
 } from '../logic/battle.js';
 import { isCombatAnimating, stepCombatAnimator } from '../combat.js';
@@ -229,9 +231,11 @@ export function renderBattleView(container, app, actions) {
     ? Array.from({ length: BELT_SIZE }, (_, i) => active.belt[i] || null)
     : Array(BELT_SIZE).fill(null);
   const unlockedAuras = isHeroActive ? getHeroUnlockedAuras(active) : [];
+  const auraMap = new Map(unlockedAuras.map((a) => [a.id, a]));
   const activeAuras = isHeroActive ? getHeroActiveAuras(active) : [];
   const activeAuraIds = new Set(activeAuras.map((a) => a.id));
   const auraUpkeep = isHeroActive ? getUnitAuraUpkeep(active) : 0;
+  const QUICK_AURA_PREFIX = 'aura:';
   const canFlee = Boolean(!isHotseat && battle.mode !== 'pvp' && battle.mode !== 'pvp_hotseat');
   const totalBookCount =
     unlockedSpells.length +
@@ -453,7 +457,7 @@ export function renderBattleView(container, app, actions) {
                       const effText = formatAuraEffectText(au, au.rank);
                       const scopeLabel = au.mode === 'buff' ? 'Союзники' : au.mode === 'debuff' ? 'Враги' : 'Враги и владелец';
                       return `
-                        <div class="spellbook-card ${isOn ? 'selected' : ''}">
+                        <div class="spellbook-card ${isOn ? 'selected' : ''}" draggable="true" data-drag-aura="${esc(au.id)}">
                           <div class="spellbook-card-head">
                             <span class="spellbook-sigil" style="border-color:${esc(au.color || '#d2b46a')};">
                               <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${esc(au.color || '#d2b46a')};box-shadow:0 0 8px ${esc(au.color || '#d2b46a')};"></span>
@@ -470,7 +474,7 @@ export function renderBattleView(container, app, actions) {
                             <button type="button" class="btn-xs ${isOn ? 'btn-active' : 'btn-emerald'}" data-toggle-aura="${esc(au.id)}" ${isPlayerTurn && !animLocked && canEnable ? '' : 'disabled'}>
                               ${isOn ? 'Выключить' : 'Включить'}
                             </button>
-                            <span class="${isOn ? 'emerald' : 'muted'}" style="font-size:10.5px;">${isOn ? 'Активна' : canEnable ? 'Выключена' : 'Недостаточно MP'}</span>
+                            <span class="${isOn ? 'emerald' : 'muted'}" style="font-size:10px;">${isOn ? 'Активна' : canEnable ? '⇄ на панель' : 'Мало MP'}</span>
                           </div>
                         </div>
                       `;
@@ -617,12 +621,36 @@ export function renderBattleView(container, app, actions) {
             </button>
           </div>
 
-          <div class="battle-quick-spells ${isHeroActive ? '' : 'is-inactive'}" aria-label="Быстрая панель заклинаний">
+          <div class="battle-quick-spells ${isHeroActive ? '' : 'is-inactive'}" aria-label="Быстрая панель заклинаний и аур">
             ${quickSpells
-              .map((spId, idx) => {
-                const sp = isHeroActive && spId ? spellMap.get(spId) : null;
+              .map((slotVal, idx) => {
+                if (isHeroActive && typeof slotVal === 'string' && slotVal.startsWith(QUICK_AURA_PREFIX)) {
+                  const auId = slotVal.slice(QUICK_AURA_PREFIX.length);
+                  const au = auraMap.get(auId);
+                  if (au) {
+                    const isOn = activeAuraIds.has(au.id);
+                    const cost = getAuraUpkeepMp(au);
+                    const canToggle = isPlayerTurn && (isOn || (active.mp || 0) >= auraUpkeep + cost);
+                    return `
+                      <button
+                        type="button"
+                        class="quick-spell-slot filled quick-aura-slot ${isOn ? 'aura-active' : ''}"
+                        data-quick-spell-slot="${idx}"
+                        data-quick-aura-id="${esc(au.id)}"
+                        style="--aura-color:${esc(au.color || '#6ef0b0')};"
+                        ${canToggle && !animLocked ? '' : 'disabled'}
+                        title="${esc(`${au.name} (${cost} MP/ход · ${isOn ? 'включена' : 'выключена'}) · клавиша ${idx + 1} · ПКМ очистить слот`)}"
+                      >
+                        <span class="qs-key tabular">${idx + 1}</span>
+                        ${renderAbilitySigilSvg('aura', au.color || '#d2b46a')}
+                        <span class="qs-cost tabular">${cost}/х</span>
+                      </button>
+                    `;
+                  }
+                }
+                const sp = isHeroActive && slotVal ? spellMap.get(slotVal) : null;
                 if (!sp) {
-                  return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="${isHeroActive ? 'Перетащите сюда заклинание из книги' : 'Доступно только герою'}"><span>${idx + 1}</span></div>`;
+                  return `<div class="quick-spell-slot empty" data-quick-spell-slot="${idx}" title="${isHeroActive ? 'Перетащите сюда заклинание или ауру' : 'Доступно только герою'}"><span>${idx + 1}</span></div>`;
                 }
                 const cost = getMagicMpCost(sp);
                 const isSel = battle.modeAction === 'magic' && selectedSpell?.id === sp.id;
@@ -638,8 +666,9 @@ export function renderBattleView(container, app, actions) {
                     data-quick-spell-slot="${idx}"
                     data-quick-spell-id="${esc(sp.id)}"
                     ${canUse && !animLocked ? '' : 'disabled'}
-                    title="${esc(`${sp.name} (${cost} MP) — ПКМ очистить слот`)}"
+                    title="${esc(`${sp.name} (${cost} MP) · клавиша ${idx + 1} · ПКМ очистить слот`)}"
                   >
+                    <span class="qs-key tabular">${idx + 1}</span>
                     ${renderSpellSigilSvg(sp)}
                     <span class="qs-cost tabular">${cost}</span>
                   </button>
@@ -739,12 +768,21 @@ export function renderBattleView(container, app, actions) {
     btn.addEventListener('click', () => actions.battleUseConsumable(Number(btn.getAttribute('data-use-belt'))));
   });
 
-  // Заклинания в книге: drag-and-drop и прямой выбор
+  // Заклинания в книге и ауры: drag-and-drop и прямой выбор
   container.querySelectorAll('[data-drag-spell]').forEach((card) => {
     card.addEventListener('dragstart', (e) => {
       const spId = card.getAttribute('data-drag-spell');
       if (spId && e.dataTransfer) {
         e.dataTransfer.setData('text/plain', spId);
+        e.dataTransfer.effectAllowed = 'copy';
+      }
+    });
+  });
+  container.querySelectorAll('[data-drag-aura]').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      const auId = card.getAttribute('data-drag-aura');
+      if (auId && e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', `${QUICK_AURA_PREFIX}${auId}`);
         e.dataTransfer.effectAllowed = 'copy';
       }
     });
@@ -757,7 +795,7 @@ export function renderBattleView(container, app, actions) {
     });
   });
 
-  // Быстрая панель заклинаний: drop, click, right-click clear
+  // Быстрая панель заклинаний и аур: drop, click, right-click clear
   container.querySelectorAll('[data-quick-spell-slot]').forEach((slotEl) => {
     const slotIdx = Number(slotEl.getAttribute('data-quick-spell-slot'));
     slotEl.addEventListener('dragover', (e) => {
@@ -771,17 +809,27 @@ export function renderBattleView(container, app, actions) {
     slotEl.addEventListener('drop', (e) => {
       e.preventDefault();
       slotEl.classList.remove('drag-over');
-      const spId = e.dataTransfer?.getData('text/plain');
-      if (spId && isHeroActive && active.sourceHeroId) {
-        actions.assignQuickSpell(active.sourceHeroId, slotIdx, spId);
+      const rawVal = e.dataTransfer?.getData('text/plain');
+      if (!rawVal || !isHeroActive || !active.sourceHeroId) return;
+      const isValidAura = rawVal.startsWith(QUICK_AURA_PREFIX) && auraMap.has(rawVal.slice(QUICK_AURA_PREFIX.length));
+      const isValidSpell = !rawVal.startsWith(QUICK_AURA_PREFIX) && spellMap.has(rawVal);
+      if (isValidAura || isValidSpell) {
+        actions.assignQuickSpell(active.sourceHeroId, slotIdx, rawVal);
       }
     });
     const spId = slotEl.getAttribute('data-quick-spell-id');
+    const auId = slotEl.getAttribute('data-quick-aura-id');
     if (spId) {
       slotEl.addEventListener('click', () => {
         actions.toggleSpellbook(false);
         actions.setBattleMode('magic', { spellId: spId });
       });
+    } else if (auId) {
+      slotEl.addEventListener('click', () => {
+        actions.toggleBattleAura(auId);
+      });
+    }
+    if (spId || auId) {
       slotEl.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -801,6 +849,35 @@ export function renderBattleView(container, app, actions) {
     } else if (e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') {
       if (isPlayerTurn && !animLocked && !active?.hasWaited) {
         actions.battleWait();
+      }
+    } else if (/^[1-6]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!isPlayerTurn || animLocked || !isHeroActive) return;
+      const idx = Number(e.key) - 1;
+      const slotVal = quickSpells[idx];
+      if (!slotVal) return;
+      if (slotVal.startsWith(QUICK_AURA_PREFIX)) {
+        const auId = slotVal.slice(QUICK_AURA_PREFIX.length);
+        const au = auraMap.get(auId);
+        if (!au) return;
+        const isOn = activeAuraIds.has(au.id);
+        const cost = getAuraUpkeepMp(au);
+        if (isOn || (active.mp || 0) >= auraUpkeep + cost) {
+          e.preventDefault();
+          actions.toggleBattleAura(au.id);
+        }
+      } else {
+        const sp = spellMap.get(slotVal);
+        if (!sp) return;
+        const cost = getMagicMpCost(sp);
+        const canUse = Boolean(
+          ((active.maxMp || 0) === 0 || (active.mp || 0) >= cost) &&
+            canCastMagicSpell(battle, active, sp.id)
+        );
+        if (canUse) {
+          e.preventDefault();
+          actions.toggleSpellbook(false);
+          actions.setBattleMode('magic', { spellId: sp.id });
+        }
       }
     }
   };
@@ -841,6 +918,19 @@ export function renderBattleView(container, app, actions) {
 
     const unit = getUnitAt(battle, hex.q, hex.r);
     if (!unit) {
+      const wall = getSiegeWallAt(battle, hex.q, hex.r);
+      if (wall && !wall.destroyed) {
+        const canAtkWall =
+          isPlayerTurn &&
+          battle.modeAction === 'move_attack' &&
+          !animLocked &&
+          getValidSiegeWallTargets(battle, active, stance).some((w) => w.id === wall.id);
+        tipEl.style.display = 'block';
+        tipEl.style.left = `${Math.min(rect.width - 210, mx + 14)}px`;
+        tipEl.style.top = `${Math.max(8, my - 10)}px`;
+        tipEl.textContent = `${wall.name}: ${wall.hp}/${wall.maxHp} HP${canAtkWall ? ' · Нажмите для атаки' : ''}`;
+        return;
+      }
       tipEl.style.display = 'none';
       return;
     }
@@ -885,13 +975,26 @@ export function renderBattleView(container, app, actions) {
               return { x: sx / hs.length, y: sy / hs.length };
             };
             const selfAp = approaches.find((ap) => ap.isSelf) || null;
+            const selfHexes = selfAp ? getUnitHexesAt(active, selfAp.q, selfAp.r) : [];
+            const radius = lastMetrics.radius || 30;
+            const rankedNeighbors = getHexNeighbors(hex.q, hex.r)
+              .map((n) => {
+                const p = hexToPixel(n.q, n.r, lastMetrics);
+                return { n, p, d: distU(mx, my, p.x, p.y) };
+              })
+              .sort((a, b) => a.d - b.d);
+            const nearestIsSelf = Boolean(
+              selfAp &&
+                rankedNeighbors.length > 0 &&
+                selfHexes.some((h) => h.q === rankedNeighbors[0].n.q && h.r === rankedNeighbors[0].n.r)
+            );
             let best = approaches[0];
             let anchorHex = { q: best.q, r: best.r };
 
-            if (selfAp && targetCenterDist <= (lastMetrics.radius || 30) * 0.3) {
+            if (selfAp && (targetCenterDist <= radius * 0.75 || nearestIsSelf)) {
               best = selfAp;
               let minD = Infinity;
-              for (const h of getUnitHexesAt(active, selfAp.q, selfAp.r)) {
+              for (const h of selfHexes) {
                 const p = hexToPixel(h.q, h.r, lastMetrics);
                 const d = distU(p.x, p.y, targetPt.x, targetPt.y);
                 if (d < minD) {
@@ -900,13 +1003,6 @@ export function renderBattleView(container, app, actions) {
                 }
               }
             } else {
-              const rankedNeighbors = getHexNeighbors(hex.q, hex.r)
-                .map((n) => {
-                  const p = hexToPixel(n.q, n.r, lastMetrics);
-                  return { n, p, d: distU(mx, my, p.x, p.y) };
-                })
-                .sort((a, b) => a.d - b.d);
-
               let matched = false;
               for (const { n, p: np } of rankedNeighbors) {
                 const covering = approaches.filter((ap) =>
@@ -1058,8 +1154,17 @@ export function renderBattleView(container, app, actions) {
       return;
     }
 
-    if (!unit && getReachableForActive(battle).has(hexKey(hex.q, hex.r))) {
-      actions.battleMove(hex.q, hex.r);
+    if (!unit) {
+      const wall = getSiegeWallAt(battle, hex.q, hex.r);
+      if (wall && !wall.destroyed && battle.modeAction === 'move_attack') {
+        if (getValidSiegeWallTargets(battle, active, stance).some((w) => w.id === wall.id)) {
+          actions.battleAttackWall(wall.id);
+          return;
+        }
+      }
+      if (getReachableForActive(battle).has(hexKey(hex.q, hex.r))) {
+        actions.battleMove(hex.q, hex.r);
+      }
     }
   };
 

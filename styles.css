@@ -3114,11 +3114,37 @@ input[type='range'] {
   background: rgba(223, 179, 80, 0.18);
 }
 
+.quick-spell-slot.quick-aura-slot {
+  border-color: rgba(210, 180, 106, 0.5);
+  background: rgba(24, 22, 18, 0.9);
+}
+
+.quick-spell-slot.quick-aura-slot.aura-active {
+  border-width: 2px;
+  border-color: var(--aura-color, #6ef0b0);
+  box-shadow: 0 0 0 1px var(--aura-color, #6ef0b0), 0 0 10px var(--aura-color, rgba(110, 240, 176, 0.65));
+  background: rgba(40, 58, 46, 0.85);
+}
+
 .quick-spell-slot.drag-over {
   border-color: var(--gold-bright);
   border-style: solid;
   background: rgba(242, 202, 107, 0.25);
   transform: scale(1.08);
+}
+
+.qs-key {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 1px 2px;
+  border-radius: 2px;
+  background: rgba(8, 10, 14, 0.82);
+  color: rgba(235, 228, 210, 0.88);
+  pointer-events: none;
 }
 
 .qs-cost {
@@ -3132,6 +3158,7 @@ input[type='range'] {
   border-radius: 2px;
   background: rgba(10, 10, 16, 0.85);
   color: #9ed4ff;
+  pointer-events: none;
 }
 
 /* ---------------- SPELLBOOK OVERLAY ---------------- */
@@ -5591,6 +5618,19 @@ input[type='range'] {
   border-style: solid !important;
   background: rgba(223, 179, 80, 0.22) !important;
   box-shadow: 0 0 0 2px rgba(255, 224, 118, 0.55);
+}
+
+.homm3-castle-slot.drag-source {
+  opacity: 0.45;
+  transform: scale(0.96);
+}
+
+.homm3-castle-slot.drag-over {
+  border-color: #7ee39b !important;
+  border-style: solid !important;
+  background: rgba(126, 227, 155, 0.22) !important;
+  box-shadow: 0 0 0 2px rgba(126, 227, 155, 0.55);
+  transform: scale(1.03);
 }
 
 .castle-res-strip-7 {

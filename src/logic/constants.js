@@ -1483,6 +1483,102 @@ export function getCastleDwellingsDef(faction = DEFAULT_CASTLE_FACTION) {
   return HUMAN_CASTLE_DWELLINGS;
 }
 
+/**
+ * Укрепления замка для тактического боя (аналог HoMM3).
+ * Улучшение уровня замка НЕ повышает доход золота/ресурсов, а открывает
+ * и усиливает оборонительные сооружения:
+ * - Ур. 1: без стен
+ * - Ур. 2: стена с воротами
+ * - Ур. 3–5: 1 / 2 / 3 башни со стрелками
+ * - Ур. 6+: ров перед стенами (наносит урон при наступании) + усиление HP/урона
+ */
+export function getCastleFortificationSpec(level = 1) {
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  if (lv <= 1) {
+    return {
+      level: 1,
+      name: 'Без укреплений',
+      hasWall: false,
+      towerCount: 0,
+      hasMoat: false,
+      wallHp: 0,
+      gateHp: 0,
+      towerDamage: 0,
+      moatDamage: 0,
+      nextUnlock: 'Стена и ворота (ур. 2)',
+    };
+  }
+  if (lv === 2) {
+    return {
+      level: 2,
+      name: 'Стена и ворота',
+      hasWall: true,
+      towerCount: 0,
+      hasMoat: false,
+      wallHp: 120,
+      gateHp: 100,
+      towerDamage: 0,
+      moatDamage: 0,
+      nextUnlock: '1-я башня со стрелком (ур. 3)',
+    };
+  }
+  if (lv === 3) {
+    return {
+      level: 3,
+      name: 'Цитадель (1 вышка)',
+      hasWall: true,
+      towerCount: 1,
+      hasMoat: false,
+      wallHp: 170,
+      gateHp: 140,
+      towerDamage: 22,
+      moatDamage: 0,
+      nextUnlock: '2-я башня со стрелком (ур. 4)',
+    };
+  }
+  if (lv === 4) {
+    return {
+      level: 4,
+      name: 'Бастион (2 вышки)',
+      hasWall: true,
+      towerCount: 2,
+      hasMoat: false,
+      wallHp: 230,
+      gateHp: 190,
+      towerDamage: 30,
+      moatDamage: 0,
+      nextUnlock: '3-я башня со стрелком (ур. 5)',
+    };
+  }
+  if (lv === 5) {
+    return {
+      level: 5,
+      name: 'Крепость (3 вышки)',
+      hasWall: true,
+      towerCount: 3,
+      hasMoat: false,
+      wallHp: 300,
+      gateHp: 250,
+      towerDamage: 40,
+      moatDamage: 0,
+      nextUnlock: 'Защитный ров перед стенами (ур. 6)',
+    };
+  }
+  const extra = lv - 6;
+  return {
+    level: lv,
+    name: lv === 6 ? 'Твердыня (ров + 3 вышки)' : `Твердыня ур. ${lv}`,
+    hasWall: true,
+    towerCount: 3,
+    hasMoat: true,
+    wallHp: 380 + extra * 90,
+    gateHp: 320 + extra * 75,
+    towerDamage: 52 + extra * 14,
+    moatDamage: 30 + extra * 10,
+    nextUnlock: 'Повышение HP стен, урона вышек и рва',
+  };
+}
+
 export const ALL_SUPPORT_TYPE_IDS = Object.keys(SUPPORT_UNIT_TYPES);
 
 export const HERO_STAT_PRESETS = [

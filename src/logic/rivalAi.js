@@ -181,10 +181,17 @@ export function runRivalCastleManagement(expedition, faction) {
       if (nextTh?.upgradeCost && canFactionAfford(faction, nextTh.upgradeCost)) {
         spendFactionCost(faction, nextTh.upgradeCost);
         c.townHall.level = nextTh.level;
-        c.level = Math.max(c.level || 1, nextTh.level);
         c.income = nextTh.goldIncome;
         actions.push(`улучшил ратушу в «${c.label}» до «${nextTh.name}»`);
       }
+    }
+    // 1б. Укрепления замка (стена/ворота/вышки/ров) при избытке золота
+    const fortCost = Math.max(10, Math.round(Number(c.upgradeCost || 120)));
+    if ((c.level || 1) < 6 && faction.localGold >= fortCost + 280) {
+      faction.localGold -= fortCost;
+      c.level = Math.max(1, Number(c.level || 1)) + 1;
+      c.upgradeCost = Math.round(fortCost * 1.45);
+      actions.push(`укрепил замок «${c.label}» до ур. ${c.level}`);
     }
     // 2. Постройка новых жилищ от младших рангов к старшим
     const unitIds = getCastleUnitIds(c.faction);

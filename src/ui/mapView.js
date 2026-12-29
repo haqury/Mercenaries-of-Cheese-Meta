@@ -12,6 +12,7 @@ import {
   ROLES,
   SUPPORT_UNIT_TYPES,
   getCastleUnitIds,
+  getCastleFortificationSpec,
   getCreatureSpecMeta,
   getCreatureTemplate,
   getCreatureTypeMeta,
@@ -138,8 +139,10 @@ function describeTile(tile, exp) {
       text += obj.captured
         ? ` · Ваш замок «${obj.label}» ур.${obj.level}${obj.garrisonHero ? ` (гарнизон: ${obj.garrisonHero.name})` : ''} (вход с юга)`
         : rOwner
-          ? ` · Замок соперника «${rOwner.name}»: ${obj.label} (${comp}, вход с юга)`
-          : ` · Нейтральный замок «${obj.label}» (${comp}, вход с юга)`;
+          ? ` · Замок соперника «${rOwner.name}»: ${obj.label}${comp ? ` (${comp}, вход с юга)` : ' (вход с юга)'}`
+          : comp
+            ? ` · Нейтральный замок «${obj.label}» (${comp}, вход с юга)`
+            : ` · Свободный замок «${obj.label}» (без охраны, вход с юга)`;
     } else if (obj.type === OBJECT_TYPES.MINE) {
       const rMeta = RESOURCE_META[obj.resource || 'gold'] || RESOURCE_META.gold;
       const rOwner = obj.owner && obj.owner !== 'p1' ? (exp?.rivalFactions || []).find((f) => f.id === obj.owner) : null;
@@ -150,7 +153,7 @@ function describeTile(tile, exp) {
           ? ` · Шахта соперника «${rOwner.name}»: ${obj.label} (${incTxt}, вход с юга)`
           : ` · ${obj.label} (захватить: ${incTxt}, вход с юга)`;
     } else if (obj.type === OBJECT_TYPES.DWELLING) {
-      text += ` · ${obj.label} (${obj.unitName}: ${obj.stock || 0} ед., +${obj.weeklyGrowth || 2}/нед.)`;
+      text += ` · ${obj.label} (${obj.unitName}: ${obj.stock || 0} ед., +${obj.weeklyGrowth || 2}/нед., вход с юга)`;
     } else if (obj.type === OBJECT_TYPES.SHRINE) {
       text += obj.visited
         ? ` · ${obj.label} (посещено)`
@@ -521,7 +524,12 @@ function renderLootModalHtml(exp, activeSquad, app) {
       }
     </div>
 
-    <div class="modal-actions" style="justify-content:flex-end;margin-top:4px;flex-shrink:0;">
+    <div class="modal-actions" style="justify-content:flex-end;gap:8px;margin-top:4px;flex-shrink:0;">
+      ${
+        items.length > 0
+          ? `<button type="button" class="btn-emerald" data-action="take-all-loot" ${heroes.length > 0 ? '' : 'disabled'}>Забрать всё</button>`
+          : ''
+      }
       <button type="button" class="btn-primary" data-action="close-loot-modal">
         ${items.length > 0 ? 'Оставить остальное и закрыть' : 'Готово'}
       </button>
@@ -1314,6 +1322,25 @@ function renderCastleListGridHtml(exp, activeSquad, castleObj) {
         ${th.next ? `<button type="button" class="btn-xs btn-primary" data-upgrade-town-hall="${esc(castleObj.id)}" ${canTh ? '' : 'disabled'}>→ ${esc(th.next.name)} (+${th.next.goldIncome}з)</button>` : ''}
       </div>
 
+      ${(() => {
+        const fort = getCastleFortificationSpec(castleObj.level || 1);
+        const fortCost = Math.max(10, Math.round(Number(castleObj.upgradeCost || 120)));
+        const canFort = (exp.localGold || 0) >= fortCost;
+        return `
+          <div class="castle-building-card special">
+            <div class="castle-card-top">
+              <strong class="gold">Укрепления замка</strong>
+              <span class="castle-lv-badge tabular">Ур. ${fort.level}</span>
+            </div>
+            <div class="muted tabular" style="font-size:10.5px;">
+              ${esc(fort.name)}${fort.hasWall ? ` · Стена ${fort.wallHp} HP, ворота ${fort.gateHp} HP` : ''}${fort.towerCount > 0 ? ` · Вышек: ${fort.towerCount} (${fort.towerDamage} ур.)` : ''}${fort.hasMoat ? ` · Ров: ${fort.moatDamage} ур.` : ''}
+            </div>
+            <div class="muted" style="font-size:10px;">Далее: ${esc(fort.nextUnlock)} (без прироста дохода)</div>
+            <button type="button" class="btn-xs btn-primary" data-upgrade-castle="${esc(castleObj.id)}" ${canFort ? '' : 'disabled'}>Укрепить (${fortCost} зол.)</button>
+          </div>
+        `;
+      })()}
+
       <div class="castle-building-card special">
         <div class="castle-card-top">
           <strong class="sapphire">${mg.current.level > 0 ? esc(mg.current.name) : 'Гильдия магов'}</strong>
@@ -1402,7 +1429,7 @@ function renderCastleArmySlotHtml(castleObj, row, idx, slot, selectedSlot) {
   const attr = `data-castle-slot="${esc(castleObj.id)}:${row}:${idx}"`;
   if (!slot) {
     return `
-      <button type="button" class="homm3-castle-slot empty ${isSel ? 'selected' : ''}" ${attr} title="Свободная ячейка (${idx + 1})">
+      <button type="button" class="homm3-castle-slot empty ${isSel ? 'selected' : ''}" ${attr} title="Свободная ячейка (${idx + 1}) — перетащите сюда героя или отряд">
         <span class="muted" style="font-size:11px;opacity:0.5;">—</span>
       </button>
     `;
@@ -1413,7 +1440,7 @@ function renderCastleArmySlotHtml(castleObj, row, idx, slot, selectedSlot) {
       return `<button type="button" class="homm3-castle-slot empty" ${attr}><span class="muted">—</span></button>`;
     }
     return `
-      <button type="button" class="homm3-castle-slot hero ${isSel ? 'selected' : ''}" ${attr} title="${esc(h.name)} (ур. ${h.level}) — нажмите для переноса/обмена">
+      <button type="button" class="homm3-castle-slot hero ${isSel ? 'selected' : ''}" ${attr} draggable="true" title="${esc(h.name)} (ур. ${h.level}) — перетащите или нажмите для переноса/обмена">
         <canvas width="34" height="38" data-castle-hero-canvas="${esc(h.id)}"></canvas>
         <span class="homm3-castle-slot-name">${esc(h.name)}</span>
         <span class="homm3-castle-slot-badge gold">ур.${h.level}</span>
@@ -1426,7 +1453,7 @@ function renderCastleArmySlotHtml(castleObj, row, idx, slot, selectedSlot) {
   }
   const tpl = getCreatureTemplate(su.typeId) || SUPPORT_UNIT_TYPES.banner_guard;
   return `
-    <button type="button" class="homm3-castle-slot support ${isSel ? 'selected' : ''}" ${attr} title="${esc(tpl.name)} ×${su.count} — нажмите для переноса/слияния">
+    <button type="button" class="homm3-castle-slot support ${isSel ? 'selected' : ''}" ${attr} draggable="true" title="${esc(tpl.name)} ×${su.count} — перетащите или нажмите для переноса/слияния">
       <canvas width="34" height="38" data-castle-support-canvas="${esc(su.typeId)}"></canvas>
       <span class="homm3-castle-slot-name">${esc(tpl.name)}</span>
       <span class="homm3-castle-slot-badge emerald">×${su.count}</span>
@@ -1694,9 +1721,10 @@ function renderCastleMenuModalHtml(exp, activeSquad, castleObj, app) {
 
           <div class="castle-transfer-toolbar">
             <span class="muted" style="font-size:11px;">
-              ${selectedSlot ? 'Выберите целевую ячейку для переноса / обмена / слияния' : 'Кликните по слоту, чтобы перенести, обменять или объединить отряд (как в HoMM3)'}
+              ${selectedSlot ? 'Выберите целевую ячейку для переноса / обмена / слияния' : 'Перетащите мышкой (drag & drop) или кликните по слоту — пустые ячейки в отряде сохраняются'}
             </span>
             <div class="castle-transfer-btns">
+              <button type="button" class="btn-xs btn-primary" data-upgrade-castle="${esc(castleObj.id)}" ${(exp.localGold || 0) >= Math.max(10, Math.round(Number(castleObj.upgradeCost || 120))) ? '' : 'disabled'} title="${esc(getCastleFortificationSpec((castleObj.level || 1) + 1).name)}">Укрепл. ур.${castleObj.level || 1}→${(castleObj.level || 1) + 1} (${Math.max(10, Math.round(Number(castleObj.upgradeCost || 120)))}з)</button>
               <button type="button" class="btn-xs" data-castle-swap-heroes="${esc(castleObj.id)}" ${hasAnyGarrisonHero ? '' : 'disabled'}>Поменять героев</button>
               <button type="button" class="btn-xs btn-primary" data-castle-store-all="${esc(castleObj.id)}" ${hasVisitingCreatures ? '' : 'disabled'}>Оставить войска</button>
               <button type="button" class="btn-xs btn-emerald" data-castle-take-all="${esc(castleObj.id)}" ${hasGarrisonCreatures ? '' : 'disabled'}>Забрать всё</button>
@@ -1962,39 +1990,35 @@ export function renderMapView(container, app, actions) {
       `
       : '';
 
-    const castleResBonus = 1 + (currentObj.level >= 3 ? 1 : 0);
+    const fort = getCastleFortificationSpec(currentObj.level || 1);
+    const fortCost = Math.max(10, Math.round(Number(currentObj.upgradeCost || 120)));
     contextualHtml = `
       <div class="action-card">
-        <div class="emerald" style="font-weight:700;">${esc(currentObj.label)} (ур. ${currentObj.level})</div>
+        <div class="emerald" style="font-weight:700;">${esc(currentObj.label)} (укрепл. ур. ${currentObj.level})</div>
         <div class="soft" style="font-size:12px;">
-          Доход: +${currentObj.income} зол., +${castleResBonus} дер., +${castleResBonus} мет./ход · +${currentObj.level * 5}% АТК, +${currentObj.level * 8}% ЗАЩ.
+          ${esc(fort.name)}${fort.hasWall ? ` · стена ${fort.wallHp} / ворота ${fort.gateHp} HP` : ''}${fort.towerCount > 0 ? ` · вышки: ${fort.towerCount} (${fort.towerDamage} ур.)` : ''}${fort.hasMoat ? ` · ров ${fort.moatDamage} ур.` : ''}.
+        </div>
+        <div class="muted" style="font-size:11px;">
+          Далее: ${esc(fort.nextUnlock)} · Доход даёт только Ратуша.
         </div>
         <button type="button" class="btn-sm btn-emerald" data-open-castle="${esc(currentObj.id)}">
           🏰 Войти в замок (HoMM3)
         </button>
         <button type="button" class="btn-sm btn-primary" data-upgrade-castle="${esc(currentObj.id)}" ${canUp ? '' : 'disabled'}>
-          Улучшить замок (${currentObj.upgradeCost} зол.)
+          Улучшить укрепления (${fortCost} зол.)
         </button>
         ${garrisonHtml}
       </div>
     `;
   } else if (currentObj && currentObj.type === OBJECT_TYPES.PORTAL) {
-    const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
-    const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
-    const canExtract = doneBattles >= reqBattles;
     contextualHtml = `
       <div class="action-card">
         <div class="sapphire" style="font-weight:700;">Портал выхода</div>
         <div class="soft" style="font-size:12px;">
           Сохранит опыт, уровни, перки и всё снаряжение при себе у каждого героя (включая разделённые отряды и гарнизоны).
         </div>
-        ${
-          canExtract
-            ? `<div class="emerald tabular" style="font-size:12px;font-weight:600;">Условие выполнено: боёв ${doneBattles}/${reqBattles}.</div>`
-            : `<div class="crimson tabular" style="font-size:12px;font-weight:600;">Портал запечатан: нужно боёв ${doneBattles}/${reqBattles} (по 1 бою за уровень сложности).</div>`
-        }
-        <button type="button" class="btn-sm btn-emerald" data-action="extract-portal" ${canExtract ? '' : 'disabled'}>
-          ${canExtract ? 'Выйти через портал' : `Портал запечатан (${doneBattles}/${reqBattles})`}
+        <button type="button" class="btn-sm btn-emerald" data-action="extract-portal">
+          Выйти через портал
         </button>
       </div>
     `;
@@ -2057,14 +2081,9 @@ export function renderMapView(container, app, actions) {
                     ? `<div class="map-res-pill" style="border-color:rgba(240,101,93,0.7);">
                          <strong class="crimson">Чудища 7+: ${exp.goal.defeated || 0}/${exp.goal.total || 1}${exp.goal.totalCreatures ? ` (×${exp.goal.totalCreatures})` : ''}</strong>
                        </div>`
-                    : (() => {
-                        const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
-                        const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
-                        const ready = doneBattles >= reqBattles;
-                        return `<div class="map-res-pill" style="border-color:${ready ? 'rgba(78,168,109,0.75)' : 'rgba(240,179,90,0.65)'};" title="Для выхода через портал нужно провести по 1 бою за каждый уровень сложности">
-                                  <strong class="${ready ? 'emerald' : 'gold'} tabular">Портал: ${doneBattles}/${reqBattles} боёв</strong>
-                                </div>`;
-                      })()
+                    : `<div class="map-res-pill" style="border-color:rgba(78,168,109,0.75);" title="Цель: добраться до портала выхода">
+                         <strong class="emerald">Выход: портал</strong>
+                       </div>`
             }
           </div>
         </div>
@@ -2514,6 +2533,9 @@ export function renderMapView(container, app, actions) {
   container.querySelectorAll('[data-chest-choice]').forEach((btn) => {
     btn.addEventListener('click', () => actions.chooseChestReward(Number(btn.getAttribute('data-chest-choice'))));
   });
+  container.querySelectorAll('[data-action="take-all-loot"]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.takeAllLootItems());
+  });
   container.querySelectorAll('[data-action="close-loot-modal"]').forEach((btn) => {
     btn.addEventListener('click', () => actions.closeLootModal());
   });
@@ -2740,10 +2762,71 @@ export function renderMapView(container, app, actions) {
       actions.upgradeCastleDwellingBuilding(castleId, unitTypeId);
     });
   });
+  let draggingCastleSlot = null;
+  let suppressCastleClickOnce = false;
   container.querySelectorAll('[data-castle-slot]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    const parseSlot = () => {
       const [castleId, row, idxStr] = btn.getAttribute('data-castle-slot').split(':');
-      actions.clickCastleSlot(castleId, row, Number(idxStr));
+      return { castleId, row, idx: Number(idxStr) };
+    };
+    btn.addEventListener('click', () => {
+      if (suppressCastleClickOnce) {
+        suppressCastleClickOnce = false;
+        return;
+      }
+      const { castleId, row, idx } = parseSlot();
+      actions.clickCastleSlot(castleId, row, idx);
+    });
+    if (btn.getAttribute('draggable') === 'true') {
+      btn.addEventListener('dragstart', (e) => {
+        const info = parseSlot();
+        draggingCastleSlot = info;
+        btn.classList.add('drag-source');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try {
+            e.dataTransfer.setData('text/plain', `${info.castleId}:${info.row}:${info.idx}`);
+          } catch (_) {
+            // ignore iframe restrictions
+          }
+        }
+      });
+      btn.addEventListener('dragend', () => {
+        btn.classList.remove('drag-source');
+        draggingCastleSlot = null;
+        container.querySelectorAll('.homm3-castle-slot.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      });
+    }
+    btn.addEventListener('dragover', (e) => {
+      if (!draggingCastleSlot) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      btn.classList.add('drag-over');
+    });
+    btn.addEventListener('dragleave', () => {
+      btn.classList.remove('drag-over');
+    });
+    btn.addEventListener('drop', (e) => {
+      e.preventDefault();
+      btn.classList.remove('drag-over');
+      const target = parseSlot();
+      let src = draggingCastleSlot;
+      if (!src && e.dataTransfer) {
+        try {
+          const raw = e.dataTransfer.getData('text/plain');
+          if (raw && raw.includes(':')) {
+            const [castleId, row, idxStr] = raw.split(':');
+            src = { castleId, row, idx: Number(idxStr) };
+          }
+        } catch (_) {
+          // ignore
+        }
+      }
+      draggingCastleSlot = null;
+      if (!src || src.castleId !== target.castleId) return;
+      if (src.row === target.row && src.idx === target.idx) return;
+      suppressCastleClickOnce = true;
+      actions.dropCastleSlot(target.castleId, src.row, src.idx, target.row, target.idx);
     });
   });
   container.querySelectorAll('[data-castle-swap-heroes]').forEach((btn) => {

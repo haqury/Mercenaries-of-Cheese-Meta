@@ -22,6 +22,7 @@ import {
   canUnitUseRanged,
   createBattleState,
   getActiveUnit,
+  performAttackSiegeWall,
   performBasicAttack,
   performDefend,
   performFlee,
@@ -720,6 +721,18 @@ function resolveTileArrival(exp, step) {
   }
 
   if (obj.type === OBJECT_TYPES.CASTLE && !obj.captured) {
+    const hasGuard = Boolean(obj.enemy && Array.isArray(obj.enemy.units) && obj.enemy.units.length > 0);
+    if (!hasGuard) {
+      obj.owner = 'p1';
+      obj.captured = true;
+      ensureCastleState(obj, exp);
+      exp.castlesCaptured = (exp.castlesCaptured || 0) + 1;
+      recalcCastleBonuses(exp);
+      exp.log.unshift(`Замок «${obj.label}» перешёл под ваш контроль (без охраны).`);
+      sfx.buff();
+      showToast(`Замок «${obj.label}» теперь ваш!`);
+      return true;
+    }
     sfx.click();
     const battleSq = getActiveSquad(exp);
     app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
@@ -733,6 +746,9 @@ function resolveTileArrival(exp, step) {
       castleAtkPct: exp.capturedCastleBonusAtk,
       castleDefPct: exp.capturedCastleBonusDef,
       castleRegenPct: exp.capturedCastleRegenPct || 0,
+      siegeLevel: Math.max(1, Number(obj.level || 1)),
+      siegeDefenderTeam: 'enemy',
+      siegeCastleName: obj.label,
       lootLevel: obj.lootLevel,
       goldReward: Math.round((65 + obj.income) * (exp.goldRewardMult || 1)),
       mapTilePos: { x: step.x, y: step.y },
@@ -2433,9 +2449,14 @@ const actions = {
         app.castleModalId = null;
         app.squadModalSquadId = null;
         app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+        const defendingTileObj = app.expedition.tiles?.[pos?.y]?.[pos?.x]?.object;
+        const defendingCastle =
+          defendingTileObj && defendingTileObj.type === OBJECT_TYPES.CASTLE && defendingTileObj.owner === 'p1'
+            ? defendingTileObj
+            : null;
         app.battle = createBattleState({
           mode: 'raid_duel',
-          title: `Атака соперника: ${faction.name}`,
+          title: defendingCastle ? `Оборона замка: ${defendingCastle.label}` : `Атака соперника: ${faction.name}`,
           playerHeroes: squad.heroes,
           supportUnits: squad.supportUnits,
           slotOrder: squad.slotOrder,
@@ -2443,6 +2464,9 @@ const actions = {
           castleAtkPct: app.expedition.capturedCastleBonusAtk,
           castleDefPct: app.expedition.capturedCastleBonusDef,
           castleRegenPct: app.expedition.capturedCastleRegenPct || 0,
+          siegeLevel: defendingCastle ? Math.max(1, Number(defendingCastle.level || 1)) : 0,
+          siegeDefenderTeam: defendingCastle ? 'ally' : null,
+          siegeCastleName: defendingCastle ? defendingCastle.label : null,
           lootLevel: Math.max(app.expedition.lootLevel || 1, 2),
           goldReward: Math.max(80, faction.rival?.rewardMetaGold || 100),
           mapTilePos: pos,
@@ -2743,6 +2767,20 @@ const actions = {
     render();
   },
 
+  dropCastleSlot(castleId, fromRow, fromIdx, toRow, toIdx) {
+    if (!app.expedition) return;
+    const castleObj = findCastleById(app.expedition, castleId);
+    if (!castleObj) return;
+    app.castleSelectedSlot = null;
+    const res = transferCastleSlot(app.expedition, castleObj, fromRow, fromIdx, toRow, toIdx);
+    if (!res.ok) {
+      showToast(res.reason || 'Невозможно переместить отряд.');
+    } else if (!res.noop) {
+      sfx.click();
+    }
+    render();
+  },
+
   openSquadExchange(leftSquadId, rightSquadId) {
     if (!app.expedition) return;
     if (!leftSquadId || !rightSquadId || leftSquadId === rightSquadId) return;
@@ -2897,7 +2935,8 @@ const actions = {
     const res = upgradeCastle(app.expedition, castleObj);
     if (res.ok) {
       sfx.buff();
-      showToast(`Замок улучшен до ур. ${castleObj.level}.`);
+      const fortName = res.fortification?.name || `ур. ${castleObj.level}`;
+      showToast(`Укрепления замка ур. ${castleObj.level}: ${fortName}.`);
     } else {
       showToast(res.reason);
     }
@@ -3083,6 +3122,66 @@ const actions = {
   closeLootModal() {
     app.lootModal = null;
     sfx.click();
+    render();
+  },
+
+  takeAllLootItems() {
+    if (!app.expedition || !app.lootModal) return;
+    const activeSquad = getActiveSquad(app.expedition);
+    const items = Array.isArray(app.lootModal.items) ? app.lootModal.items : [];
+    if (items.length === 0) {
+      app.lootModal = null;
+      sfx.click();
+      render();
+      return;
+    }
+    const squadHeroes = activeSquad?.heroes || [];
+    if (squadHeroes.length === 0) {
+      showToast('В отряде нет героев, чтобы забрать предметы.', true);
+      return;
+    }
+
+    const selHeroId = app.lootModal.selected?.kind === 'hero' ? app.lootModal.selected.id : null;
+    const orderedHeroes = [
+      ...squadHeroes.filter((h) => h.id === selHeroId),
+      ...squadHeroes.filter((h) => h.id !== selHeroId),
+    ];
+    for (const h of orderedHeroes) {
+      normalizeHeroVisualEquipment(h);
+      normalizeHeroProgressionAndStorage(h);
+    }
+
+    const remaining = [];
+    let takenCount = 0;
+    for (const item of items) {
+      if (!item) continue;
+      let placed = false;
+      for (const h of orderedHeroes) {
+        const freeIdx = h.backpack.findIndex((slot) => !slot);
+        if (freeIdx !== -1) {
+          h.backpack[freeIdx] = item;
+          takenCount += 1;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) remaining.push(item);
+    }
+
+    app.lootModal.items = remaining;
+    if (takenCount > 0) sfx.loot();
+    else sfx.click();
+
+    if (remaining.length === 0) {
+      app.lootModal = null;
+      if (takenCount > 0) {
+        showToast(`Все предметы (${takenCount}) перенесены в рюкзаки.`);
+      }
+    } else if (takenCount === 0) {
+      showToast('В рюкзаках отряда нет свободного места.', true);
+    } else {
+      showToast(`Забрано предметов: ${takenCount}. Не хватило места для ${remaining.length}.`, true);
+    }
     render();
   },
 
@@ -3337,16 +3436,6 @@ const actions = {
   extractViaPortal() {
     const exp = app.expedition;
     if (!exp || app.mapTravel.active) return;
-
-    const reqBattles = Math.max(1, Number(exp.requiredBattlesToExtract || exp.difficulty || 1));
-    const doneBattles = Math.max(0, Number(exp.battlesWon || 0));
-    if (doneBattles < reqBattles) {
-      showToast(
-        `Портал запечатан: для выхода нужно провести боёв — ${reqBattles} (сейчас: ${doneBattles}/${reqBattles}).`,
-        true
-      );
-      return;
-    }
 
     const garrisoned = getGarrisonedHeroes(exp);
     const returnedGarrisonNames = garrisoned.map((g) => g.hero.name);
@@ -3628,6 +3717,18 @@ const actions = {
     }
   },
 
+  battleAttackWall(wallId, approachHex = null) {
+    if (!app.battle || isCombatAnimating(app.combatAnimator) || !performAttackSiegeWall(app.battle, wallId, approachHex)) return;
+    app.battle.hoverApproach = null;
+    flushBattleEvents();
+    if (!checkAndHandleBattleEnd()) {
+      render();
+      scheduleUnlockRefresh();
+    } else {
+      render();
+    }
+  },
+
   battleRanged(targetId, mode = null) {
     if (!app.battle || isCombatAnimating(app.combatAnimator) || !performRangedAttack(app.battle, targetId, mode)) return;
     flushBattleEvents();
@@ -3678,7 +3779,7 @@ const actions = {
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
-      scheduleUnlockRefresh();
+      scheduleAiIfNeeded();
     } else {
       render();
     }
@@ -3689,7 +3790,7 @@ const actions = {
     flushBattleEvents();
     if (!checkAndHandleBattleEnd()) {
       render();
-      scheduleUnlockRefresh();
+      scheduleAiIfNeeded();
     } else {
       render();
     }

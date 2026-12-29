@@ -1260,6 +1260,9 @@ export function renderBattleCanvas(
     active && !locked ? getUnitOccupiedHexes(active).map((h) => hexKey(h.q, h.r)) : []
   );
 
+  const siege = battle.siege || null;
+  const siegeMoatKeys = new Set((siege?.moat || []).map((hm) => hexKey(hm.q, hm.r)));
+
   // Subtle bronze/olive hex grid (lets procedural painted earth show through!)
   for (let r = 0; r < HEX_ROWS; r++) {
     for (let q = 0; q < HEX_COLS; q++) {
@@ -1274,6 +1277,27 @@ export function renderBattleCanvas(
       if (showGrid) {
         ctx.fillStyle = (q + r) % 2 === 0 ? 'rgba(220, 200, 148, 0.035)' : 'rgba(22, 28, 16, 0.045)';
         ctx.fill();
+      }
+
+      // Ров перед стенами замка (6+ уровень укреплений)
+      if (siegeMoatKeys.has(key)) {
+        const wave = 0.5 + 0.5 * Math.sin(timeSec * 2.4 + r * 0.9);
+        ctx.fillStyle = `rgba(26, 98, 132, ${(0.68 + wave * 0.14).toFixed(3)})`;
+        ctx.fill();
+        ctx.save();
+        ctx.strokeStyle = 'rgba(130, 212, 240, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        // Лёгкие блики воды
+        ctx.strokeStyle = 'rgba(195, 240, 255, 0.32)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x - m.radius * 0.38, y - m.radius * 0.12 + Math.sin(timeSec * 2 + r) * 1.6);
+        ctx.lineTo(x + m.radius * 0.25, y - m.radius * 0.12 + Math.sin(timeSec * 2 + r) * 1.6);
+        ctx.moveTo(x - m.radius * 0.2, y + m.radius * 0.16 + Math.cos(timeSec * 1.8 + r) * 1.4);
+        ctx.lineTo(x + m.radius * 0.36, y + m.radius * 0.16 + Math.cos(timeSec * 1.8 + r) * 1.4);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // Passive hero aura hex tint
@@ -1591,6 +1615,173 @@ export function renderBattleCanvas(
       return {
         sortY: p.y + m.radius * 0.22,
         draw: (c) => drawBattleObstacle(c, p.x, p.y, m.radius, m.yScale, o.kind, isCover),
+      };
+    }),
+    ...(siege?.walls || []).map((w) => {
+      const p = hexToPixel(w.q, w.r, m);
+      const isHoverWall = battle.hoverHex && battle.hoverHex.q === w.q && battle.hoverHex.r === w.r && !w.destroyed;
+      const isDefenderRight = siege.defenderTeam === 'enemy';
+      return {
+        sortY: p.y + m.radius * 0.28,
+        draw: (c) => {
+          const rad = m.radius;
+          const ys = m.yScale;
+          c.save();
+          if (w.destroyed) {
+            // Руины пробитой стены / ворот
+            c.fillStyle = 'rgba(20, 18, 16, 0.42)';
+            c.beginPath();
+            c.ellipse(p.x, p.y + rad * 0.12 * ys, rad * 0.68, rad * 0.34 * ys, 0, 0, Math.PI * 2);
+            c.fill();
+            const rubble = [
+              [-0.36, 0.04, 0.2, 0.12],
+              [-0.08, 0.14, 0.24, 0.14],
+              [0.24, 0.02, 0.22, 0.12],
+              [0.08, -0.1, 0.16, 0.1],
+            ];
+            for (const [ox, oy, rw, rh] of rubble) {
+              c.fillStyle = w.isGate ? '#5d4a3a' : '#7a756c';
+              c.strokeStyle = '#2d2a26';
+              c.lineWidth = 1;
+              c.beginPath();
+              c.roundRect(p.x + ox * rad - (rw * rad) / 2, p.y + oy * rad * ys - (rh * rad) / 2, rw * rad, rh * rad, 3);
+              c.fill();
+              c.stroke();
+            }
+            c.restore();
+            return;
+          }
+          // Тень стены
+          c.fillStyle = 'rgba(12, 14, 14, 0.46)';
+          c.beginPath();
+          c.ellipse(p.x + (isDefenderRight ? -5 : 5), p.y + rad * 0.24 * ys, rad * 0.72, rad * 0.32 * ys, 0, 0, Math.PI * 2);
+          c.fill();
+
+          const bw = rad * 1.16;
+          const bh = w.isGate ? rad * 1.12 : rad * 1.04;
+          const bx = p.x - bw / 2;
+          const by = p.y + rad * 0.28 * ys - bh;
+
+          // Основная кладка стены
+          c.fillStyle = w.isGate ? '#5c4c3c' : '#857f74';
+          c.strokeStyle = isHoverWall ? '#ff7c66' : '#2d2924';
+          c.lineWidth = isHoverWall ? 2.6 : 1.5;
+          c.beginPath();
+          c.roundRect(bx, by, bw, bh, 4);
+          c.fill();
+          c.stroke();
+
+          // Зубцы крепостной стены сверху
+          c.fillStyle = w.isGate ? '#6f5c49' : '#9c968a';
+          const merlons = 3;
+          const mw = bw / 5;
+          for (let i = 0; i < merlons; i++) {
+            const mx = bx + i * mw * 2 + 1;
+            c.fillRect(mx, by - rad * 0.16, mw - 2, rad * 0.2);
+            c.strokeStyle = '#2d2924';
+            c.lineWidth = 1;
+            c.strokeRect(mx, by - rad * 0.16, mw - 2, rad * 0.2);
+          }
+
+          if (w.isGate) {
+            // Деревянные ворота с железной решёткой
+            const gw = bw * 0.62;
+            const gh = bh * 0.72;
+            const gx = p.x - gw / 2;
+            const gy = by + bh - gh;
+            c.fillStyle = '#3b2618';
+            c.beginPath();
+            c.roundRect(gx, gy, gw, gh, [10, 10, 2, 2]);
+            c.fill();
+            c.strokeStyle = '#b9935a';
+            c.lineWidth = 1.6;
+            c.stroke();
+            c.strokeStyle = '#9aa2a8';
+            c.lineWidth = 1.2;
+            for (let bar = 1; bar <= 3; bar++) {
+              const barX = gx + (gw * bar) / 4;
+              c.beginPath();
+              c.moveTo(barX, gy + 3);
+              c.lineTo(barX, gy + gh);
+              c.stroke();
+            }
+          } else {
+            // Швы кирпичной кладки
+            c.strokeStyle = 'rgba(35, 30, 24, 0.42)';
+            c.lineWidth = 1;
+            c.beginPath();
+            c.moveTo(bx + 3, by + bh * 0.36);
+            c.lineTo(bx + bw - 3, by + bh * 0.36);
+            c.moveTo(bx + 3, by + bh * 0.68);
+            c.lineTo(bx + bw - 3, by + bh * 0.68);
+            c.stroke();
+          }
+
+          // Трещины при повреждении
+          const hpRatio = Math.max(0, Math.min(1, w.hp / Math.max(1, w.maxHp)));
+          if (hpRatio < 0.75) {
+            c.strokeStyle = '#1b1815';
+            c.lineWidth = hpRatio < 0.4 ? 2.2 : 1.4;
+            c.beginPath();
+            c.moveTo(p.x - 4, by + bh * 0.25);
+            c.lineTo(p.x + 2, by + bh * 0.48);
+            c.lineTo(p.x - 5, by + bh * 0.78);
+            c.stroke();
+          }
+
+          // Компактная полоска HP стены/ворот
+          if (hpRatio < 0.999 || isHoverWall || w.isGate) {
+            const barW = Math.max(26, bw * 0.88);
+            const barH = 4.5;
+            const barX = p.x - barW / 2;
+            const barY = by - rad * 0.3;
+            c.fillStyle = 'rgba(12, 14, 16, 0.86)';
+            c.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+            c.fillStyle = w.isGate ? '#f0b64f' : '#d8d2c3';
+            c.fillRect(barX, barY, barW * hpRatio, barH);
+          }
+          c.restore();
+        },
+      };
+    }),
+    ...(siege?.towers || []).map((t) => {
+      const p = hexToPixel(t.q, t.r, m);
+      return {
+        sortY: p.y + m.radius * 0.45 + (t.r === 5 ? 10 : 0),
+        draw: (c) => {
+          const rad = m.radius;
+          const tx = p.x + (siege.defenderTeam === 'enemy' ? rad * 0.28 : -rad * 0.28);
+          const ty = p.y - rad * 0.78;
+          c.save();
+          // Башенка лучника поверх стены
+          c.fillStyle = '#6f6b64';
+          c.strokeStyle = '#26221d';
+          c.lineWidth = 1.6;
+          c.beginPath();
+          c.roundRect(tx - rad * 0.32, ty - rad * 0.56, rad * 0.64, rad * 0.92, 4);
+          c.fill();
+          c.stroke();
+          // Коническая крыша
+          c.fillStyle = siege.defenderTeam === 'ally' ? '#2c5a8f' : '#7b3333';
+          c.beginPath();
+          c.moveTo(tx - rad * 0.4, ty - rad * 0.54);
+          c.lineTo(tx, ty - rad * 0.96);
+          c.lineTo(tx + rad * 0.4, ty - rad * 0.54);
+          c.closePath();
+          c.fill();
+          c.stroke();
+          // Силуэт стрелка в бойнице
+          c.fillStyle = '#f2d9a0';
+          c.beginPath();
+          c.arc(tx, ty - rad * 0.28, rad * 0.12, 0, Math.PI * 2);
+          c.fill();
+          c.strokeStyle = '#f2d9a0';
+          c.lineWidth = 1.5;
+          c.beginPath();
+          c.arc(tx + (siege.defenderTeam === 'enemy' ? -rad * 0.16 : rad * 0.16), ty - rad * 0.22, rad * 0.13, -1.1, 1.1, siege.defenderTeam === 'enemy');
+          c.stroke();
+          c.restore();
+        },
       };
     }),
     ...unitEntries.map((e) => ({

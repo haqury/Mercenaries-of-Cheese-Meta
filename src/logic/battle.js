@@ -7,6 +7,7 @@ import {
   MAX_EXPEDITION_UNITS,
   ROLES,
   SUPPORT_UNIT_TYPES,
+  getCastleFortificationSpec,
   getCreatureTemplate,
   getCreatureTypeMeta,
   getDefaultCreatureResists,
@@ -524,9 +525,75 @@ function initContribution(heroUnits) {
   return map;
 }
 
+export function createSiegeState(config = {}) {
+  const level = Math.max(1, Math.floor(Number(config.siegeLevel || 0)));
+  if (level < 2) return null;
+  const spec = getCastleFortificationSpec(level);
+  if (!spec.hasWall) return null;
+  const defenderTeam = config.siegeDefenderTeam === 'ally' ? 'ally' : 'enemy';
+  const wallQ = defenderTeam === 'enemy' ? 10 : 4;
+  const moatQ = spec.hasMoat ? (defenderTeam === 'enemy' ? 9 : 5) : null;
+  const gateRow = 5;
+  const walls = [];
+  for (let r = 0; r < HEX_ROWS; r++) {
+    const isGate = r === gateRow;
+    const maxHp = isGate ? spec.gateHp : spec.wallHp;
+    walls.push({
+      id: `siege_wall_${r}`,
+      q: wallQ,
+      r,
+      isGate,
+      name: isGate ? 'Ворота' : 'Стена',
+      hp: maxHp,
+      maxHp,
+      destroyed: false,
+    });
+  }
+  const towers = [];
+  if (spec.towerCount >= 1) {
+    towers.push({ id: 'tower_keep', name: 'Центральная вышка', q: wallQ, r: gateRow, damage: spec.towerDamage });
+  }
+  if (spec.towerCount >= 2) {
+    towers.push({ id: 'tower_top', name: 'Северная вышка', q: wallQ, r: 0, damage: spec.towerDamage });
+  }
+  if (spec.towerCount >= 3) {
+    towers.push({ id: 'tower_bot', name: 'Южная вышка', q: wallQ, r: HEX_ROWS - 1, damage: spec.towerDamage });
+  }
+  const moat = [];
+  if (spec.hasMoat && moatQ != null) {
+    for (let r = 0; r < HEX_ROWS; r++) {
+      moat.push({ q: moatQ, r });
+    }
+  }
+  return {
+    level: spec.level,
+    name: spec.name,
+    castleName: config.siegeCastleName || 'Замок',
+    defenderTeam,
+    wallQ,
+    moatQ,
+    gateRow,
+    walls,
+    towers,
+    moat,
+    moatDamage: spec.moatDamage || 0,
+    lastTowerRound: 0,
+  };
+}
+
+export function getSiegeWallAt(battle, q, r) {
+  if (!battle?.siege?.walls) return null;
+  return battle.siege.walls.find((w) => w.q === q && w.r === r) || null;
+}
+
 export function createBattleState(config) {
   const units = [];
   const occupied = new Set();
+  const siege = createSiegeState(config);
+  if (siege) {
+    for (const w of siege.walls) occupied.add(hexKey(w.q, w.r));
+    for (const m of siege.moat) occupied.add(hexKey(m.q, m.r));
+  }
 
   const canReserveSpawn = (q, r, width = 1, tailDx = 0) => {
     for (let i = 0; i < width; i++) {
@@ -744,10 +811,19 @@ export function createBattleState(config) {
     });
   }
 
-  const obstacles = generateBattleObstacles(
-    `${config.mode}_${config.title || 'b'}_${units.length}_${config.mapTilePos?.x ?? 0}_${config.mapTilePos?.y ?? 0}`,
-    occupied
-  );
+  const obstacles = siege
+    ? []
+    : generateBattleObstacles(
+        `${config.mode}_${config.title || 'b'}_${units.length}_${config.mapTilePos?.x ?? 0}_${config.mapTilePos?.y ?? 0}`,
+        occupied
+      );
+
+  const initialLog = siege
+    ? [
+        `Осада (${siege.name}): ${config.title || siege.castleName}.`,
+        `Начался бой: ${config.title || 'Сражение'}.`,
+      ]
+    : [`Начался бой: ${config.title || 'Сражение'}.`];
 
   const battle = {
     id: makeId('btl'),
@@ -757,6 +833,7 @@ export function createBattleState(config) {
     round: 1,
     units,
     obstacles,
+    siege,
     queue: [],
     waitQueue: [],
     activeUnitId: null,
@@ -778,7 +855,7 @@ export function createBattleState(config) {
     goldReward: config.goldReward || 0,
     rival: config.rival || null,
     mapTilePos: config.mapTilePos || null,
-    log: [`Начался бой: ${config.title || 'Сражение'}.`],
+    log: initialLog,
     events: [],
   };
 
@@ -832,8 +909,16 @@ export function getActiveUnit(battle) {
 
 export function getBlockedHexSet(battle, excludeUnitId = null) {
   const set = new Set();
+  const movingUnit = excludeUnitId ? getUnitById(battle, excludeUnitId) : null;
   for (const o of battle.obstacles || []) {
     set.add(hexKey(o.q, o.r));
+  }
+  if (battle.siege?.walls) {
+    for (const w of battle.siege.walls) {
+      if (w.destroyed) continue;
+      if (w.isGate && movingUnit && movingUnit.team === battle.siege.defenderTeam) continue;
+      set.add(hexKey(w.q, w.r));
+    }
   }
   for (const u of battle.units) {
     if (!u.alive || u.id === excludeUnitId) continue;
@@ -895,6 +980,13 @@ export function getRangedPenalty(battle, attacker, target) {
   const distFactor = dist <= fullRangeDist ? 1 : Math.max(0.35, 1 - (dist - fullRangeDist) * 0.07);
 
   const obsSet = new Set((battle?.obstacles || []).map((o) => hexKey(o.q, o.r)));
+  if (battle?.siege?.walls) {
+    for (const w of battle.siege.walls) {
+      if (w.destroyed) continue;
+      if (w.isGate && attacker.team === battle.siege.defenderTeam) continue;
+      obsSet.add(hexKey(w.q, w.r));
+    }
+  }
   const line = getHexLine(attacker, target);
   let obstaclesHit = 0;
   for (const h of line) {
@@ -1421,6 +1513,16 @@ export function advanceToNextTurn(battle, initial = false, skipMarkActed = false
       }
     }
 
+    if (!initial && battle.siege?.towers?.length && battle.siege.lastTowerRound < battle.round) {
+      fireSiegeTowers(battle);
+      battle.siege.lastTowerRound = battle.round;
+      if (checkBattleEnd(battle)) return;
+      if (!next.alive) {
+        next.actedThisRound = true;
+        continue;
+      }
+    }
+
     battle.activeUnitId = next.id;
     battle.modeAction = 'move_attack';
     battle.attackStance = canUnitUseRanged(next) ? 'ranged' : 'melee';
@@ -1431,8 +1533,161 @@ export function advanceToNextTurn(battle, initial = false, skipMarkActed = false
   if (battle.log.length > 40) battle.log.length = 40;
 }
 
+/** Стрельба башен замка по нападающим (один залп за раунд). */
+export function fireSiegeTowers(battle) {
+  const siege = battle?.siege;
+  if (!siege || !Array.isArray(siege.towers) || siege.towers.length === 0) return 0;
+  let shots = 0;
+  for (const tower of siege.towers) {
+    const targets = battle.units.filter((u) => u.alive && u.team !== siege.defenderTeam);
+    if (!targets.length) break;
+    targets.sort((a, b) => {
+      const da = getUnitHexDistance(tower, a);
+      const db = getUnitHexDistance(tower, b);
+      if (da !== db) return da - db;
+      return a.hp - b.hp;
+    });
+    const target = targets[0];
+    const dStats = getEffectiveStats(target, battle);
+    const rawDmg = Math.max(5, Math.round(tower.damage || 22));
+    const dmg = Math.max(Math.round(rawDmg * 0.45), rawDmg - Math.round((dStats.def || 0) * 0.5));
+    target.hp = Math.max(0, target.hp - dmg);
+    if (target.hp <= 0) target.alive = false;
+    battle.events.push({
+      type: 'projectile',
+      casterId: null,
+      arrow: true,
+      isCast: false,
+      from: { q: tower.q, r: tower.r },
+      to: { q: target.q, r: target.r },
+      color: '#f2d9a0',
+    });
+    battle.events.push({
+      type: 'ranged_hit',
+      attackerId: null,
+      targetId: target.id,
+      targetDead: !target.alive,
+      from: { q: tower.q, r: tower.r },
+      to: { q: target.q, r: target.r },
+      text: `-${dmg}`,
+      subText: 'вышка',
+      color: '#ffd98a',
+    });
+    battle.log.unshift(`${tower.name} стреляет в ${target.name} (-${dmg} HP).`);
+    shots += 1;
+    if (checkBattleEnd(battle)) break;
+  }
+  return shots;
+}
+
+/** Наносит урон рвом, когда нападающий наступает на него (летуны получают урон только при посадке на ров). */
+export function applySiegeMoatDamageIfNeeded(battle, unit, path, flying = false) {
+  const siege = battle?.siege;
+  if (!siege || !siege.moat?.length || siege.moatDamage <= 0 || !unit?.alive) return 0;
+  if (unit.team === siege.defenderTeam) return 0;
+  const moatKeys = new Set(siege.moat.map((m) => hexKey(m.q, m.r)));
+  const entered = Array.isArray(path) && path.length > 0
+    ? flying
+      ? moatKeys.has(hexKey(path[path.length - 1].q, path[path.length - 1].r))
+      : path.slice(1).some((h) => moatKeys.has(hexKey(h.q, h.r)))
+    : moatKeys.has(hexKey(unit.q, unit.r));
+  if (!entered) return 0;
+  const dmg = Math.max(5, Math.round(siege.moatDamage));
+  unit.hp = Math.max(0, unit.hp - dmg);
+  if (unit.hp <= 0) unit.alive = false;
+  battle.events.push({
+    type: 'aura_tick',
+    from: { q: unit.q, r: unit.r },
+    to: { q: unit.q, r: unit.r },
+    targetId: unit.id,
+    text: `-${dmg} (ров)`,
+    color: '#5ec7f2',
+  });
+  battle.log.unshift(`Ров наносит ${dmg} урона: ${unit.name}!`);
+  return dmg;
+}
+
+/** Список целых сегментов стены/ворот, по которым нападающий может ударить. */
+export function getValidSiegeWallTargets(battle, unit, stance = null) {
+  const siege = battle?.siege;
+  if (!siege || !unit?.alive || unit.team === siege.defenderTeam) return [];
+  const activeStance = stance || (unit.id === battle.activeUnitId ? battle.attackStance : null) || (canUnitUseRanged(unit) ? 'ranged' : 'melee');
+  const intact = siege.walls.filter((w) => !w.destroyed);
+  if (activeStance === 'ranged' && canUnitUseRanged(unit)) {
+    const maxR = getUnitRangedMaxRange(unit);
+    return intact.filter((w) => getUnitHexDistance(unit, w) <= maxR);
+  }
+  return intact.filter((w) => getUnitHexDistance(unit, w) <= 1 || getValidMeleeApproachHexes(battle, unit, w).length > 0);
+}
+
+/** Атака по сегменту стены или воротам (в ближнем или дальнем бою). */
+export function performAttackSiegeWall(battle, wallId, approachHex = null) {
+  const siege = battle?.siege;
+  const unit = getActiveUnit(battle);
+  if (!siege || !unit?.alive || unit.team === siege.defenderTeam) return false;
+  const wall = siege.walls.find((w) => w.id === wallId && !w.destroyed);
+  if (!wall) return false;
+  const isRanged =
+    (battle.attackStance === 'ranged' && canUnitUseRanged(unit) && getUnitHexDistance(unit, wall) > 1) ||
+    (unit.team === 'enemy' && canUnitUseRanged(unit) && getUnitHexDistance(unit, wall) > 1);
+  if (!isRanged) {
+    const approaches = getValidMeleeApproachHexes(battle, unit, wall);
+    if (!approaches.length) return false;
+    let chosen = approachHex ? approaches.find((h) => h.q === approachHex.q && h.r === approachHex.r) : null;
+    if (!chosen) chosen = approaches.find((h) => h.isSelf) || approaches[0];
+    if (!chosen.isSelf) {
+      const from = { q: unit.q, r: unit.r };
+      const flying = isUnitFlying(unit);
+      const blocked = getBlockedHexSet(battle, unit.id);
+      const canEnter = (unit.width || 1) >= 2 ? (cq, cr) => canUnitStandAt(unit, cq, cr, blocked) : null;
+      const path = flying
+        ? [from, { q: chosen.q, r: chosen.r }]
+        : findHexPath(from, { q: chosen.q, r: chosen.r }, blocked, unit.moveRange + 4, canEnter);
+      unit.q = chosen.q;
+      unit.r = chosen.r;
+      battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
+      applySiegeMoatDamageIfNeeded(battle, unit, path, flying);
+      if (!unit.alive) {
+        checkBattleEnd(battle);
+        advanceToNextTurn(battle);
+        return true;
+      }
+    }
+  }
+  const aStats = getEffectiveStats(unit, battle);
+  const basePower = isRanged ? Math.max(10, aStats.ranged || aStats.atk || 12) : Math.max(12, Math.round((aStats.atk || 12) * 1.45));
+  const dmg = Math.max(12, Math.round(basePower * (unit.unitKind === 'hero' ? 1.8 : 1.25)));
+  wall.hp = Math.max(0, wall.hp - dmg);
+  if (wall.hp <= 0) {
+    wall.destroyed = true;
+    battle.log.unshift(`${unit.name} пробивает ${wall.name.toLowerCase()}!`);
+  } else {
+    battle.log.unshift(`${unit.name} бьёт по ${wall.name.toLowerCase()} (-${dmg} HP, ост. ${wall.hp}/${wall.maxHp}).`);
+  }
+  if (isRanged) {
+    battle.events.push({
+      type: 'projectile',
+      casterId: unit.id,
+      arrow: true,
+      from: { q: unit.q, r: unit.r },
+      to: { q: wall.q, r: wall.r },
+      color: '#f2d9a0',
+    });
+  }
+  battle.events.push({
+    type: 'aura_tick',
+    from: { q: unit.q, r: unit.r },
+    to: { q: wall.q, r: wall.r },
+    text: wall.destroyed ? 'ПРОБИТО!' : `-${dmg}`,
+    color: wall.destroyed ? '#ff6f5c' : '#ffd594',
+  });
+  advanceToNextTurn(battle);
+  return true;
+}
+
 export function getValidMeleeApproachHexes(battle, attacker, target) {
-  if (!battle || !attacker || !target || !attacker.alive || !target.alive) return [];
+  const targetActive = target && (target.alive !== undefined ? target.alive : !target.destroyed);
+  if (!battle || !attacker || !target || !attacker.alive || !targetActive) return [];
   const reachable = getUnitReachableHexes(battle, attacker);
   const tailDx = getUnitTailDx(attacker);
   const seen = new Set();
@@ -2125,6 +2380,8 @@ export function performMove(battle, q, r) {
   unit.r = r;
   battle.events.push({ type: 'move', from, to: { q, r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
   battle.log.unshift(`${unit.name} ${flying ? 'перелетает' : 'переместился'}.`);
+  applySiegeMoatDamageIfNeeded(battle, unit, path, flying);
+  checkBattleEnd(battle);
   advanceToNextTurn(battle);
   return true;
 }
@@ -2157,6 +2414,12 @@ export function performMoveAndAttack(battle, targetId, approachHex = null) {
     unit.q = chosen.q;
     unit.r = chosen.r;
     battle.events.push({ type: 'move', from, to: { q: chosen.q, r: chosen.r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
+    applySiegeMoatDamageIfNeeded(battle, unit, path, flying);
+    if (!unit.alive) {
+      checkBattleEnd(battle);
+      advanceToNextTurn(battle);
+      return true;
+    }
     battle.log.unshift(`${unit.name} ${flying ? 'подлетает' : 'подходит'} к ${target.name} и атакует.`);
   }
 
@@ -2838,15 +3101,6 @@ export function performDefend(battle) {
   const unit = getActiveUnit(battle);
   if (!unit || !unit.alive) return false;
   unit.defending = true;
-  battle.events.push({
-    type: 'buff',
-    casterId: unit.id,
-    isDefend: true,
-    from: { q: unit.q, r: unit.r },
-    to: { q: unit.q, r: unit.r },
-    text: 'Оборона',
-    color: '#e5d8a8',
-  });
   battle.log.unshift(`${unit.name} встал в оборону (+35% защиты).`);
   advanceToNextTurn(battle);
   return true;
@@ -2860,14 +3114,6 @@ export function performWait(battle) {
   if (!battle.waitQueue.includes(unit.id)) {
     battle.waitQueue.push(unit.id);
   }
-  battle.events.push({
-    type: 'buff',
-    casterId: unit.id,
-    from: { q: unit.q, r: unit.r },
-    to: { q: unit.q, r: unit.r },
-    text: 'Ожидает',
-    color: '#9ec4f0',
-  });
   battle.log.unshift(`${unit.name} откладывает ход до конца раунда.`);
   advanceToNextTurn(battle, false, true);
   return true;
@@ -3258,6 +3504,12 @@ export function runEnemyAiTurn(battle) {
     unit.q = step.q;
     unit.r = step.r;
     battle.events.push({ type: 'move', from, to: { q: step.q, r: step.r }, path, unitId: unit.id, flying, moveType: flying ? 'fly' : 'walk' });
+    applySiegeMoatDamageIfNeeded(battle, unit, path, flying);
+    if (!unit.alive) {
+      checkBattleEnd(battle);
+      advanceToNextTurn(battle);
+      return true;
+    }
 
     if (getUnitHexDistance(unit, stepTarget) <= unit.range) {
       if (unit.range > 1 && canUnitUseRanged(unit)) {
@@ -3292,6 +3544,18 @@ export function runEnemyAiTurn(battle) {
     }
     advanceToNextTurn(battle);
     return true;
+  }
+
+  // Если осаждающий ИИ не может пройти из-за целых ворот/стен — бьёт по воротам или ближайшей стене
+  if (battle.siege && unit.team !== battle.siege.defenderTeam) {
+    const wallTargets = getValidSiegeWallTargets(battle, unit, unit.range > 1 ? 'ranged' : 'melee');
+    if (wallTargets.length > 0) {
+      wallTargets.sort((a, b) => {
+        if (a.isGate !== b.isGate) return a.isGate ? -1 : 1;
+        return getUnitHexDistance(unit, a) - getUnitHexDistance(unit, b);
+      });
+      if (performAttackSiegeWall(battle, wallTargets[0].id)) return true;
+    }
   }
 
   return performDefend(battle);
