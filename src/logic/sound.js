@@ -57,6 +57,11 @@ export const sfx = {
     tone(880, 0.08, 'sine', 0.05);
     setTimeout(() => tone(1175, 0.12, 'sine', 0.045), 55);
   },
+  loot: () => {
+    tone(660, 0.08, 'triangle', 0.05);
+    setTimeout(() => tone(880, 0.1, 'triangle', 0.055), 55);
+    setTimeout(() => tone(1046, 0.16, 'sine', 0.05), 115);
+  },
   victory: () => {
     tone(392, 0.16, 'triangle', 0.07);
     setTimeout(() => tone(494, 0.16, 'triangle', 0.07), 120);

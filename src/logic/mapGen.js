@@ -600,7 +600,7 @@ export function createExpedition(
   const basePowerBudget = Math.max(68, Math.round(scaledSquadPower * 0.62 * diffSpec.enemyPowerMult));
   const lootLevel = Math.max(
     1,
-    avgLevel + Math.floor(Math.max(0, powerInfo.total - 250) / 260) + (diffSpec.lootLevelBonus || 0)
+    avgLevel + Math.floor(Math.max(0, powerInfo.total - 250) / 1040) + (diffSpec.lootLevelBonus || 0)
   );
 
   // Базовое полотно лугов (очень быстрое выделение даже для 144×144)
@@ -1760,7 +1760,7 @@ export function createExpedition(
           statScale: 1,
           scale: 1,
         },
-        lootLevel: Math.max(lootLevel, Math.round((rival.power || 200) / 200)),
+        lootLevel: Math.max(lootLevel, Math.round((rival.power || 200) / 800)),
         goldReward: Math.max(80, rival.rewardMetaGold || 100),
         cleared: false,
       });

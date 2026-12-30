@@ -1090,6 +1090,7 @@ export function renderBattleCanvas(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+  const timeSec = Number.isFinite(_timeSec) ? _timeSec : animator?.nowSec || 0;
   const showGrid = viewOptions?.showGrid !== false;
   const showMoveOnHover = viewOptions?.showMoveOnHover !== false;
 
