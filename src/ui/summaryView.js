@@ -53,19 +53,61 @@ export function renderSummaryView(container, app, actions) {
       : '';
 
   const isHotseat = Boolean(sum.hotseat);
+  const isExpeditionVictory = Boolean(isExtraction || (sum.expeditionComplete && sum.victory));
+  const stats = sum.expeditionStats || null;
   const statusBadge = isExtraction
-    ? 'УСПЕШНЫЙ ВЫХОД'
+    ? 'ПОБЕДА · ВЫХОД'
     : isHotseat
       ? sum.winnerTeam === 'ally'
         ? 'ПОБЕДА ИГРОКА 1'
         : 'ПОБЕДА ИГРОКА 2'
       : isFailed
         ? 'ВЫЛАЗКА ПРОВАЛЕНА'
-        : isFled
-          ? 'ПОБЕГ'
-          : sum.victory
-            ? 'ПОБЕДА'
-            : 'ПОРАЖЕНИЕ';
+        : isExpeditionVictory
+          ? 'ПОБЕДА В ВЫЛАЗКЕ'
+          : isFled
+            ? 'ПОБЕГ'
+            : sum.victory
+              ? 'ПОБЕДА'
+              : 'ПОРАЖЕНИЕ';
+
+  const modeVictoryLabel =
+    stats?.goalType === 'rival'
+      ? `Все соперники и их замки повержены (${stats.rivalsDefeated}/${stats.rivalsTotal}).`
+      : stats?.goalType === 'monsters'
+        ? `Отряд чудищ 7+ ур. повержен (существ: ${stats.monstersCreatures || stats.monstersTotal || 1}).`
+        : stats?.goalType === 'hotseat_rival'
+          ? `Схватка в режиме «Горячий стул» завершена.`
+          : 'Эвакуация через портал успешно завершена.';
+
+  const statsGridHtml =
+    stats || isExtraction
+      ? `
+        <div class="action-card" style="background:rgba(78,168,109,0.12);border-color:rgba(78,168,109,0.52);">
+          <div class="emerald" style="font-weight:700;font-size:13.5px;">
+            ${isHotseat ? 'Итоги сражения' : 'Вылазка завершена — Победа!'}
+          </div>
+          <div class="soft" style="font-size:12.5px;margin-top:2px;">
+            ${esc(modeVictoryLabel)}
+          </div>
+          <div class="tabular" style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px;font-size:12.5px;">
+            ${stats ? `<span>Время: <strong class="gold">Нед. ${stats.week || 1} · День ${stats.day || 1}</strong></span>` : ''}
+            <span>Боёв выиграно: <strong class="gold">${stats?.battlesWon ?? sum.battlesWon ?? 0}</strong></span>
+            <span>Замков: <strong class="gold">${stats?.castlesCaptured ?? sum.castlesCaptured ?? 0}</strong></span>
+            ${stats ? `<span>Шахт: <strong class="gold">${stats.minesCaptured ?? 0}</strong></span>` : ''}
+            ${stats ? `<span>Сундуков: <strong class="gold">${stats.chestsOpened ?? 0}</strong></span>` : ''}
+            ${stats?.goalType === 'rival' ? `<span>Соперники: <strong class="emerald">${stats.rivalsDefeated}/${stats.rivalsTotal}</strong></span>` : ''}
+            ${stats?.goalType === 'monsters' ? `<span>Чудища 7+: <strong class="emerald">${stats.monstersDefeated}/${stats.monstersTotal}</strong></span>` : ''}
+            ${(sum.goldReward || 0) > 0 ? `<span>Награда: <strong class="gold">+${sum.goldReward} мета-зол.</strong></span>` : ''}
+          </div>
+          ${
+            !isHotseat
+              ? `<div class="muted" style="font-size:11.5px;margin-top:4px;">Весь опыт, уровни, перки, существа и предметы героев сохранены в таверне.</div>`
+              : ''
+          }
+        </div>
+      `
+      : '';
 
   container.innerHTML = `
     <div class="summary-screen">
@@ -81,7 +123,7 @@ export function renderSummaryView(container, app, actions) {
                     ? `Раундов: ${sum.rounds} · Режим «Горячий стул» (без изменения сохранений)`
                     : isFailed
                       ? `Раундов: ${sum.rounds} · Не осталось героев и захваченных замков`
-                      : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp ? 'мета-зол.' : 'зол. карты'}` : '0'}`
+                      : `Раундов: ${sum.rounds} · Награда: ${sum.goldReward > 0 ? `+${sum.goldReward} ${isPvp || isExpeditionVictory ? 'мета-зол.' : 'зол. карты'}` : '0'}`
               }
             </div>
           </div>
@@ -89,6 +131,8 @@ export function renderSummaryView(container, app, actions) {
             ${statusBadge}
           </div>
         </div>
+
+        ${statsGridHtml}
 
         ${
           isFailed
@@ -120,7 +164,7 @@ export function renderSummaryView(container, app, actions) {
                         <th>Дебафы</th>
                         <th>Урон ауры</th>
                         <th>Баз. XP бафа</th>
-                        <th>Доля XP (25%)</th>
+                        <th>Доля XP (баф/спец)</th>
                         <th>Итого XP</th>
                         <th>Уровень</th>
                       </tr>
@@ -138,11 +182,12 @@ export function renderSummaryView(container, app, actions) {
                               <td class="${(r.debuffsApplied || 0) > 0 ? 'sapphire' : 'muted'}">${r.debuffsApplied || 0}</td>
                               <td class="${(r.auraDamage || 0) > 0 ? 'gold' : 'muted'}">${r.auraDamage || 0}</td>
                               <td class="${r.buffBaseXp > 0 ? 'sapphire' : 'muted'}">${r.buffBaseXp}</td>
-                              <td class="${r.buffXpShare > 0 ? 'sapphire' : 'muted'}">${r.buffXpShare > 0 ? `+${r.buffXpShare}` : '0'}</td>
+                              <td class="${(r.buffXpShare || 0) + (r.specXpShare || 0) > 0 ? 'sapphire' : 'muted'}" title="Бафы: +${r.buffXpShare || 0}, Специализация: +${r.specXpShare || 0}">${(r.buffXpShare || 0) + (r.specXpShare || 0) > 0 ? `+${(r.buffXpShare || 0) + (r.specXpShare || 0)}` : '0'}</td>
                               <td class="gold"><strong>+${r.totalXp}</strong></td>
                               <td>
                                 Ур. ${r.levelAfter}
                                 ${r.levelsGained > 0 ? `<span class="emerald">(+${r.levelsGained})</span>` : ''}
+                                ${typeof r.xpPctAfter === 'number' ? `<span class="muted tabular" style="font-size:11px;margin-left:3px;">${r.xpPctAfter.toFixed(1).replace(/\.0$/, '')}%</span>` : ''}
                               </td>
                             </tr>
                           `

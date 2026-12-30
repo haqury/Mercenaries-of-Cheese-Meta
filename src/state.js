@@ -418,8 +418,7 @@ export function getHeroVisualStatBonus(hero) {
 const FLAT_ELEM_KEYS = ['water', 'earth', 'air', 'fire', 'light', 'dark'];
 
 export function getHeroWeaponDamageProfile(heroOrUnit, useOffHand = false) {
-  const lv = Math.max(1, Number(heroOrUnit?.level || 1));
-  const fallbackDmg = Math.max(8, Math.round(8 + lv * 2.5));
+  const fallbackDmg = 10;
   const item = useOffHand ? heroOrUnit?.offHand : heroOrUnit?.mainHand;
   const wt = useOffHand
     ? (item?.itemType || item?.weaponType || null)
@@ -459,7 +458,7 @@ export function getHeroWeaponDamageProfile(heroOrUnit, useOffHand = false) {
       const mult = wt === 'bow' ? 1.5 : wt === 'axe' ? 1.08 : wt === 'dagger' ? 0.88 : 1.0;
       physDmg = Math.round(fallbackDmg * mult);
     } else {
-      physDmg = Math.max(6, Math.round(6 + lv * 1.5));
+      physDmg = 8;
     }
   }
 
@@ -836,21 +835,25 @@ export function getHeroSpecSlots(heroes) {
   return { byType: bonus, unlockedBy, totalBonusSlots };
 }
 
-export function buyReserveCreature(save, unitTypeId) {
+export function buyReserveCreature(save, unitTypeId, count = 1) {
   const tpl = getCreatureTemplate(unitTypeId);
   if (!tpl) return { ok: false, reason: 'Неизвестный вид существа.' };
   const specs = getHeroSpecSlots(save.heroes);
   if (!specs.byType[unitTypeId] || specs.byType[unitTypeId] <= 0) {
     return { ok: false, reason: 'Нужен герой с перком «Специализация по существам» для этого вида.' };
   }
-  const price = Math.round(tpl.cost * 1.15);
-  if (save.metaGold < price) {
-    return { ok: false, reason: `Недостаточно золота (нужно ${price}).` };
+  const unitPrice = Math.round(tpl.cost * 1.15);
+  const reqCount = Math.max(1, Math.floor(Number(count || 1)));
+  const maxAffordable = Math.floor((save.metaGold || 0) / unitPrice);
+  if (maxAffordable <= 0) {
+    return { ok: false, reason: `Недостаточно золота (нужно ${unitPrice}).` };
   }
-  save.metaGold -= price;
+  const qty = Math.min(reqCount, maxAffordable);
+  const totalPrice = qty * unitPrice;
+  save.metaGold -= totalPrice;
   if (!save.creatureReserve) save.creatureReserve = createEmptyCreatureReserve();
-  save.creatureReserve[unitTypeId] = (save.creatureReserve[unitTypeId] || 0) + 1;
-  return { ok: true, unitTypeId, price, name: tpl.name };
+  save.creatureReserve[unitTypeId] = (save.creatureReserve[unitTypeId] || 0) + qty;
+  return { ok: true, unitTypeId, price: totalPrice, unitPrice, count: qty, name: tpl.name };
 }
 
 export function resolveStartingSpecUnits(heroes, reserve, consume = false, maxUnits = Infinity) {

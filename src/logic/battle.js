@@ -18,6 +18,7 @@ import {
   calcDamage,
   calcHealAmount,
   calcSummonCount,
+  calcXpPercent,
   getHeroCreatureType,
   getHeroResists,
   getHeroTotalStats,
@@ -27,6 +28,7 @@ import {
   xpFromDamageDealt,
   xpFromDebuffCast,
   xpFromHeal,
+  xpToNextLevelBigInt,
 } from './formulas.js';
 import { findHexPath, findHexStepToward, getFlyingReachableHexes, getHexLine, getHexNeighbors, getReachableHexes, hexDistance, hexKey, inHexBounds } from './hex.js';
 import { generateItem } from './items.js';
@@ -257,6 +259,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
   // Доли владения существом для распределения боевого опыта (некромантия и специализация)
   let ownerShares = null;
   let necroOwnersCopy = null;
+  const specRanksByHero = {};
   if (team === 'ally' && Array.isArray(squadHeroes) && squadHeroes.length > 0) {
     const shares = {};
     let necroSum = 0;
@@ -278,6 +281,7 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
       if (!hid) continue;
       const bonus = getHeroSpecBonus(h, sup.typeId);
       if (bonus.rank > 0) {
+        specRanksByHero[hid] = bonus.rank;
         specEntries.push({ hid, rank: bonus.rank });
         specRankSum += bonus.rank;
       }
@@ -309,8 +313,10 @@ function createSupportUnit(sup, q, r, squadHeroes = [], team = 'ally') {
     fromReserve: Boolean(sup.fromReserve),
     necroOwners: necroOwnersCopy,
     ownerShares,
+    specRanksByHero,
     specRank,
     specStatPct,
+    specHeroId: bestSpec.rank > 0 ? (bestSpec.heroId || null) : null,
     specHeroName: bestSpec.heroName || '',
     specHeroLevel: bestSpec.heroLevel || 0,
     unitHp,
@@ -515,6 +521,7 @@ function initContribution(heroUnits) {
       healingDone: 0,
       buffBaseXp: 0,
       buffXpShare: 0,
+      specXpShare: 0,
       debuffsApplied: 0,
       auraDamage: 0,
       magicContrib: 0,
@@ -1225,6 +1232,204 @@ function creditSupportOwnersXp(battle, supportUnit, totalXp, opts = {}) {
     }
   }
   return xp;
+}
+
+function getHeroAtkBuffBreakdown(battle, unit) {
+  const byHero = new Map();
+  if (!battle || !unit || unit.team !== 'ally') return byHero;
+
+  for (const b of unit.buffs || []) {
+    const pct = Number(b?.atkPct || 0);
+    const hid = b?.sourceHeroId || null;
+    if (pct > 0 && hid && battle.contributions?.[hid]) {
+      byHero.set(hid, (byHero.get(hid) || 0) + pct);
+    }
+  }
+
+  for (const source of battle.units || []) {
+    if (!source.alive || source.auraSuspended) continue;
+    if (source.team !== unit.team || source.unitKind !== 'hero') continue;
+    const hid = source.sourceHeroId || null;
+    if (!hid || !battle.contributions?.[hid]) continue;
+    const auras = getHeroActiveAuras(source);
+    if (!auras.length) continue;
+    for (const aura of auras) {
+      if (aura.mode !== 'buff') continue;
+      if (getUnitHexDistance(source, unit) > getAuraRadius(aura)) continue;
+      const eff = getAuraEffectNumbers(aura);
+      const pct = Number(eff?.atkPct || 0);
+      if (pct > 0) {
+        byHero.set(hid, (byHero.get(hid) || 0) + pct);
+      }
+    }
+  }
+
+  return byHero;
+}
+
+function getSquadBaseXpEntries(supportUnit, battle) {
+  const squadHeroIds = Object.keys(battle?.contributions || {});
+  if (squadHeroIds.length === 0) return [];
+  if (supportUnit.isSummoned) {
+    return getSupportOwnerShareEntries(supportUnit, battle);
+  }
+  const specRanks = supportUnit.specRanksByHero || {};
+  const necroOwners = supportUnit.necroOwners || {};
+  const initCount = Math.max(1, Number(supportUnit.initialStackCount || supportUnit.stackCount || 1));
+  return squadHeroIds.map((hid) => {
+    const specRank = Math.max(0, Number(specRanks[hid] || 0));
+    const necroW = Math.max(0, Number(necroOwners[hid] || 0));
+    const necroBoost = necroW > 0 ? (2 * necroW) / initCount : 0;
+    // Базовый вес 1 для каждого героя отряда, чтобы весь отряд получал долю XP с приоритетом специалистам
+    return [hid, 1 + specRank + necroBoost];
+  });
+}
+
+function creditSupportAttackXp(battle, supportUnit, finalDamage, opts = {}) {
+  const rawDmg = Math.max(0, Math.round(Number(finalDamage || 0)));
+  const totalXp = xpFromDamageDealt(rawDmg);
+  if (!battle || !supportUnit || rawDmg <= 0) return 0;
+
+  const buffByHero = getHeroAtkBuffBreakdown(battle, supportUnit);
+  let totalBuffPct = 0;
+  for (const pct of buffByHero.values()) totalBuffPct += pct;
+
+  const specHeroId =
+    supportUnit.specHeroId && battle.contributions?.[supportUnit.specHeroId]
+      ? supportUnit.specHeroId
+      : null;
+  const specPct = specHeroId ? Math.max(0, Number(supportUnit.specStatPct || 0)) : 0;
+
+  const specMult = 1 + specPct;
+  const buffMult = 1 + totalBuffPct;
+  const totalMult = specMult * buffMult;
+  const bonusRatio = totalMult > 1 ? 1 - 1 / totalMult : 0;
+  const bonusSum = specPct + totalBuffPct;
+
+  let remainingXp = totalXp;
+  let remainingDmg = rawDmg;
+  const xpAwardedByHero = new Map();
+  const trackAward = (hid, amt) => {
+    if (!hid || amt <= 0) return;
+    xpAwardedByHero.set(hid, (xpAwardedByHero.get(hid) || 0) + amt);
+  };
+
+  // 1. Часть урона от специализации -> герою, дающему бонус специализации
+  if (specHeroId && specPct > 0 && bonusSum > 0 && remainingXp > 0) {
+    const shareRatio = bonusRatio * (specPct / bonusSum);
+    const specXp = Math.min(remainingXp, Math.round(totalXp * shareRatio));
+    const specDmg = Math.min(remainingDmg, Math.round(rawDmg * shareRatio));
+    remainingXp -= specXp;
+    remainingDmg -= specDmg;
+    const rec = battle.contributions[specHeroId];
+    if (rec) {
+      rec.specXpShare = (rec.specXpShare || 0) + specXp;
+      rec.totalXp += specXp;
+      rec.damageDealt += specDmg;
+      if (opts.isMagic) rec.magicContrib += specDmg;
+    }
+    trackAward(specHeroId, specXp);
+    if (specXp > 0) {
+      const specHeroUnit = battle.units.find(
+        (u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === specHeroId
+      );
+      battle.events.push({
+        type: 'xp_spark',
+        from: { q: supportUnit.q, r: supportUnit.r },
+        to: specHeroUnit ? { q: specHeroUnit.q, r: specHeroUnit.r } : { q: supportUnit.q, r: supportUnit.r },
+        targetId: specHeroUnit?.id || null,
+        text: `+${specXp} XP спец`,
+        color: '#e8b84b',
+      });
+    }
+  }
+
+  // 2. Часть урона от бафов и аур атаки -> героям, давшим эти бафы/ауры
+  if (totalBuffPct > 0 && bonusSum > 0 && remainingXp > 0) {
+    for (const [bufferId, pct] of buffByHero.entries()) {
+      if (remainingXp <= 0) break;
+      const shareRatio = bonusRatio * (pct / bonusSum);
+      const buffXp = Math.min(remainingXp, Math.round(totalXp * shareRatio));
+      const buffDmg = Math.min(remainingDmg, Math.round(rawDmg * shareRatio));
+      remainingXp -= buffXp;
+      remainingDmg -= buffDmg;
+      const rec = battle.contributions[bufferId];
+      if (rec) {
+        rec.buffXpShare += buffXp;
+        rec.totalXp += buffXp;
+        rec.damageDealt += buffDmg;
+        if (opts.isMagic) rec.magicContrib += buffDmg;
+      }
+      trackAward(bufferId, buffXp);
+      if (buffXp > 0) {
+        const bufHeroUnit = battle.units.find(
+          (u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === bufferId
+        );
+        battle.events.push({
+          type: 'xp_spark',
+          from: { q: supportUnit.q, r: supportUnit.r },
+          to: bufHeroUnit ? { q: bufHeroUnit.q, r: bufHeroUnit.r } : { q: supportUnit.q, r: supportUnit.r },
+          targetId: bufHeroUnit?.id || null,
+          text: `+${buffXp} XP баф`,
+          color: '#f7cf66',
+        });
+      }
+    }
+  }
+
+  // 3. Оставшийся базовый урон -> распределяется по всем героям отряда (с приоритетом специалистам)
+  const baseEntries = getSquadBaseXpEntries(supportUnit, battle);
+  if (baseEntries.length > 0 && (remainingXp > 0 || remainingDmg > 0)) {
+    const weightSum = baseEntries.reduce((acc, [, w]) => acc + w, 0);
+    if (weightSum > 0) {
+      const basePoolXp = remainingXp;
+      const basePoolDmg = remainingDmg;
+      for (let i = 0; i < baseEntries.length; i += 1) {
+        const [hid, w] = baseEntries[i];
+        const isLast = i === baseEntries.length - 1;
+        const ratio = w / weightSum;
+        const shareXp = isLast ? remainingXp : Math.min(remainingXp, Math.round(basePoolXp * ratio));
+        remainingXp = Math.max(0, remainingXp - shareXp);
+        const shareDmg = isLast ? remainingDmg : Math.min(remainingDmg, Math.round(basePoolDmg * ratio));
+        remainingDmg = Math.max(0, remainingDmg - shareDmg);
+        const rec = battle.contributions[hid];
+        if (rec) {
+          rec.damageDealt += shareDmg;
+          if (opts.isMagic) rec.magicContrib += shareDmg;
+          rec.totalXp += shareXp;
+        }
+        trackAward(hid, shareXp);
+        if (shareXp > 0) {
+          const heroUnit = battle.units.find(
+            (u) => u.team === 'ally' && u.unitKind === 'hero' && u.sourceHeroId === hid
+          );
+          battle.events.push({
+            type: 'xp_gain',
+            unitId: heroUnit ? heroUnit.id : supportUnit.id,
+            to: heroUnit ? { q: heroUnit.q, r: heroUnit.r } : { q: supportUnit.q, r: supportUnit.r },
+            text: `+${shareXp} XP`,
+            color: '#8ad0ff',
+          });
+        }
+      }
+    }
+  }
+
+  if (opts.isKill && xpAwardedByHero.size > 0) {
+    let topHeroId = null;
+    let topXp = -1;
+    for (const [hid, amt] of xpAwardedByHero.entries()) {
+      if (amt > topXp) {
+        topXp = amt;
+        topHeroId = hid;
+      }
+    }
+    if (topHeroId && battle.contributions[topHeroId]) {
+      battle.contributions[topHeroId].kills += 1;
+    }
+  }
+
+  return totalXp;
 }
 
 export function getUnitAuraUpkeep(unit) {
@@ -2164,8 +2369,7 @@ function performStrike(battle, attacker, target, mult = 1.0, label = 'Атака
 
     shareBuffXpBack(battle, attacker, dmgXp);
   } else if (attacker.team === 'ally' && attacker.unitKind === 'support' && final > 0 && target.team !== attacker.team) {
-    creditSupportOwnersXp(battle, attacker, xpFromDamageDealt(final), {
-      damageDealt: final,
+    creditSupportAttackXp(battle, attacker, final, {
       isMagic: Boolean(attacker.isSummoned || opts.useMagic),
       isKill: !target.alive,
     });
@@ -3717,6 +3921,7 @@ export function buildBattleSummary(battle, targetHeroes, targetSupports = null) 
       totalXp,
       levelsGained,
       levelAfter: newLevel,
+      xpPctAfter: calcXpPercent(h.xp, xpToNextLevelBigInt(newLevel)),
     });
   }
 

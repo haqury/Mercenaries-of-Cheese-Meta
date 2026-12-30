@@ -27,7 +27,7 @@ export function createHero(roleId, options = {}) {
     role: role.id,
     level,
     xp: 0,
-    perkPoints: options.perkPoints ?? options.statPoints ?? (Math.max(2, (level - 1) * 4) + 1),
+    perkPoints: options.perkPoints ?? options.statPoints ?? (Math.max(2, (level - 1) * 2) + 1),
     bonusStats: options.bonusStats ? { ...createEmptyBonusStats(), ...options.bonusStats } : createEmptyBonusStats(),
     portraitSeed: options.portraitSeed ?? pick(PORTRAIT_VARIANTS),
     use3DModel: Boolean(options.use3DModel),

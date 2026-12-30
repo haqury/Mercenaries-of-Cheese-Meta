@@ -1175,50 +1175,493 @@ function bakeShrineSprite() {
   return { canvas: s.commit(), w: 128, h: 132, anchorX: 64, anchorY: 106, runeY: 54 };
 }
 
-function bakeMineSprite() {
-  const s = new PixelSurface(144, 128);
-  s.addShadowEllipse(80, 102, 54, 19, 0.44, 0.04);
+function drawCrystalSpike(s, baseX, baseY, angle, len, halfW, lightC, midC, darkC, seed = 1) {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const px = -dy;
+  const py = dx;
+  const pad = Math.ceil(len + halfW + 3);
+  const xMin = Math.floor(baseX - pad);
+  const xMax = Math.ceil(baseX + pad);
+  const yMin = Math.floor(baseY - pad);
+  const yMax = Math.ceil(baseY + pad);
+  for (let y = yMin; y <= yMax; y++) {
+    for (let x = xMin; x <= xMax; x++) {
+      const vx = x - baseX;
+      const vy = y - baseY;
+      const along = vx * dx + vy * dy;
+      if (along < -1.5 || along > len) continue;
+      const across = vx * px + vy * py;
+      const t = clamp01(along / Math.max(1, len));
+      const w = t < 0.72 ? halfW * (1 - t * 0.14) : halfW * 0.9 * (1 - (t - 0.72) / 0.28);
+      if (Math.abs(across) > w) continue;
+      const edge = w - Math.abs(across);
+      const ridge = across < 0 ? 0.85 - t * 0.18 : 0.34 - t * 0.12;
+      const grain = (hash2(x, y, seed) - 0.5) * 0.08;
+      const lum = clamp01(ridge + grain + (t > 0.76 ? 0.14 : 0));
+      let col = lum > 0.55
+        ? lerpRgb(midC, lightC, (lum - 0.55) / 0.45)
+        : lerpRgb(darkC, midC, lum / 0.55);
+      // Грань-блик вдоль ребра кристалла
+      if (Math.abs(across + 0.6) < 0.85 || (t > 0.78 && across < 0.8)) {
+        col = lerpRgb(col, [255, 255, 255], 0.35);
+      }
+      s.blend(x, y, col[0], col[1], col[2], clamp01(edge + 0.35));
+    }
+  }
+}
 
-  // Скальный холм-врезка (ridge noise + освещение сверху-слева)
-  for (let y = 24; y <= 104; y++) {
-    const t = (y - 24) / 80;
-    const hw = Math.sin(clamp01(t * 1.25) * Math.PI * 0.78) * 58 + 12;
-    for (let x = Math.floor(72 - hw); x <= Math.ceil(72 + hw); x++) {
-      const nx = (x - 72) / hw;
-      const edgeN = (fbm2D(x * 0.14, y * 0.14, 701, 3) - 0.5) * 0.26;
+function drawGemFacet(s, cx, cy, rx, ry, lightC, midC, darkC, seed = 1) {
+  for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+    for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+      const nx = (x - cx) / rx;
+      const ny = (y - cy) / ry;
+      // Ромбовидная огранка самоцвета
+      const d = Math.abs(nx) + Math.abs(ny);
+      if (d > 1.02) continue;
+      let col;
+      if (nx < 0 && ny < 0) col = lerpRgb(midC, lightC, 0.85);
+      else if (nx >= 0 && ny < 0) col = midC;
+      else if (nx < 0 && ny >= 0) col = lerpRgb(darkC, midC, 0.55);
+      else col = darkC;
+      if (d < 0.42) col = lerpRgb(col, [255, 255, 255], 0.42);
+      if (Math.abs(nx + ny * 0.2) < 0.14 && ny < 0.2) col = lerpRgb(col, [255, 255, 255], 0.35);
+      const n = (hash2(x, y, seed) - 0.5) * 14;
+      s.blend(x, y, clampByte(col[0] + n), clampByte(col[1] + n), clampByte(col[2] + n), clamp01((1.02 - d) * 6));
+    }
+  }
+}
+
+function bakeRockMound(s, opts = {}) {
+  const {
+    cx = 72,
+    topY = 24,
+    botY = 104,
+    maxHalfW = 58,
+    minHalfW = 12,
+    darkC = [48, 46, 54],
+    lightC = [176, 162, 138],
+    capC = [78, 114, 52],
+    capHeight = 0.24,
+    seed = 701,
+  } = opts;
+  const h = botY - topY;
+  for (let y = topY; y <= botY; y++) {
+    const t = (y - topY) / h;
+    const hw = Math.sin(clamp01(t * 1.25) * Math.PI * 0.78) * maxHalfW + minHalfW;
+    for (let x = Math.floor(cx - hw); x <= Math.ceil(cx + hw); x++) {
+      const nx = (x - cx) / hw;
+      const edgeN = (fbm2D(x * 0.14, y * 0.14, seed, 3) - 0.5) * 0.26;
       if (Math.abs(nx) + edgeN > 1) continue;
-      const crag = ridgeNoise2D(x * 0.08, y * 0.08, 711, 3);
+      const crag = ridgeNoise2D(x * 0.08, y * 0.08, seed + 10, 3);
       const lum = clamp01(0.7 - nx * 0.44 - t * 0.22 + (crag - 0.5) * 0.42);
-      let col = lerpRgb([48, 46, 54], [176, 162, 138], lum);
-      if (t < 0.24) col = lerpRgb(col, [78, 114, 52], clamp01((0.24 - t) * 4));
+      let col = lerpRgb(darkC, lightC, lum);
+      if (capC && t < capHeight) col = lerpRgb(col, capC, clamp01((capHeight - t) * (1 / Math.max(0.08, capHeight))));
       s.blend(x, y, col[0], col[1], col[2], clamp01((1 - Math.abs(nx) - edgeN) * 6));
     }
   }
+}
+
+function bakeGoldMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(78, 103, 55, 19, 0.44, 0.04);
+
+  // Тёплый песчано-гранитный холм с золотыми прожилками
+  bakeRockMound(s, {
+    darkC: [56, 46, 38],
+    lightC: [192, 168, 126],
+    capC: [94, 118, 52],
+    seed: 701,
+  });
+
+  // Сверкающие золотые жилы в скале
+  const veins = [[36, 62, 12, 6], [104, 52, 10, 5], [112, 74, 9, 4], [32, 82, 8, 5]];
+  for (const [vx, vy, vw, vh] of veins) {
+    s.drawShadedPlate(vx, vy, vw, vh, [255, 240, 142], [228, 178, 54], [126, 86, 20], 715 + vx, 2);
+  }
 
   // Тёмный вход в шахту и бревенчатая крепь
-  s.drawShadedPlate(52, 62, 40, 38, [34, 28, 26], [16, 12, 12], [6, 4, 6], 722, 6);
+  s.drawShadedPlate(52, 62, 40, 38, [34, 26, 22], [16, 12, 10], [6, 4, 5], 722, 6);
   s.drawLog(50, 56, 50, 100, 4.2, 731, true);
   s.drawLog(94, 56, 94, 100, 4.2, 732, true);
   s.drawLog(46, 56, 98, 56, 4.6, 733, false);
   s.drawLogCap(46, 56, 4.2, 734);
   s.drawLogCap(98, 56, 4.2, 735);
 
-  // Рельсы и тележка с золотой рудой
+  // Рельсы и тележка, доверху набитая золотыми самородками
   s.drawLog(66, 86, 60, 114, 1.4, 740, true);
   s.drawLog(78, 86, 84, 114, 1.4, 741, true);
   for (let i = 0; i < 4; i++) {
     s.drawLog(58, 92 + i * 6, 86, 92 + i * 6, 1.2, 742 + i, false);
   }
-  s.drawShadedPlate(62, 82, 22, 14, [132, 134, 142], [74, 76, 84], [34, 34, 42], 750);
-  // Золотые самородки в вагонетке и кучкой рядом
+  s.drawShadedPlate(60, 82, 24, 15, [156, 142, 118], [92, 82, 68], [40, 34, 28], 750);
   const nuggets = [
-    [66, 82, 4], [72, 79, 5], [78, 82, 4.2],
-    [102, 100, 5], [108, 103, 4.2], [112, 98, 3.8],
+    [64, 82, 4.4], [72, 77, 5.6], [80, 82, 4.6],
+    [102, 100, 5.4], [109, 104, 4.6], [114, 97, 4.2],
   ];
   for (const [nx, ny, nr] of nuggets) {
-    s.drawShadedPlate(nx - nr, ny - nr * 0.7, nr * 2, nr * 1.4, [255, 242, 152], [228, 174, 58], [122, 82, 22], 760 + nx, nr * 0.4);
+    s.drawShadedPlate(nx - nr, ny - nr * 0.7, nr * 2, nr * 1.4, [255, 246, 168], [238, 184, 58], [134, 88, 22], 760 + nx, nr * 0.4);
   }
   return { canvas: s.commit(), w: 144, h: 128, anchorX: 72, anchorY: 102, flag: { x: 72, y: 26, scale: 0.9 } };
+}
+
+function bakeSawmillSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(74, 104, 58, 19, 0.42, 0.03);
+
+  // Опилочная площадка и тёплая земляная насыпь
+  for (let y = 84; y <= 112; y++) {
+    for (let x = 22; x <= 122; x++) {
+      const d = Math.hypot((x - 72) / 50, (y - 98) / 14);
+      if (d > 1) continue;
+      const n = (fbm2D(x * 0.16, y * 0.16, 1001, 2) - 0.5) * 0.25;
+      const col = lerpRgb([118, 86, 52], [202, 164, 108], clamp01(0.65 - d * 0.4 + n));
+      s.blend(x, y, col[0], col[1], col[2], clamp01((1 - d) * 3.5));
+    }
+  }
+
+  // Задняя стена навеса из тёплых досок
+  s.drawShadedPlate(34, 54, 72, 42, [132, 92, 54], [92, 62, 36], [46, 30, 18], 1010);
+
+  // Бревна в штабеле слева (главный визуальный силуэт лесопилки!)
+  const logRows = [
+    [16, 98, 52, 98, 5.2], [20, 90, 56, 90, 5.2], [24, 82, 58, 82, 5.2],
+    [16, 106, 50, 106, 5.2],
+  ];
+  for (let i = 0; i < logRows.length; i++) {
+    const [x0, y0, x1, y1, r] = logRows[i];
+    s.drawLog(x0, y0, x1, y1, r, 1020 + i, false);
+    s.drawLogCap(x1, y1, r * 0.96, 1030 + i);
+  }
+
+  // Опорные столбы открытой лесопилки
+  s.drawLog(38, 50, 38, 96, 3.8, 1040, true);
+  s.drawLog(102, 50, 102, 96, 3.8, 1041, true);
+  s.drawLog(70, 50, 70, 96, 3.2, 1042, true);
+
+  // Круглая стальная пила на станке в центре
+  const sawX = 72;
+  const sawY = 78;
+  const sawR = 13;
+  for (let y = sawY - sawR - 2; y <= sawY + sawR + 2; y++) {
+    for (let x = sawX - sawR - 2; x <= sawX + sawR + 2; x++) {
+      const dx = x - sawX;
+      const dy = y - sawY;
+      const d = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      const teeth = 1 + Math.max(0, Math.sin(ang * 14)) * 0.16;
+      if (d > sawR * teeth) continue;
+      if (d < 3.2) {
+        s.blend(x, y, 78, 62, 48, 1);
+      } else {
+        const lum = clamp01(0.75 - (dx + dy) / (sawR * 2.2) + (Math.sin(d * 1.4) * 0.08));
+        const col = lerpRgb([96, 106, 118], [238, 244, 250], lum);
+        s.blend(x, y, col[0], col[1], col[2], 1);
+      }
+    }
+  }
+  // Верстак перед пилой и распиливаемое бревно
+  s.drawShadedPlate(52, 82, 42, 14, [154, 112, 66], [110, 74, 42], [58, 38, 22], 1048);
+  s.drawLog(54, 80, 94, 80, 3.6, 1049, false);
+  s.drawLogCap(94, 80, 3.5, 1050);
+
+  // Покатая двускатная крыша из тёплого гонта (отчётливо НЕ пещера!)
+  for (let y = 26; y <= 58; y++) {
+    const t = (y - 26) / 32;
+    const hw = 18 + t * 44;
+    for (let x = Math.floor(70 - hw); x <= Math.ceil(70 + hw); x++) {
+      const nx = (x - 70) / hw;
+      const shingle = ((y >> 2) % 2 === 0 ? 0.06 : -0.05) + (Math.abs((x + (y >> 2) * 5) % 8) < 1 ? -0.18 : 0);
+      const grain = (fbm2D(x * 0.2, y * 0.2, 1060, 2) - 0.5) * 0.14;
+      const lum = clamp01(0.68 - nx * 0.34 - t * 0.18 + shingle + grain);
+      const col = lerpRgb([72, 42, 22], [188, 122, 64], lum);
+      s.blend(x, y, col[0], col[1], col[2], 1);
+    }
+  }
+  // Конёк крыши
+  s.drawLog(52, 27, 88, 27, 3.4, 1065, false);
+
+  // Штабель свежих светлых досок справа
+  for (let p = 0; p < 5; p++) {
+    const py = 104 - p * 4.5;
+    s.drawShadedPlate(92 + (p % 2) * 2, py, 32, 4.2, [232, 198, 134], [192, 148, 86], [116, 82, 44], 1070 + p);
+  }
+  // Пень сбоку и ёлочка позади
+  s.drawTrunk(114, 90, 114, 102, 5.5, 7, 1080);
+  s.drawLogCap(114, 90, 5.4, 1081);
+  s.drawBush(24, 72, 10, 7, 1085, 'pine');
+
+  return { canvas: s.commit(), w: 144, h: 128, anchorX: 72, anchorY: 102, flag: { x: 70, y: 18, scale: 0.88 } };
+}
+
+function bakeMetalMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(78, 103, 56, 19, 0.46, 0.04);
+
+  // Крутая тёмно-сланцевая гранитная скала
+  bakeRockMound(s, {
+    darkC: [36, 44, 58],
+    lightC: [138, 152, 174],
+    capC: [86, 100, 116],
+    capHeight: 0.16,
+    seed: 1101,
+  });
+
+  // Ступенчатая каменная кладка и стальные балки вокруг входа
+  s.drawMasonryBlock(42, 50, 60, 52, {
+    seed: 1110, brickW: 11, brickH: 7,
+    lightColor: [152, 166, 186], midColor: [88, 100, 118], shadowColor: [38, 44, 56], mossBottom: 0.12,
+  });
+  // Тёмный портал шахты
+  s.drawShadedPlate(52, 62, 40, 38, [22, 26, 34], [10, 12, 18], [4, 5, 8], 1120, 6);
+  // Стальная арка с заклёпками
+  s.drawShadedPlate(46, 54, 7, 46, [186, 198, 214], [104, 116, 134], [46, 54, 68], 1122);
+  s.drawShadedPlate(91, 54, 7, 46, [186, 198, 214], [104, 116, 134], [46, 54, 68], 1123);
+  s.drawShadedPlate(44, 50, 56, 9, [202, 214, 228], [116, 128, 148], [52, 60, 74], 1124);
+  for (let i = 0; i < 6; i++) {
+    s.blend(49 + i * 9, 54, 240, 246, 255, 0.9);
+  }
+
+  // Стальные рельсы
+  s.drawShadedPlate(65, 86, 3, 28, [212, 222, 236], [134, 148, 166], [62, 72, 86], 1130);
+  s.drawShadedPlate(77, 86, 3, 28, [212, 222, 236], [134, 148, 166], [62, 72, 86], 1131);
+  for (let i = 0; i < 4; i++) {
+    s.drawLog(58, 92 + i * 6, 86, 92 + i * 6, 1.3, 1132 + i, false);
+  }
+  // Железная вагонетка с сине-серой железной рудой
+  s.drawShadedPlate(58, 82, 28, 15, [126, 138, 156], [68, 78, 94], [30, 36, 46], 1140);
+  const ores = [[64, 80, 5.2], [72, 76, 6.2], [80, 81, 4.8], [30, 99, 6.0], [38, 102, 5.0]];
+  for (const [ox, oy, or] of ores) {
+    s.drawShadedPlate(ox - or, oy - or * 0.72, or * 2, or * 1.44, [202, 220, 240], [116, 136, 162], [48, 60, 78], 1150 + ox, 2);
+  }
+  // Стопка готовых металлических слитков справа
+  const ingots = [[100, 100], [108, 100], [104, 94], [112, 103]];
+  for (const [ix, iy] of ingots) {
+    s.drawShadedPlate(ix, iy, 13, 6, [226, 236, 248], [138, 154, 176], [62, 74, 92], 1160 + ix, 1);
+  }
+  return { canvas: s.commit(), w: 144, h: 128, anchorX: 72, anchorY: 102, flag: { x: 72, y: 26, scale: 0.9 } };
+}
+
+function bakeSulfurMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(74, 104, 58, 19, 0.44, 0.03);
+
+  // Вулканический охристо-обсидиановый холм
+  bakeRockMound(s, {
+    darkC: [54, 42, 24],
+    lightC: [168, 138, 68],
+    capC: [198, 178, 56],
+    capHeight: 0.22,
+    seed: 1201,
+  });
+
+  // Лужица кипящей серы у подножия слева
+  for (let y = 94; y <= 112; y++) {
+    for (let x = 22; x <= 62; x++) {
+      const d = Math.hypot((x - 42) / 20, (y - 103) / 9);
+      if (d > 1) continue;
+      const n = (fbm2D(x * 0.25, y * 0.25, 1210, 2) - 0.5) * 0.3;
+      const col = lerpRgb([166, 132, 22], [255, 244, 104], clamp01(0.82 - d * 0.65 + n));
+      s.blend(x, y, col[0], col[1], col[2], clamp01((1 - d) * 4));
+    }
+  }
+
+  // Яркие жёлтые серные сталагмиты/шпили (не спутаешь ни с чем!)
+  drawCrystalSpike(s, 42, 92, -Math.PI / 2 - 0.26, 38, 7, [255, 252, 166], [238, 206, 52], [148, 114, 18], 1220);
+  drawCrystalSpike(s, 54, 88, -Math.PI / 2 + 0.14, 28, 6, [255, 250, 152], [228, 194, 44], [136, 104, 16], 1221);
+  drawCrystalSpike(s, 96, 86, -Math.PI / 2 + 0.28, 44, 8, [255, 252, 174], [242, 212, 58], [150, 116, 18], 1222);
+  drawCrystalSpike(s, 108, 96, -Math.PI / 2 + 0.44, 26, 6, [255, 246, 138], [224, 186, 40], [132, 98, 16], 1223);
+  drawCrystalSpike(s, 72, 46, -Math.PI / 2 - 0.08, 24, 6, [255, 252, 166], [238, 206, 52], [144, 108, 16], 1224);
+
+  // Тёмная расщелина-выход серного пара
+  s.drawShadedPlate(58, 66, 28, 32, [48, 36, 18], [26, 18, 10], [10, 6, 4], 1230, 6);
+  // Деревянный жёлоб и бочки, полные жёлтой серы
+  s.drawLog(62, 66, 86, 98, 3.2, 1235, false);
+  const barrels = [[78, 92], [93, 96]];
+  for (const [bx, by] of barrels) {
+    s.drawShadedPlate(bx, by, 12, 14, [156, 108, 62], [104, 68, 36], [52, 34, 18], 1240 + bx, 2);
+    s.drawShadedPlate(bx + 1, by - 3, 10, 5, [255, 248, 136], [234, 202, 46], [164, 132, 24], 1245 + bx, 2);
+  }
+  return {
+    canvas: s.commit(),
+    w: 144,
+    h: 128,
+    anchorX: 72,
+    anchorY: 102,
+    flag: { x: 72, y: 24, scale: 0.88 },
+    ambient: { type: 'sulfur', x: 72, y: 60 },
+  };
+}
+
+function bakeCrystalMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(74, 103, 56, 19, 0.46, 0.04);
+
+  // Тёмно-аметистовый грот
+  bakeRockMound(s, {
+    darkC: [38, 22, 44],
+    lightC: [122, 82, 122],
+    capC: [148, 68, 114],
+    capHeight: 0.18,
+    seed: 1301,
+  });
+
+  // Светящаяся пурпурная пещера
+  s.drawShadedPlate(52, 62, 40, 38, [96, 26, 62], [44, 10, 32], [18, 4, 14], 1310, 6);
+  // Мягкое розовое свечение внутри
+  for (let y = 66; y <= 98; y++) {
+    for (let x = 56; x <= 88; x++) {
+      const d = Math.hypot((x - 72) / 16, (y - 84) / 16);
+      if (d < 1) s.blend(x, y, 255, 132, 186, (1 - d) * 0.42);
+    }
+  }
+
+  // Высокие гранёные кристаллы со всех сторон (силуэт «короны»)
+  drawCrystalSpike(s, 36, 94, -Math.PI / 2 - 0.36, 42, 7.5, [255, 206, 228], [234, 98, 152], [126, 30, 74], 1320);
+  drawCrystalSpike(s, 48, 88, -Math.PI / 2 - 0.14, 54, 8.5, [255, 220, 238], [244, 116, 166], [136, 34, 80], 1321);
+  drawCrystalSpike(s, 72, 58, -Math.PI / 2 + 0.04, 40, 8.0, [255, 228, 244], [246, 124, 174], [142, 38, 84], 1322);
+  drawCrystalSpike(s, 96, 90, -Math.PI / 2 + 0.16, 52, 8.5, [255, 214, 234], [236, 102, 156], [128, 30, 76], 1323);
+  drawCrystalSpike(s, 110, 96, -Math.PI / 2 + 0.42, 36, 6.8, [255, 198, 222], [224, 84, 140], [116, 26, 68], 1324);
+
+  // Россыпь кристаллов у входа
+  drawCrystalSpike(s, 62, 104, -Math.PI / 2 - 0.25, 18, 4.5, [255, 224, 240], [244, 114, 164], [138, 34, 80], 1330);
+  drawCrystalSpike(s, 84, 105, -Math.PI / 2 + 0.35, 16, 4.2, [255, 224, 240], [244, 114, 164], [138, 34, 80], 1331);
+  drawCrystalSpike(s, 74, 108, -Math.PI / 2 + 0.05, 13, 3.8, [255, 232, 246], [248, 128, 178], [144, 38, 84], 1332);
+
+  return {
+    canvas: s.commit(),
+    w: 144,
+    h: 128,
+    anchorX: 72,
+    anchorY: 102,
+    flag: { x: 72, y: 20, scale: 0.88 },
+    ambient: { type: 'crystals', x: 72, y: 66 },
+  };
+}
+
+function bakeMercuryMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(72, 105, 56, 18, 0.42, 0.03);
+  s.drawCobblePlaza(72, 104, 52, 15, 1401);
+
+  // Каменный цоколь лаборатории алхимика
+  s.drawMasonryBlock(32, 66, 80, 36, {
+    seed: 1410, brickW: 11, brickH: 7,
+    lightColor: [188, 198, 206], midColor: [112, 124, 136], shadowColor: [48, 56, 68], mossBottom: 0.25,
+  });
+
+  // Патинированный медный купол (абсолютно уникальный силуэт!)
+  s.drawConicalRoof(72, 18, 66, 46, {
+    seed: 1420,
+    lightColor: [148, 224, 214],
+    midColor: [64, 148, 146],
+    shadowColor: [24, 64, 72],
+    curved: true,
+    tileMode: false,
+  });
+  // Латунный обруч под куполом и шпиль
+  s.drawShadedPlate(28, 62, 88, 6, [246, 206, 114], [186, 138, 54], [96, 66, 24], 1425);
+  s.drawShadedPlate(69, 10, 6, 12, [246, 216, 132], [188, 142, 58], [94, 64, 22], 1426);
+
+  // Два светящихся стеклянных чана с жидкой ртутью по бокам
+  for (const vx of [38, 92]) {
+    s.drawShadedPlate(vx, 72, 14, 26, [232, 252, 255], [148, 222, 240], [56, 116, 138], 1430 + vx, 3);
+    // Латунные ободы колб
+    s.drawShadedPlate(vx - 1, 70, 16, 4, [246, 206, 114], [182, 134, 52], [92, 64, 22], 1435 + vx);
+    s.drawShadedPlate(vx - 1, 95, 16, 4, [246, 206, 114], [182, 134, 52], [92, 64, 22], 1436 + vx);
+    // Вертикальный стеклянный блик
+    for (let y = 75; y <= 93; y++) s.blend(vx + 3, y, 255, 255, 255, 0.72);
+  }
+
+  // Арочный вход и медные трубы-змеевики
+  s.drawShadedPlate(61, 74, 22, 28, [34, 42, 52], [16, 20, 28], [6, 8, 12], 1440, 6);
+  s.drawShadedPlate(52, 68, 8, 4, [224, 152, 92], [166, 98, 52], [86, 46, 22], 1441);
+  s.drawShadedPlate(84, 68, 8, 4, [224, 152, 92], [166, 98, 52], [86, 46, 22], 1442);
+
+  // Каменная труба алхимической печи справа
+  s.drawMasonryBlock(106, 36, 13, 62, {
+    seed: 1450, brickW: 7, brickH: 6,
+    lightColor: [168, 174, 184], midColor: [98, 104, 116], shadowColor: [44, 48, 58],
+  });
+
+  // Сверкающая лужа ртути спереди
+  for (let y = 101; y <= 111; y++) {
+    for (let x = 58; x <= 86; x++) {
+      const d = Math.hypot((x - 72) / 14, (y - 106) / 5);
+      if (d > 1) continue;
+      const col = lerpRgb([112, 168, 188], [238, 254, 255], clamp01(0.9 - d * 0.7));
+      s.blend(x, y, col[0], col[1], col[2], clamp01((1 - d) * 3.5));
+    }
+  }
+
+  return {
+    canvas: s.commit(),
+    w: 144,
+    h: 128,
+    anchorX: 72,
+    anchorY: 102,
+    flag: { x: 72, y: 12, scale: 0.86 },
+    ambient: { type: 'mercury', x: 112, y: 34 },
+  };
+}
+
+function bakeGemsMineSprite() {
+  const s = new PixelSurface(144, 128);
+  s.addShadowEllipse(72, 104, 56, 19, 0.44, 0.03);
+
+  // Покрытый изумрудным мхом скальный амфитеатр копей
+  bakeRockMound(s, {
+    darkC: [30, 44, 48],
+    lightC: [116, 146, 136],
+    capC: [64, 148, 98],
+    capHeight: 0.28,
+    seed: 1501,
+  });
+
+  // Изящная резная каменная арка с оправой из самоцветов
+  s.drawMasonryBlock(46, 54, 52, 46, {
+    seed: 1510, brickW: 10, brickH: 7,
+    lightColor: [188, 200, 214], midColor: [108, 120, 142], shadowColor: [44, 52, 68], mossBottom: 0.35,
+  });
+  s.drawShadedPlate(56, 66, 32, 34, [24, 32, 54], [12, 16, 32], [4, 6, 14], 1515, 6);
+
+  // Бирюзовый пруд самоцветов прямо перед копями
+  for (let y = 96; y <= 114; y++) {
+    for (let x = 32; x <= 112; x++) {
+      const d = Math.hypot((x - 72) / 40, (y - 105) / 9);
+      if (d > 1) continue;
+      const n = (fbm2D(x * 0.2, y * 0.2, 1520, 2) - 0.5) * 0.25;
+      const col = lerpRgb([34, 102, 138], [116, 224, 242], clamp01(0.75 - d * 0.45 + n));
+      s.blend(x, y, col[0], col[1], col[2], clamp01((1 - d) * 4));
+    }
+  }
+
+  // Многоцветные гранёные самоцветы: аметист, сапфир, изумруд, рубин!
+  drawGemFacet(s, 72, 54, 9, 11, [224, 206, 255], [155, 126, 245], [76, 48, 148], 1530);
+  drawGemFacet(s, 36, 78, 8, 10, [186, 240, 255], [78, 178, 246], [28, 76, 148], 1531);
+  drawGemFacet(s, 108, 76, 8, 10, [196, 255, 220], [72, 214, 142], [24, 98, 62], 1532);
+  drawGemFacet(s, 48, 96, 7, 8, [255, 200, 218], [228, 84, 132], [118, 28, 62], 1533);
+  drawGemFacet(s, 96, 98, 7, 8, [224, 206, 255], [155, 126, 245], [76, 48, 148], 1534);
+  drawGemFacet(s, 62, 104, 5.5, 6.5, [196, 255, 220], [72, 214, 142], [24, 98, 62], 1535);
+  drawGemFacet(s, 84, 104, 5.5, 6.5, [186, 240, 255], [78, 178, 246], [28, 76, 148], 1536);
+
+  // Зелёные кустики по бокам
+  s.drawBush(24, 94, 9, 6, 1540, 'meadow');
+  s.drawBush(120, 92, 9, 6, 1541, 'ivy');
+
+  return {
+    canvas: s.commit(),
+    w: 144,
+    h: 128,
+    anchorX: 72,
+    anchorY: 102,
+    flag: { x: 72, y: 24, scale: 0.88 },
+    ambient: { type: 'gems', x: 72, y: 74 },
+  };
+}
+
+function bakeMineSprite() {
+  return bakeGoldMineSprite();
 }
 
 function bakePortalSprite() {
@@ -1361,7 +1804,15 @@ export function prebakeMapSprites() {
   bakedSprites.set('start', bakeStartCampSprite());
   bakedSprites.set('altar', bakeAltarSprite());
   bakedSprites.set('shrine', bakeShrineSprite());
-  bakedSprites.set('mine', bakeMineSprite());
+  const goldMineSpr = bakeGoldMineSprite();
+  bakedSprites.set('mine', goldMineSpr);
+  bakedSprites.set('mine_gold', goldMineSpr);
+  bakedSprites.set('mine_wood', bakeSawmillSprite());
+  bakedSprites.set('mine_metal', bakeMetalMineSprite());
+  bakedSprites.set('mine_sulfur', bakeSulfurMineSprite());
+  bakedSprites.set('mine_crystals', bakeCrystalMineSprite());
+  bakedSprites.set('mine_mercury', bakeMercuryMineSprite());
+  bakedSprites.set('mine_gems', bakeGemsMineSprite());
   bakedSprites.set('portal', bakePortalSprite());
   bakedSprites.set('chest', bakeChestSprite());
   bakedSprites.set('gold_pile', bakeGoldPileSprite());

@@ -1279,24 +1279,66 @@ export function renderBattleCanvas(
         ctx.fill();
       }
 
-      // Ров перед стенами замка (6+ уровень укреплений)
+      // Ров перед стенами замка в стиле HoMM3 (с каменными берегами и подъёмным мостом у ворот)
       if (siegeMoatKeys.has(key)) {
+        const isGateMoat = siege && r === siege.gateRow;
+        const gateWall = isGateMoat ? (siege.walls || []).find((ww) => ww.isGate) : null;
+        const bridgeIntact = Boolean(gateWall && !gateWall.destroyed);
         const wave = 0.5 + 0.5 * Math.sin(timeSec * 2.4 + r * 0.9);
-        ctx.fillStyle = `rgba(26, 98, 132, ${(0.68 + wave * 0.14).toFixed(3)})`;
-        ctx.fill();
         ctx.save();
-        ctx.strokeStyle = 'rgba(130, 212, 240, 0.42)';
-        ctx.lineWidth = 1.6;
+        // Каменная отсыпка берега рва
+        ctx.fillStyle = 'rgba(28, 30, 26, 0.72)';
+        ctx.fill();
+        ctx.fillStyle = `rgba(18, 72, 108, ${(0.82 + wave * 0.1).toFixed(3)})`;
+        traceHex(ctx, x, y, m.radius * 0.91, m.yScale);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(130, 212, 240, 0.44)';
+        ctx.lineWidth = 1.4;
         ctx.stroke();
-        // Лёгкие блики воды
-        ctx.strokeStyle = 'rgba(195, 240, 255, 0.32)';
+        // Блики воды и глубина
+        ctx.strokeStyle = 'rgba(195, 240, 255, 0.34)';
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.moveTo(x - m.radius * 0.38, y - m.radius * 0.12 + Math.sin(timeSec * 2 + r) * 1.6);
-        ctx.lineTo(x + m.radius * 0.25, y - m.radius * 0.12 + Math.sin(timeSec * 2 + r) * 1.6);
-        ctx.moveTo(x - m.radius * 0.2, y + m.radius * 0.16 + Math.cos(timeSec * 1.8 + r) * 1.4);
-        ctx.lineTo(x + m.radius * 0.36, y + m.radius * 0.16 + Math.cos(timeSec * 1.8 + r) * 1.4);
+        ctx.moveTo(x - m.radius * 0.38, y - m.radius * 0.14 + Math.sin(timeSec * 2 + r) * 1.6);
+        ctx.lineTo(x + m.radius * 0.25, y - m.radius * 0.14 + Math.sin(timeSec * 2 + r) * 1.6);
+        ctx.moveTo(x - m.radius * 0.22, y + m.radius * 0.15 + Math.cos(timeSec * 1.8 + r) * 1.4);
+        ctx.lineTo(x + m.radius * 0.36, y + m.radius * 0.15 + Math.cos(timeSec * 1.8 + r) * 1.4);
         ctx.stroke();
+        // Деревянный мост через ров напротив ворот
+        if (isGateMoat) {
+          const isDefRight = siege.defenderTeam === 'enemy';
+          const bx = x - m.radius * 0.76;
+          const bw = m.radius * 1.52;
+          const by = y - m.radius * 0.3 * m.yScale;
+          const bh = m.radius * 0.6 * m.yScale;
+          ctx.fillStyle = bridgeIntact ? '#5b3c24' : '#3d2a1b';
+          ctx.strokeStyle = '#21160d';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 3);
+          ctx.fill();
+          ctx.stroke();
+          // Доски настила
+          ctx.strokeStyle = 'rgba(28, 18, 10, 0.55)';
+          ctx.lineWidth = 1;
+          for (let px = bx + 6; px < bx + bw - 3; px += 7) {
+            ctx.beginPath();
+            ctx.moveTo(px, by + 2);
+            ctx.lineTo(px, by + bh - 2);
+            ctx.stroke();
+          }
+          // Железные цепи по краям моста
+          ctx.strokeStyle = '#9aa4ad';
+          ctx.lineWidth = 1.6;
+          const anchorX = isDefRight ? bx + bw : bx;
+          const farX = isDefRight ? bx + 5 : bx + bw - 5;
+          ctx.beginPath();
+          ctx.moveTo(anchorX, by - 8);
+          ctx.lineTo(farX, by + 2);
+          ctx.moveTo(anchorX, by + bh - 12);
+          ctx.lineTo(farX, by + bh - 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
@@ -1621,123 +1663,226 @@ export function renderBattleCanvas(
       const p = hexToPixel(w.q, w.r, m);
       const isHoverWall = battle.hoverHex && battle.hoverHex.q === w.q && battle.hoverHex.r === w.r && !w.destroyed;
       const isDefenderRight = siege.defenderTeam === 'enemy';
+      const hasWallAbove = (siege.walls || []).some((ow) => ow.r === w.r - 1 && !ow.destroyed);
+      const hasWallBelow = (siege.walls || []).some((ow) => ow.r === w.r + 1 && !ow.destroyed);
+      const wallFaceDir = isDefenderRight ? -1 : 1; // сторона, обращённая к атакующим
       return {
-        sortY: p.y + m.radius * 0.28,
+        sortY: p.y + m.radius * 0.28 + (w.isGate ? 6 : 0),
         draw: (c) => {
           const rad = m.radius;
           const ys = m.yScale;
           c.save();
           if (w.destroyed) {
-            // Руины пробитой стены / ворот
-            c.fillStyle = 'rgba(20, 18, 16, 0.42)';
+            // Пролом в стене / руины ворот с обломками и пылью
+            c.fillStyle = 'rgba(18, 15, 13, 0.56)';
             c.beginPath();
-            c.ellipse(p.x, p.y + rad * 0.12 * ys, rad * 0.68, rad * 0.34 * ys, 0, 0, Math.PI * 2);
+            c.ellipse(p.x, p.y + rad * 0.12 * ys, rad * 0.78, rad * 0.42 * ys, 0, 0, Math.PI * 2);
             c.fill();
+            // Рваные торцы соседних стен по краям пролома
+            c.fillStyle = '#6f695f';
+            c.strokeStyle = '#25211c';
+            c.lineWidth = 1.2;
             const rubble = [
-              [-0.36, 0.04, 0.2, 0.12],
-              [-0.08, 0.14, 0.24, 0.14],
-              [0.24, 0.02, 0.22, 0.12],
-              [0.08, -0.1, 0.16, 0.1],
+              [-0.44, 0.08, 0.24, 0.14, -0.15],
+              [-0.14, 0.16, 0.28, 0.15, 0.08],
+              [0.24, 0.05, 0.26, 0.14, 0.2],
+              [0.06, -0.14, 0.22, 0.12, -0.12],
+              [-0.28, -0.1, 0.18, 0.1, 0.3],
             ];
-            for (const [ox, oy, rw, rh] of rubble) {
-              c.fillStyle = w.isGate ? '#5d4a3a' : '#7a756c';
-              c.strokeStyle = '#2d2a26';
-              c.lineWidth = 1;
+            for (const [ox, oy, rw, rh, rot] of rubble) {
+              c.save();
+              c.translate(p.x + ox * rad, p.y + oy * rad * ys);
+              c.rotate(rot);
+              c.fillStyle = w.isGate ? '#523b2a' : (ox > 0 ? '#746e64' : '#8b8478');
               c.beginPath();
-              c.roundRect(p.x + ox * rad - (rw * rad) / 2, p.y + oy * rad * ys - (rh * rad) / 2, rw * rad, rh * rad, 3);
+              c.roundRect(-(rw * rad) / 2, -(rh * rad) / 2, rw * rad, rh * rad, 2.5);
               c.fill();
               c.stroke();
+              c.restore();
             }
             c.restore();
             return;
           }
-          // Тень стены
-          c.fillStyle = 'rgba(12, 14, 14, 0.46)';
+
+          // Длинная направленная тень крепостной стены в сторону атакующего
+          c.fillStyle = 'rgba(10, 12, 12, 0.5)';
           c.beginPath();
-          c.ellipse(p.x + (isDefenderRight ? -5 : 5), p.y + rad * 0.24 * ys, rad * 0.72, rad * 0.32 * ys, 0, 0, Math.PI * 2);
+          c.ellipse(p.x + wallFaceDir * rad * 0.22, p.y + rad * 0.26 * ys, rad * 0.78, rad * 0.38 * ys, 0, 0, Math.PI * 2);
           c.fill();
 
-          const bw = rad * 1.16;
-          const bh = w.isGate ? rad * 1.12 : rad * 1.04;
+          // Непрерывная каменная куртина (соединяется вверх и вниз с соседними целыми секциями)
+          const bw = w.isGate ? rad * 1.26 : rad * 0.96;
+          const topExt = hasWallAbove ? rad * 0.42 * ys : 0;
+          const botExt = hasWallBelow ? rad * 0.34 * ys : 0;
+          const wallTopY = p.y - rad * 0.96 * ys - topExt;
+          const wallBotY = p.y + rad * 0.34 * ys + botExt;
+          const bh = Math.max(rad * 1.05, wallBotY - wallTopY);
           const bx = p.x - bw / 2;
-          const by = p.y + rad * 0.28 * ys - bh;
+          const by = wallTopY;
 
-          // Основная кладка стены
-          c.fillStyle = w.isGate ? '#5c4c3c' : '#857f74';
-          c.strokeStyle = isHoverWall ? '#ff7c66' : '#2d2924';
+          // Градиент объёмной каменной кладки (в стиле HoMM3: светлый парапет, тёмная теневая сторона)
+          const stoneGrad = c.createLinearGradient(
+            isDefenderRight ? bx : bx + bw,
+            by,
+            isDefenderRight ? bx + bw : bx,
+            by
+          );
+          if (w.isGate) {
+            stoneGrad.addColorStop(0, '#968b7a');
+            stoneGrad.addColorStop(0.35, '#7c7263');
+            stoneGrad.addColorStop(0.85, '#595248');
+            stoneGrad.addColorStop(1, '#443f37');
+          } else {
+            stoneGrad.addColorStop(0, '#a69e90');
+            stoneGrad.addColorStop(0.38, '#8a8275');
+            stoneGrad.addColorStop(0.82, '#645e54');
+            stoneGrad.addColorStop(1, '#4b463e');
+          }
+          c.fillStyle = stoneGrad;
+          c.strokeStyle = isHoverWall ? '#ff7c66' : '#24201b';
           c.lineWidth = isHoverWall ? 2.6 : 1.5;
           c.beginPath();
-          c.roundRect(bx, by, bw, bh, 4);
+          c.roundRect(bx, by, bw, bh, hasWallAbove || hasWallBelow ? 2 : 4);
           c.fill();
           c.stroke();
 
-          // Зубцы крепостной стены сверху
-          c.fillStyle = w.isGate ? '#6f5c49' : '#9c968a';
-          const merlons = 3;
-          const mw = bw / 5;
-          for (let i = 0; i < merlons; i++) {
-            const mx = bx + i * mw * 2 + 1;
-            c.fillRect(mx, by - rad * 0.16, mw - 2, rad * 0.2);
-            c.strokeStyle = '#2d2924';
+          // Выступающие каменные контрфорсы на внешней стене (придают массивность HoMM3)
+          if (!w.isGate) {
+            const buttW = rad * 0.16;
+            const buttX = isDefenderRight ? bx - buttW * 0.35 : bx + bw - buttW * 0.65;
+            c.fillStyle = isDefenderRight ? '#7a7266' : '#585249';
+            c.strokeStyle = '#24201b';
             c.lineWidth = 1;
-            c.strokeRect(mx, by - rad * 0.16, mw - 2, rad * 0.2);
+            c.fillRect(buttX, p.y - rad * 0.45 * ys, buttW, rad * 0.72 * ys);
+            c.strokeRect(buttX, p.y - rad * 0.45 * ys, buttW, rad * 0.72 * ys);
           }
 
+          // Парапет / верхняя площадка для стрелков
+          const walkX = isDefenderRight ? bx + bw * 0.36 : bx + 2;
+          const walkW = bw * 0.6;
+          c.fillStyle = 'rgba(222, 212, 194, 0.24)';
+          c.fillRect(walkX, by + 2, walkW, bh - 4);
+
+          // Зубцы крепостной стены (мерлоны) на стороне атакующих
+          const merlonW = rad * 0.18;
+          const merlonX = isDefenderRight ? bx - 1 : bx + bw - merlonW + 1;
+          const mCount = w.isGate ? 4 : 3;
+          for (let i = 0; i < mCount; i++) {
+            const my = by + 4 + ((bh - 14) * i) / Math.max(1, mCount - 1);
+            c.fillStyle = '#aba394';
+            c.strokeStyle = '#26211c';
+            c.lineWidth = 1;
+            c.fillRect(merlonX, my, merlonW, Math.max(7, rad * 0.16));
+            c.strokeRect(merlonX, my, merlonW, Math.max(7, rad * 0.16));
+          }
+
+          // Карнизная тень под зубцами
+          const hpRatio = Math.max(0, Math.min(1, w.hp / Math.max(1, w.maxHp)));
           if (w.isGate) {
-            // Деревянные ворота с железной решёткой
-            const gw = bw * 0.62;
-            const gh = bh * 0.72;
-            const gx = p.x - gw / 2;
-            const gy = by + bh - gh;
-            c.fillStyle = '#3b2618';
+            // Барбикан ворот: два выдвинутых каменных пилона + арочные ворота с решёткой и факелами
+            const archW = bw * 0.68;
+            const archH = Math.min(bh * 0.62, rad * 0.92);
+            const gx = p.x - archW / 2 + wallFaceDir * rad * 0.04;
+            const gy = p.y + rad * 0.32 * ys - archH;
+
+            // Каменная арка обрамления
+            c.fillStyle = '#6f675b';
+            c.strokeStyle = '#221d18';
+            c.lineWidth = 1.6;
             c.beginPath();
-            c.roundRect(gx, gy, gw, gh, [10, 10, 2, 2]);
+            c.roundRect(gx - 5, gy - 6, archW + 10, archH + 6, [14, 14, 2, 2]);
+            c.fill();
+            c.stroke();
+
+            // Дубовое полотно ворот с железными оковками
+            const doorGrad = c.createLinearGradient(gx, gy, gx, gy + archH);
+            doorGrad.addColorStop(0, '#4f331d');
+            doorGrad.addColorStop(1, '#2a190d');
+            c.fillStyle = doorGrad;
+            c.beginPath();
+            c.roundRect(gx, gy, archW, archH, [10, 10, 1, 1]);
             c.fill();
             c.strokeStyle = '#b9935a';
-            c.lineWidth = 1.6;
+            c.lineWidth = 1.4;
             c.stroke();
-            c.strokeStyle = '#9aa2a8';
-            c.lineWidth = 1.2;
+
+            // Железная подъёмная решётка (герса)
+            c.strokeStyle = '#9aa3ac';
+            c.lineWidth = 1.3;
             for (let bar = 1; bar <= 3; bar++) {
-              const barX = gx + (gw * bar) / 4;
+              const barX = gx + (archW * bar) / 4;
               c.beginPath();
-              c.moveTo(barX, gy + 3);
-              c.lineTo(barX, gy + gh);
+              c.moveTo(barX, gy + 2);
+              c.lineTo(barX, gy + archH);
               c.stroke();
             }
+            for (let cross = 1; cross <= 2; cross++) {
+              const cy = gy + (archH * cross) / 3;
+              c.beginPath();
+              c.moveTo(gx + 2, cy);
+              c.lineTo(gx + archW - 2, cy);
+              c.stroke();
+            }
+
+            // Горящие факелы по бокам ворот
+            const flicker = 0.72 + Math.sin(timeSec * 9.5 + p.y) * 0.25;
+            for (const txOff of [-archW * 0.56, archW * 0.56]) {
+              const fx = p.x + txOff + wallFaceDir * rad * 0.04;
+              const fy = gy + archH * 0.42;
+              c.fillStyle = `rgba(255, 168, 56, ${(0.36 * flicker).toFixed(3)})`;
+              c.beginPath();
+              c.arc(fx, fy, rad * 0.16, 0, Math.PI * 2);
+              c.fill();
+              c.fillStyle = '#ffe58a';
+              c.beginPath();
+              c.arc(fx, fy, rad * 0.055, 0, Math.PI * 2);
+              c.fill();
+            }
           } else {
-            // Швы кирпичной кладки
-            c.strokeStyle = 'rgba(35, 30, 24, 0.42)';
+            // Тёсаные швы каменной кладки
+            c.strokeStyle = 'rgba(30, 25, 20, 0.36)';
             c.lineWidth = 1;
-            c.beginPath();
-            c.moveTo(bx + 3, by + bh * 0.36);
-            c.lineTo(bx + bw - 3, by + bh * 0.36);
-            c.moveTo(bx + 3, by + bh * 0.68);
-            c.lineTo(bx + bw - 3, by + bh * 0.68);
-            c.stroke();
+            const rowsCount = Math.max(3, Math.round(bh / 14));
+            for (let ri = 1; ri < rowsCount; ri++) {
+              const ly = by + (bh * ri) / rowsCount;
+              c.beginPath();
+              c.moveTo(bx + 2, ly);
+              c.lineTo(bx + bw - 2, ly);
+              c.stroke();
+              const off = ri % 2 === 0 ? bw * 0.32 : bw * 0.62;
+              c.beginPath();
+              c.moveTo(bx + off, ly - bh / rowsCount);
+              c.lineTo(bx + off, ly);
+              c.stroke();
+            }
           }
 
-          // Трещины при повреждении
-          const hpRatio = Math.max(0, Math.min(1, w.hp / Math.max(1, w.maxHp)));
-          if (hpRatio < 0.75) {
-            c.strokeStyle = '#1b1815';
-            c.lineWidth = hpRatio < 0.4 ? 2.2 : 1.4;
+          // Трещины и осыпи при повреждении
+          if (hpRatio < 0.78) {
+            c.strokeStyle = '#181411';
+            c.lineWidth = hpRatio < 0.42 ? 2.4 : 1.5;
             c.beginPath();
-            c.moveTo(p.x - 4, by + bh * 0.25);
-            c.lineTo(p.x + 2, by + bh * 0.48);
-            c.lineTo(p.x - 5, by + bh * 0.78);
+            c.moveTo(p.x - rad * 0.18, by + bh * 0.22);
+            c.lineTo(p.x + rad * 0.08, by + bh * 0.46);
+            c.lineTo(p.x - rad * 0.12, by + bh * 0.74);
             c.stroke();
+            if (hpRatio < 0.45) {
+              c.beginPath();
+              c.moveTo(p.x + rad * 0.08, by + bh * 0.46);
+              c.lineTo(p.x + rad * 0.26, by + bh * 0.62);
+              c.stroke();
+            }
           }
 
           // Компактная полоска HP стены/ворот
           if (hpRatio < 0.999 || isHoverWall || w.isGate) {
-            const barW = Math.max(26, bw * 0.88);
+            const barW = Math.max(28, bw * 0.85);
             const barH = 4.5;
             const barX = p.x - barW / 2;
-            const barY = by - rad * 0.3;
-            c.fillStyle = 'rgba(12, 14, 16, 0.86)';
+            const barY = by - 9;
+            c.fillStyle = 'rgba(12, 14, 16, 0.88)';
             c.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-            c.fillStyle = w.isGate ? '#f0b64f' : '#d8d2c3';
+            c.fillStyle = w.isGate ? '#f0b64f' : '#dfd8c7';
             c.fillRect(barX, barY, barW * hpRatio, barH);
           }
           c.restore();
@@ -1746,40 +1891,134 @@ export function renderBattleCanvas(
     }),
     ...(siege?.towers || []).map((t) => {
       const p = hexToPixel(t.q, t.r, m);
+      const isKeep = t.id === 'tower_keep' || t.r === siege.gateRow;
+      const isAllyDef = siege.defenderTeam === 'ally';
+      const roofBase = isAllyDef ? '#265288' : '#7b2a2a';
+      const roofLit = isAllyDef ? '#3f76b8' : '#a83c3a';
+      const bannerColor = isAllyDef ? '#2e72c9' : '#b8322c';
+      const bannerTrim = '#f5d277';
       return {
-        sortY: p.y + m.radius * 0.45 + (t.r === 5 ? 10 : 0),
+        sortY: p.y + m.radius * 0.52 + (isKeep ? 18 : 6),
         draw: (c) => {
           const rad = m.radius;
-          const tx = p.x + (siege.defenderTeam === 'enemy' ? rad * 0.28 : -rad * 0.28);
-          const ty = p.y - rad * 0.78;
+          const scale = isKeep ? 1.18 : 0.98;
+          const tw = rad * 0.72 * scale;
+          const th = rad * 1.18 * scale;
+          const tx = p.x + (isAllyDef ? -rad * 0.24 : rad * 0.24);
+          const baseY = p.y - rad * 0.14;
+          const topY = baseY - th;
           c.save();
-          // Башенка лучника поверх стены
-          c.fillStyle = '#6f6b64';
-          c.strokeStyle = '#26221d';
-          c.lineWidth = 1.6;
+
+          // Тень башни
+          c.fillStyle = 'rgba(10, 12, 12, 0.45)';
           c.beginPath();
-          c.roundRect(tx - rad * 0.32, ty - rad * 0.56, rad * 0.64, rad * 0.92, 4);
+          c.ellipse(tx + (isAllyDef ? 8 : -8), baseY + 4, tw * 0.75, tw * 0.32, 0, 0, Math.PI * 2);
+          c.fill();
+
+          // Расширенный каменный цоколь
+          c.fillStyle = '#5e584e';
+          c.strokeStyle = '#211d18';
+          c.lineWidth = 1.4;
+          c.beginPath();
+          c.roundRect(tx - tw * 0.58, baseY - rad * 0.24, tw * 1.16, rad * 0.3, 4);
           c.fill();
           c.stroke();
-          // Коническая крыша
-          c.fillStyle = siege.defenderTeam === 'ally' ? '#2c5a8f' : '#7b3333';
+
+          // Цилиндрический каменный ствол башни с объёмным светом
+          const bodyGrad = c.createLinearGradient(tx - tw / 2, topY, tx + tw / 2, topY);
+          bodyGrad.addColorStop(0, isAllyDef ? '#736d62' : '#aaa294');
+          bodyGrad.addColorStop(0.42, '#928b7e');
+          bodyGrad.addColorStop(0.85, '#595349');
+          bodyGrad.addColorStop(1, '#433e36');
+          c.fillStyle = bodyGrad;
+          c.strokeStyle = '#221d18';
+          c.lineWidth = 1.6;
           c.beginPath();
-          c.moveTo(tx - rad * 0.4, ty - rad * 0.54);
-          c.lineTo(tx, ty - rad * 0.96);
-          c.lineTo(tx + rad * 0.4, ty - rad * 0.54);
+          c.roundRect(tx - tw / 2, topY, tw, th, 4);
+          c.fill();
+          c.stroke();
+
+          // Горизонтальные швы кладки башни
+          c.strokeStyle = 'rgba(28, 24, 18, 0.32)';
+          c.lineWidth = 1;
+          for (let i = 1; i <= 4; i++) {
+            const ly = topY + (th * i) / 5;
+            c.beginPath();
+            c.moveTo(tx - tw / 2 + 2, ly);
+            c.lineTo(tx + tw / 2 - 2, ly);
+            c.stroke();
+          }
+
+          // Выступающая машикули/балкон под крышей с зубцами
+          const crownW = tw * 1.24;
+          const crownH = rad * 0.24 * scale;
+          c.fillStyle = '#8b8375';
+          c.strokeStyle = '#221d18';
+          c.lineWidth = 1.4;
+          c.beginPath();
+          c.roundRect(tx - crownW / 2, topY - crownH * 0.55, crownW, crownH, 2.5);
+          c.fill();
+          c.stroke();
+          for (let i = 0; i < 4; i++) {
+            const mx = tx - crownW / 2 + (crownW / 4) * i + 1.5;
+            c.fillStyle = '#a89f90';
+            c.fillRect(mx, topY - crownH * 0.85, crownW / 4 - 3, crownH * 0.38);
+            c.strokeRect(mx, topY - crownH * 0.85, crownW / 4 - 3, crownH * 0.38);
+          }
+
+          // Тёмные узкие бойницы с силуэтом стрелка
+          const slitH = rad * 0.28 * scale;
+          const slitW = rad * 0.1 * scale;
+          const slitY = topY + th * 0.26;
+          c.fillStyle = '#1b1612';
+          c.beginPath();
+          c.roundRect(tx - slitW / 2, slitY, slitW, slitH, 2);
+          c.fill();
+          // Силуэт лучника / светящийся наконечник в бойнице
+          c.fillStyle = '#f2d9a0';
+          c.beginPath();
+          c.arc(tx, slitY + slitH * 0.36, rad * 0.065 * scale, 0, Math.PI * 2);
+          c.fill();
+
+          // Высокая остроконечная черепичная крыша (как в HoMM3!)
+          const roofH = rad * 0.68 * scale;
+          const roofBaseY = topY - crownH * 0.72;
+          const roofGrad = c.createLinearGradient(tx - crownW * 0.6, roofBaseY, tx + crownW * 0.6, roofBaseY);
+          roofGrad.addColorStop(0, isAllyDef ? roofBase : roofLit);
+          roofGrad.addColorStop(0.5, roofLit);
+          roofGrad.addColorStop(1, '#1c1816');
+          c.fillStyle = roofGrad;
+          c.strokeStyle = '#1c1714';
+          c.lineWidth = 1.6;
+          c.beginPath();
+          c.moveTo(tx - crownW * 0.58, roofBaseY);
+          c.lineTo(tx, roofBaseY - roofH);
+          c.lineTo(tx + crownW * 0.58, roofBaseY);
           c.closePath();
           c.fill();
           c.stroke();
-          // Силуэт стрелка в бойнице
-          c.fillStyle = '#f2d9a0';
+
+          // Шпиль и развевающийся вымпел защитника
+          const spireTopY = roofBaseY - roofH - rad * 0.28;
+          c.strokeStyle = '#d4b87a';
+          c.lineWidth = 1.8;
           c.beginPath();
-          c.arc(tx, ty - rad * 0.28, rad * 0.12, 0, Math.PI * 2);
-          c.fill();
-          c.strokeStyle = '#f2d9a0';
-          c.lineWidth = 1.5;
-          c.beginPath();
-          c.arc(tx + (siege.defenderTeam === 'enemy' ? -rad * 0.16 : rad * 0.16), ty - rad * 0.22, rad * 0.13, -1.1, 1.1, siege.defenderTeam === 'enemy');
+          c.moveTo(tx, roofBaseY - roofH + 1);
+          c.lineTo(tx, spireTopY);
           c.stroke();
+          const wave = Math.sin(timeSec * 4.5 + t.r) * 3;
+          const flagDir = isAllyDef ? 1 : -1;
+          c.fillStyle = bannerColor;
+          c.strokeStyle = bannerTrim;
+          c.lineWidth = 0.9;
+          c.beginPath();
+          c.moveTo(tx, spireTopY + 1);
+          c.lineTo(tx + flagDir * rad * 0.34, spireTopY + 5 + wave);
+          c.lineTo(tx, spireTopY + 11);
+          c.closePath();
+          c.fill();
+          c.stroke();
+
           c.restore();
         },
       };

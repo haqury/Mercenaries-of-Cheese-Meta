@@ -19,7 +19,9 @@ import {
   calcHeroPower,
   getHeroCreatureType,
   getHeroTotalStats,
-  xpToNextLevel,
+  calcXpPercent,
+  formatXp,
+  xpToNextLevelBigInt,
 } from '../logic/formulas.js';
 import {
   formatItemStats,
@@ -194,8 +196,9 @@ export function renderHeroView(container, app, actions) {
   const role = ROLES[hero.role] || ROLES.warrior;
   const stats = getHeroTotalStats(hero);
   const power = calcHeroPower(hero);
-  const needXp = xpToNextLevel(hero.level);
-  const xpPct = Math.min(100, Math.round(((hero.xp || 0) / needXp) * 100));
+  const needXp = xpToNextLevelBigInt(hero.level);
+  const xpPct = calcXpPercent(hero.xp, needXp);
+  const xpLabel = `${formatXp(hero.xp)} / ${formatXp(needXp)} XP`;
   const isInSquad = save.activeHeroIds.includes(hero.id);
   const tab = app.heroTab || 'progression'; // 'progression' | 'chest'
   const chestFilter = app.chestFilter || 'all';
@@ -588,10 +591,13 @@ export function renderHeroView(container, app, actions) {
                 type="button"
                 class="btn-xs btn-emerald"
                 data-action="instant-level-up"
-                title="Мгновенно повысить уровень героя (+1 уровень, +4 очка развития)"
+                title="Мгновенно повысить уровень героя (+1 уровень, +2 очка развития)"
               >+1 Ур.</button>
             </div>
-            <div class="xp-bar" style="width:220px;margin-top:3px;"><div style="width:${xpPct}%;"></div></div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:3px;flex-wrap:wrap;">
+              <div class="xp-bar" style="width:200px;margin-top:0;" title="${esc(xpLabel)}"><div style="width:${xpPct}%;"></div></div>
+              <span class="muted tabular" style="font-size:11.5px;">${xpPct.toFixed(1).replace(/\.0$/, '')}% · ${esc(xpLabel)}</span>
+            </div>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">

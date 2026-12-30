@@ -33,7 +33,7 @@ export const RANGED_MODES = {
     desc: 'Пробивает по прямой: 2 гекса. Уровень увеличивает только урон.',
     areaSize: 2,
     tierRank: 2,
-    requiredLevel: 10,
+    requiredLevel: 20,
   },
   line_3: {
     id: 'line_3',
@@ -43,7 +43,7 @@ export const RANGED_MODES = {
     desc: 'Пробивает по прямой: 3 гекса. Уровень увеличивает только урон.',
     areaSize: 3,
     tierRank: 3,
-    requiredLevel: 20,
+    requiredLevel: 40,
   },
   splash: {
     id: 'splash',
@@ -63,7 +63,7 @@ export const RANGED_MODES = {
     desc: 'Область поражения: радиус 2 гекса. Уровень увеличивает только урон.',
     areaSize: 2,
     tierRank: 2,
-    requiredLevel: 10,
+    requiredLevel: 20,
   },
   splash_3: {
     id: 'splash_3',
@@ -73,7 +73,7 @@ export const RANGED_MODES = {
     desc: 'Область поражения: радиус 3 гекса. Уровень увеличивает только урон.',
     areaSize: 3,
     tierRank: 3,
-    requiredLevel: 20,
+    requiredLevel: 40,
   },
 };
 
@@ -138,7 +138,7 @@ export const COMBAT_SKILL_CATALOG = {
     passive: true,
     color: '#f08a4b',
     tierRank: 4,
-    requiredLevel: 30,
+    requiredLevel: 60,
     costType: 'linear10',
   },
   counter_frequency: {
@@ -150,7 +150,7 @@ export const COMBAT_SKILL_CATALOG = {
     passive: true,
     color: '#d96be0',
     tierRank: 4,
-    requiredLevel: 30,
+    requiredLevel: 60,
     costType: 'linear10',
   },
   horizontal_strike: {
@@ -188,7 +188,7 @@ export const COMBAT_SKILL_CATALOG = {
     color: '#e8614a',
     pierceRange: 2,
     tierRank: 2,
-    requiredLevel: 10,
+    requiredLevel: 20,
     cost: 2,
   },
   piercing_strike_3: {
@@ -201,7 +201,7 @@ export const COMBAT_SKILL_CATALOG = {
     color: '#e8483c',
     pierceRange: 3,
     tierRank: 3,
-    requiredLevel: 20,
+    requiredLevel: 40,
     cost: 3,
   },
   whirlwind_strike: {
@@ -227,7 +227,7 @@ export const COMBAT_SKILL_CATALOG = {
     color: '#52b5f0',
     whirlwindRadius: 2,
     tierRank: 2,
-    requiredLevel: 10,
+    requiredLevel: 20,
     cost: 2,
   },
   whirlwind_strike_3: {
@@ -240,7 +240,7 @@ export const COMBAT_SKILL_CATALOG = {
     color: '#3a9ef5',
     whirlwindRadius: 3,
     tierRank: 3,
-    requiredLevel: 20,
+    requiredLevel: 40,
     cost: 3,
   },
   vampirism: {
@@ -353,7 +353,7 @@ function makeElementalAoeSpell(id, element, kind) {
   const gen = ELEMENT_GENITIVE[element];
   const isStorm = kind === 'storm';
   const tierRank = isStorm ? 3 : 2;
-  const requiredLevel = isStorm ? 20 : 10;
+  const requiredLevel = isStorm ? 40 : 20;
   const areaRadius = isStorm ? 2 : 1;
   const mpCost = isStorm ? 22 : 14;
   const name = isStorm ? `Шторм ${gen}` : `Кольцо ${gen}`;
@@ -380,7 +380,7 @@ export const SHIELD_SHELL_PCT_PER_LEVEL = 0.05;
 function makeDefenseBuffSpell(id, kind, tierRank) {
   const isFlat = kind === 'flat';
   const roman = ['', 'I', 'II', 'III', 'IV'][tierRank] || String(tierRank);
-  const requiredLevel = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const requiredLevel = tierRank === 1 ? 1 : (tierRank - 1) * 20;
   const mpCost = tierRank === 1 ? 8 : tierRank === 2 ? 14 : tierRank === 3 ? 20 : 28;
   const cooldown = 0;
   const isGlobalAllies = tierRank >= 4;
@@ -588,7 +588,7 @@ function formatSignedPct(val) {
 }
 
 function makeStatBuffAura(id, family, buffStat, tierRank, color) {
-  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 20;
   const radius = tierRank;
   const isAtk = buffStat === 'atk';
   const basePct = isAtk ? 8 : 10;
@@ -612,7 +612,7 @@ function makeStatBuffAura(id, family, buffStat, tierRank, color) {
 }
 
 function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
-  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 20;
   const radius = tierRank;
   const isAtk = debuffStat === 'atk';
   const label = isAtk ? 'Аура слабости' : 'Аура страха';
@@ -634,7 +634,7 @@ function makeStatDebuffAura(id, family, debuffStat, tierRank, color) {
 
 function makeElementalDamageAura(id, element, tierRank, customLabel = null) {
   const el = ELEMENTS[element] || ELEMENTS.fire;
-  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 10;
+  const reqLv = tierRank === 1 ? 1 : (tierRank - 1) * 20;
   const radius = tierRank;
   const gen = ELEMENT_GENITIVE[element] || el.name.toLowerCase();
   const baseName = customLabel || `Аура ${gen}`;
@@ -972,9 +972,9 @@ export const RACE_IDS = Object.keys(RACE_CATALOG);
 
 export const PERK_BRANCHES = [
   { id: 'meleeDebuff', name: 'Ближние атаки+', desc: 'Дебаф при ближнем ударе (раскол брони)' },
-  { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
+  { id: 'ranged', name: 'Дальние атаки', desc: 'Линия или всплеск по площади (размер зависит от ранга: I — 1 г., II с ур. 20 — 2 г., III с ур. 40 — 3 г.)' },
   { id: 'magic', name: 'Магия', desc: 'Заклинание: каждое повышение уровня даёт новое название' },
-  { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 10 — 2 г., III с ур. 20 — 3 г.)' },
+  { id: 'aura', name: 'Ауры', desc: 'Пассивная аура: уровень усиливает эффект; радиус зависит от ранга (I — 1 г., II с ур. 20 — 2 г., III с ур. 40 — 3 г.)' },
   { id: 'creatureSpec', name: 'Специализация', desc: '+1 к лимиту вида (ранг = ур. существа, мин. ур. героя = 10 × (ранг − 1))' },
 ];
 
@@ -993,7 +993,7 @@ export const MAGIC_PASSIVE_CATALOG = {
     name: 'Разрывная магия II',
     desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 1 гекс (5% от силы атаки за уровень).',
     tierRank: 2,
-    requiredLevel: 10,
+    requiredLevel: 20,
     blastRadius: 1,
     pctPerLevel: 0.05,
     passive: true,
@@ -1004,7 +1004,7 @@ export const MAGIC_PASSIVE_CATALOG = {
     name: 'Разрывная магия III',
     desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 2 гекса (5% от силы атаки за уровень).',
     tierRank: 3,
-    requiredLevel: 20,
+    requiredLevel: 40,
     blastRadius: 2,
     pctPerLevel: 0.05,
     passive: true,
@@ -1015,7 +1015,7 @@ export const MAGIC_PASSIVE_CATALOG = {
     name: 'Разрывная магия IV',
     desc: 'Пассивная (только с посохом или жезлом). Добавляет к дальней магической атаке взрыв в радиусе 3 гекса (5% от силы атаки за уровень).',
     tierRank: 4,
-    requiredLevel: 30,
+    requiredLevel: 60,
     blastRadius: 3,
     pctPerLevel: 0.05,
     passive: true,
@@ -1484,7 +1484,7 @@ export function investPerkPoint(hero, branchId) {
       ok: false,
       reason:
         req.reason ||
-        `Требуется уровень героя ≥ ${req.requiredLevel}${req.tierRank ? ` (ранг ${req.tierRank}, 10×(${req.tierRank}−1))` : ''}.`,
+        `Требуется уровень героя ≥ ${req.requiredLevel}${req.tierRank ? ` (ранг ${req.tierRank})` : ''}.`,
     };
   }
 

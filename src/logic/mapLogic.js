@@ -837,9 +837,10 @@ export function getAggroEnemyAt(expedition, x, y) {
  * запретом диагонального протискивания, входом в замки/шахты строго с юга
  * и запретом прокладывать маршрут сквозь зоны агра бродячих существ.
  */
-export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
+export function findMapPath(expedition, targetX, targetY, fromSquad = null, options = null) {
   const sq = fromSquad || getActiveSquad(expedition);
   if (!sq || !expedition) return null;
+  const ignoreAggro = Boolean(options?.ignoreAggro);
   const cols = expedition.cols;
   const rows = expedition.rows;
   if (targetX < 0 || targetY < 0 || targetX >= cols || targetY >= rows) return null;
@@ -887,11 +888,13 @@ export function findMapPath(expedition, targetX, targetY, fromSquad = null) {
     // Не проходим сквозь живых врагов, их зоны агра (HoMM3), замки и шахты (кроме конечной цели)
     if (cur.idx !== startIdx) {
       const curObj = expedition.tiles[cur.y][cur.x].object;
+      const blockedByEnemy =
+        !ignoreAggro &&
+        ((curObj && curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared) ||
+          Boolean(getAggroEnemyAt(expedition, cur.x, cur.y)));
       const isBlockedByEncounter =
-        (curObj &&
-          ((curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared) ||
-            isSouthOnlyEntranceObject(curObj))) ||
-        Boolean(getAggroEnemyAt(expedition, cur.x, cur.y));
+        blockedByEnemy ||
+        Boolean(curObj && (isSouthOnlyEntranceObject(curObj) || (ignoreAggro && curObj.type === OBJECT_TYPES.ENEMY && !curObj.cleared && curObj.isRivalHeroSquad)));
       if (isBlockedByEncounter) continue;
     }
 

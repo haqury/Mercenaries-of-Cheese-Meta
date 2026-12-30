@@ -2,17 +2,105 @@ import { BASE_HERO_STATS, BUFF_XP_TRANSFER_RATIO, CREATURE_TYPES, ELEMENT_IDS, I
 import { SPELL_CATALOG, countSpentPerks, getCreatureSpecBonusPct } from '../perks.js';
 import { getHeroVisualStatBonus, getHeroWeaponDamageProfile, hasDualWieldAttack, isMountItem } from '../state.js';
 
-export function xpToNextLevel(level) {
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
+function stepXpRequirement(prevXp, level) {
+  if (level <= 30) return (prevXp * 11n + 5n) / 10n;
+  if (level <= 50) return (prevXp * 13n + 5n) / 10n;
+  if (level <= 80) return (prevXp * 3n + 1n) / 2n;
+  return prevXp * 2n;
+}
+
+/**
+ * Точный перевод значения опыта (number, bigint или десятичная строка) в неотрицательный BigInt.
+ */
+export function toXpBigInt(value) {
+  if (typeof value === 'bigint') return value > 0n ? value : 0n;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) return BigInt(trimmed);
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0n;
+  if (num <= Number.MAX_SAFE_INTEGER) return BigInt(Math.round(num));
+  // Fallback для очень больших float-значений без потери порядка
+  const [mantissa, expPart] = num.toExponential().split('e');
+  const exp = Number(expPart || 0);
+  const digits = mantissa.replace('.', '');
+  const fracLen = mantissa.includes('.') ? mantissa.split('.')[1].length : 0;
+  const zeros = exp - fracLen;
+  if (zeros >= 0) return BigInt(digits + '0'.repeat(zeros));
+  return BigInt(digits.slice(0, Math.max(0, digits.length + zeros)) || '0');
+}
+
+/**
+ * JSON-совместимое хранение BigInt опыта: безопасное число до MAX_SAFE_INTEGER,
+ * выше — точная десятичная строка без потери единиц.
+ */
+export function serializeXp(value) {
+  const big = toXpBigInt(value);
+  return big <= MAX_SAFE_BIG ? Number(big) : big.toString();
+}
+
+/**
+ * Бесконечная кривая требуемого опыта на следующий уровень (точный BigInt без потолка).
+ */
+export function xpToNextLevelBigInt(level) {
   const lv = Math.max(1, Math.floor(Number(level) || 1));
-  let xp = 90;
+  let xp = 90n;
   for (let i = 2; i <= lv; i++) {
-    const mult = i <= 30 ? 1.2 : i <= 50 ? 1.5 : i <= 80 ? 2 : 3;
-    xp = Math.round(xp * mult);
-    if (!Number.isFinite(xp) || xp >= Number.MAX_SAFE_INTEGER) {
-      return Number.MAX_SAFE_INTEGER;
-    }
+    xp = stepXpRequirement(xp, i);
   }
   return xp;
+}
+
+/**
+ * Совместимая числовая обёртка для мест, где ожидается Number (например, награда сундука за 1 ур.).
+ */
+export function xpToNextLevel(level) {
+  const big = xpToNextLevelBigInt(level);
+  return big <= MAX_SAFE_BIG ? Number(big) : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * Точный процент заполнения шкалы опыта (0..100) для сколь угодно больших BigInt.
+ */
+export function calcXpPercent(currentXp, requiredXp) {
+  const cur = toXpBigInt(currentXp);
+  const need = toXpBigInt(requiredXp);
+  if (need <= 0n) return 100;
+  if (cur >= need) return 100;
+  const bp = Number((cur * 10000n) / need);
+  return Math.max(0, Math.min(100, bp / 100));
+}
+
+/**
+ * Компактное отображение сколь угодно большого значения опыта (1 431, 15.68M, 52.14B, 1.37e16).
+ */
+export function formatXp(value) {
+  const big = toXpBigInt(value);
+  if (big < 1000000n) {
+    return big.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+  const s = big.toString();
+  const len = s.length;
+  if (len <= 15) {
+    const units = [
+      { exp: 12, suffix: 'T' },
+      { exp: 9, suffix: 'B' },
+      { exp: 6, suffix: 'M' },
+    ];
+    for (const u of units) {
+      if (len > u.exp) {
+        const intPart = s.slice(0, len - u.exp);
+        const fracPart = s.slice(len - u.exp, len - u.exp + 2).replace(/0+$/, '');
+        return fracPart ? `${intPart}.${fracPart}${u.suffix}` : `${intPart}${u.suffix}`;
+      }
+    }
+  }
+  const exp = len - 1;
+  const frac = s.slice(1, 3).replace(/0+$/, '');
+  return frac ? `${s[0]}.${frac}e${exp}` : `${s[0]}e${exp}`;
 }
 
 export function getHeroBaseStats() {
@@ -686,19 +774,28 @@ export function xpFromBuffShare(allyDamageXp) {
 }
 
 /**
- * Применяет полученный опыт герою без ограничения уровня; за каждый уровень +4 единых очка развития (на статы или навыки).
+ * Применяет полученный опыт герою без ограничения уровня и без потери точности (BigInt);
+ * за каждый уровень +2 единых очка развития (на статы или навыки).
  */
 export function applyHeroXp(hero, amount) {
-  const gained = Math.max(0, Math.round(amount));
+  const gained = toXpBigInt(amount);
+  let curXp = toXpBigInt(hero.xp);
   let levelsGained = 0;
-  hero.xp = (hero.xp || 0) + gained;
+  curXp += gained;
 
-  while (hero.xp >= xpToNextLevel(hero.level)) {
-    hero.xp -= xpToNextLevel(hero.level);
+  let need = xpToNextLevelBigInt(hero.level);
+  while (curXp >= need) {
+    curXp -= need;
     hero.level += 1;
-    hero.perkPoints = (hero.perkPoints || 0) + 4;
+    hero.perkPoints = (hero.perkPoints || 0) + 2;
     levelsGained += 1;
+    need = stepXpRequirement(need, hero.level);
   }
 
-  return { gained, levelsGained, newLevel: hero.level };
+  hero.xp = serializeXp(curXp);
+  return {
+    gained: serializeXp(gained),
+    levelsGained,
+    newLevel: hero.level,
+  };
 }

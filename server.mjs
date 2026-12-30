@@ -22,6 +22,14 @@ const loginAttempts = new Map();
 const LOGIN_MAX_ATTEMPTS = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
+// In-memory WebRTC signaling relay (for peer-to-peer rooms up to 12 participants)
+const MAX_SIGNAL_BODY_BYTES = 65536;
+const MAX_RTC_ROOMS = 200;
+const MAX_RTC_QUEUE = 120;
+const RTC_PEER_TTL_MS = 75 * 1000;
+const RTC_ROOM_TTL_MS = 30 * 60 * 1000;
+const rtcRooms = new Map(); // roomId -> { id, mode, maxTotal, totalOccupied, status, hostPeerId, createdAt, updatedAt, peers: Map<peerId, { id, name, lastSeen, queue: [] }> }
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -393,6 +401,296 @@ function handleLogout(req, res) {
   res.end();
 }
 
+function generateRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return code;
+}
+
+function readJsonBodyWithLimit(req, limitBytes = MAX_SIGNAL_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limitBytes) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(obj));
+}
+
+function pruneRtcRooms() {
+  const now = Date.now();
+  for (const [roomId, room] of rtcRooms.entries()) {
+    for (const [peerId, peer] of room.peers.entries()) {
+      if (now - peer.lastSeen > RTC_PEER_TTL_MS) {
+        room.peers.delete(peerId);
+        if (peerId === room.hostPeerId) {
+          for (const other of room.peers.values()) {
+            other.queue.push({ type: 'room-closed', fromPeerId: peerId, ts: now });
+          }
+          rtcRooms.delete(roomId);
+          break;
+        } else {
+          const host = room.peers.get(room.hostPeerId);
+          if (host && host.queue.length < MAX_RTC_QUEUE) {
+            host.queue.push({ type: 'peer-left', fromPeerId: peerId, ts: now });
+          }
+        }
+      }
+    }
+    if (rtcRooms.has(roomId) && (room.peers.size === 0 || now - room.updatedAt > RTC_ROOM_TTL_MS)) {
+      rtcRooms.delete(roomId);
+    }
+  }
+}
+
+function normalizeRoomCode(raw) {
+  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}
+
+function handleRtcSignal(cleanPath, req, res) {
+  if (AUTH_ENABLED && !isAuthenticated(req)) {
+    sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+    return true;
+  }
+  if (!isSameOriginPost(req)) {
+    sendJson(res, 403, { ok: false, error: 'Forbidden' });
+    return true;
+  }
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return true;
+  }
+
+  pruneRtcRooms();
+
+  readJsonBodyWithLimit(req, MAX_SIGNAL_BODY_BYTES)
+    .then((body) => {
+      const now = Date.now();
+
+      if (cleanPath === '/api/rtc-signal/create') {
+        if (rtcRooms.size >= MAX_RTC_ROOMS) {
+          sendJson(res, 429, { ok: false, error: 'Слишком много активных комнат.' });
+          return;
+        }
+        const mode = body.mode === 'tournament' ? 'tournament' : 'expedition';
+        const maxTotal = Math.max(2, Math.min(12, Math.floor(Number(body.maxTotal || 12))));
+        const hostName = String(body.name || 'Хост').slice(0, 32).trim() || 'Хост';
+        const mapSizeId = String(body.mapSizeId || 'M').slice(0, 8).toUpperCase();
+        let roomId = generateRoomCode();
+        let guard = 0;
+        while (rtcRooms.has(roomId) && guard < 20) {
+          roomId = generateRoomCode();
+          guard += 1;
+        }
+        const peerId = `p_${crypto.randomBytes(6).toString('hex')}`;
+        const peers = new Map();
+        peers.set(peerId, { id: peerId, name: hostName, lastSeen: now, queue: [] });
+        rtcRooms.set(roomId, {
+          id: roomId,
+          mode,
+          hostName,
+          mapSizeId,
+          maxTotal,
+          totalOccupied: 1,
+          status: 'lobby',
+          hostPeerId: peerId,
+          createdAt: now,
+          updatedAt: now,
+          peers,
+        });
+        sendJson(res, 200, { ok: true, roomId, peerId, hostPeerId: peerId, role: 'host', mode, maxTotal });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/join') {
+        const roomId = normalizeRoomCode(body.roomId);
+        const room = rtcRooms.get(roomId);
+        if (!room) {
+          sendJson(res, 404, { ok: false, error: 'Комната не найдена или закрыта.' });
+          return;
+        }
+        if (room.status !== 'lobby') {
+          sendJson(res, 409, { ok: false, error: 'Матч в этой комнате уже начался.' });
+          return;
+        }
+        const occupied = Math.max(room.peers.size, Number(room.totalOccupied || 1));
+        if (occupied >= room.maxTotal || room.peers.size >= 12) {
+          sendJson(res, 409, { ok: false, error: `Комната заполнена (${occupied}/${room.maxTotal}).` });
+          return;
+        }
+        const guestName = String(body.name || 'Игрок').slice(0, 32).trim() || 'Игрок';
+        const peerId = `p_${crypto.randomBytes(6).toString('hex')}`;
+        room.peers.set(peerId, { id: peerId, name: guestName, lastSeen: now, queue: [] });
+        room.updatedAt = now;
+        const host = room.peers.get(room.hostPeerId);
+        if (host && host.queue.length < MAX_RTC_QUEUE) {
+          host.queue.push({
+            type: 'peer-joined',
+            fromPeerId: peerId,
+            payload: { name: guestName },
+            ts: now,
+          });
+        }
+        sendJson(res, 200, {
+          ok: true,
+          roomId,
+          peerId,
+          hostPeerId: room.hostPeerId,
+          role: 'guest',
+          mode: room.mode,
+          maxTotal: room.maxTotal,
+        });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/send') {
+        const roomId = normalizeRoomCode(body.roomId);
+        const fromPeerId = String(body.fromPeerId || '');
+        const toPeerId = String(body.toPeerId || '');
+        const msgType = String(body.type || '').slice(0, 24);
+        const room = rtcRooms.get(roomId);
+        if (!room || !room.peers.has(fromPeerId)) {
+          sendJson(res, 404, { ok: false, error: 'Комната или участник не найдены.' });
+          return;
+        }
+        const fromPeer = room.peers.get(fromPeerId);
+        fromPeer.lastSeen = now;
+        room.updatedAt = now;
+        const target = room.peers.get(toPeerId);
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: 'Получатель отключился.' });
+          return;
+        }
+        if (target.queue.length >= MAX_RTC_QUEUE) {
+          target.queue.shift();
+        }
+        target.queue.push({
+          type: msgType,
+          fromPeerId,
+          payload: body.payload ?? null,
+          ts: now,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/poll') {
+        const roomId = normalizeRoomCode(body.roomId);
+        const peerId = String(body.peerId || '');
+        const room = rtcRooms.get(roomId);
+        if (!room || !room.peers.has(peerId)) {
+          sendJson(res, 404, { ok: false, closed: true, messages: [] });
+          return;
+        }
+        const peer = room.peers.get(peerId);
+        peer.lastSeen = now;
+        const messages = peer.queue.splice(0, peer.queue.length);
+        sendJson(res, 200, { ok: true, messages, peerCount: room.peers.size, status: room.status });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/update') {
+        const roomId = normalizeRoomCode(body.roomId);
+        const peerId = String(body.peerId || '');
+        const room = rtcRooms.get(roomId);
+        if (!room || room.hostPeerId !== peerId) {
+          sendJson(res, 403, { ok: false, error: 'Только хост может менять параметры комнаты.' });
+          return;
+        }
+        room.updatedAt = now;
+        if (typeof body.totalOccupied === 'number' && Number.isFinite(body.totalOccupied)) {
+          room.totalOccupied = Math.max(room.peers.size, Math.min(room.maxTotal, Math.floor(body.totalOccupied)));
+        }
+        if (body.status === 'lobby' || body.status === 'started') {
+          room.status = body.status;
+        }
+        if (typeof body.mapSizeId === 'string' && body.mapSizeId.trim()) {
+          room.mapSizeId = body.mapSizeId.trim().slice(0, 8).toUpperCase();
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/list') {
+        const rooms = Array.from(rtcRooms.values())
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          .slice(0, 50)
+          .map((room) => ({
+            roomId: room.id,
+            mode: room.mode,
+            hostName: room.hostName || 'Хост',
+            mapSizeId: room.mapSizeId || 'M',
+            peerCount: room.peers.size,
+            totalOccupied: Math.max(room.peers.size, Number(room.totalOccupied || 1)),
+            maxTotal: room.maxTotal,
+            status: room.status,
+            createdAt: room.createdAt,
+          }));
+        sendJson(res, 200, { ok: true, rooms });
+        return;
+      }
+
+      if (cleanPath === '/api/rtc-signal/leave') {
+        const roomId = normalizeRoomCode(body.roomId);
+        const peerId = String(body.peerId || '');
+        const room = rtcRooms.get(roomId);
+        if (room && room.peers.has(peerId)) {
+          room.peers.delete(peerId);
+          if (peerId === room.hostPeerId) {
+            for (const other of room.peers.values()) {
+              other.queue.push({ type: 'room-closed', fromPeerId: peerId, ts: now });
+            }
+            rtcRooms.delete(roomId);
+          } else {
+            const host = room.peers.get(room.hostPeerId);
+            if (host && host.queue.length < MAX_RTC_QUEUE) {
+              host.queue.push({ type: 'peer-left', fromPeerId: peerId, ts: now });
+            }
+            room.updatedAt = now;
+          }
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'Unknown signaling endpoint' });
+    })
+    .catch((err) => {
+      if (err?.message === 'PAYLOAD_TOO_LARGE') {
+        sendJson(res, 413, { ok: false, error: 'Слишком большой пакет сигналинга.' });
+      } else {
+        sendJson(res, 400, { ok: false, error: 'Некорректный JSON.' });
+      }
+    });
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const rawUrl = req.url || '/';
@@ -401,6 +699,11 @@ const server = http.createServer(async (req, res) => {
     if (cleanPath === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (cleanPath.startsWith('/api/rtc-signal/')) {
+      handleRtcSignal(cleanPath, req, res);
       return;
     }
 

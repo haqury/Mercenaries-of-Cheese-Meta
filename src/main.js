@@ -1,4 +1,5 @@
 import {
+  ALL_CREATURE_SPEC_IDS,
   CASTLE_FACTIONS,
   DEFAULT_CASTLE_FACTION,
   DEFAULT_EXPEDITION_DIFFICULTY,
@@ -37,7 +38,7 @@ import {
   setAllUnitAuras,
   toggleUnitAura,
 } from './logic/battle.js';
-import { applyHeroXp, calcSquadPower, xpToNextLevel } from './logic/formulas.js';
+import { applyHeroXp, calcSquadPower, toXpBigInt, xpToNextLevelBigInt } from './logic/formulas.js';
 import { createCustomHero, createHeroOfRole, getMissingHireRoles } from './logic/heroes.js';
 import { generateShopStock } from './logic/items.js';
 import { triggerBuildingRevealFlash } from './castleScene.js';
@@ -90,8 +91,9 @@ import {
   upgradeMageGuild,
   upgradeTownHall,
 } from './logic/mapLogic.js';
-import { generatePvpRivals, matchRivals } from './logic/pvp.js';
-import { markRivalDefeated, runAllRivalTurns } from './logic/rivalAi.js';
+import { generatePvpRivals, generateRaidRival, matchRivals } from './logic/pvp.js';
+import { checkRivalEliminationOnCastleLoss, markRivalDefeated, runAllRivalTurns, syncRivalGoalStatus } from './logic/rivalAi.js';
+import { RtcRoomClient, listRtcRooms } from './logic/webrtc.js';
 import { sfx } from './logic/sound.js';
 import { clearSave, loadSave, persistSave } from './logic/storage.js';
 import { calcTavernCastlePostYield } from './perks.js';
@@ -144,6 +146,66 @@ import { getHirePrice, getSlotPrice, renderTavernView } from './ui/tavernView.js
 // Однократный предпрогрев оффскрин-спрайтов при старте приложения
 prebakeSprites();
 
+const MAP_OPTIONS_STORAGE_KEY = 'citadel_map_options_v1';
+
+function loadMapOptions() {
+  const defaults = { heroSpeed: 1, rivalSpeed: 1, followRival: true };
+  try {
+    const raw = window.localStorage.getItem(MAP_OPTIONS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      heroSpeed: [0.5, 1, 2, 4].includes(Number(parsed?.heroSpeed)) ? Number(parsed.heroSpeed) : 1,
+      rivalSpeed:
+        parsed?.rivalSpeed === 'instant'
+          ? 'instant'
+          : [0.5, 1, 2, 4].includes(Number(parsed?.rivalSpeed))
+            ? Number(parsed.rivalSpeed)
+            : 1,
+      followRival: typeof parsed?.followRival === 'boolean' ? parsed.followRival : true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function persistMapOptions(opts) {
+  try {
+    window.localStorage.setItem(MAP_OPTIONS_STORAGE_KEY, JSON.stringify(opts));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function buildExpeditionStatsSummary(exp, overrideGoalType = null) {
+  if (!exp) return null;
+  const turn = Math.max(1, Number(exp.turn || 1));
+  const week = Math.floor((turn - 1) / 7) + 1;
+  const day = ((turn - 1) % 7) + 1;
+  const g = exp.goal || {};
+  const goalType = overrideGoalType || g.type || 'extract';
+  const rivals = Array.isArray(exp.rivalFactions) ? exp.rivalFactions : [];
+  const rivalsTotal = rivals.length > 0 ? rivals.length : Number(g.total || 0);
+  const rivalsDefeated =
+    rivals.length > 0
+      ? rivals.filter((f) => f && (!f.alive || f.defeated)).length
+      : Number(g.defeated || 0);
+  return {
+    goalType,
+    week,
+    day,
+    battlesWon: Number(exp.battlesWon || 0),
+    castlesCaptured: Number(exp.castlesCaptured || 0),
+    minesCaptured: Number(exp.minesCaptured || 0),
+    chestsOpened: Number(exp.chestsOpened || 0),
+    rivalsDefeated,
+    rivalsTotal,
+    monstersDefeated: Number(g.defeated || 0),
+    monstersTotal: Number(g.total || 0),
+    monstersCreatures: Number(g.totalCreatures || g.total || 0),
+  };
+}
+
 const app = {
   screen: 'TAVERN', // 'TAVERN' | 'HERO' | 'MAP' | 'BATTLE' | 'SUMMARY'
   save: loadSave(),
@@ -174,7 +236,13 @@ const app = {
   tavernZoneModal: null, // 'table' | 'counter' | 'recruiter' | 'merchant' | 'board' | 'chest' | null
   tavernZoneHistory: [],
   hotseatDraft: null, // { kind: 'tournament' | 'raid', p1HeroIds: [], p2HeroIds: [] } | null
+  rtcPanel: null, // { mode: 'tournament' | 'expedition', playerName: '', joinCode: '' } | null
+  rtcSnap: null,
+  rtcRooms: [],
+  rtcRoomsLoading: false,
+  activeRtcMatch: null, // { matchId, opponentId, opponentName } | null
   innkeeperTab: 'heroes', // 'heroes' | 'units'
+  recruiterFilter: 'all', // 'all' | 'available'
   inspectedTavernServant: null,
   expandedPerkHeroId: null,
   mapPerkHeroId: null,
@@ -199,12 +267,16 @@ const app = {
   expedition: null,
   battle: null,
   battleOptions: { showGrid: true, showMoveOnHover: true, speed: 1 },
+  mapOptions: loadMapOptions(),
   spellbookOpen: false,
   auraPanelOpen: false,
   inspectedBattleUnitId: null,
   combatAnimator: createCombatAnimator(1),
   mapTravel: { active: false, renderX: 0, renderY: 0, hopLift: 0, facing: 1 },
   travelRafId: null,
+  rivalTravel: { active: false, byFactionId: {}, activeFactionId: null },
+  rivalTravelRafId: null,
+  _rivalFinishCb: null,
   summary: null,
   aiTimer: null,
   endTimer: null,
@@ -218,6 +290,262 @@ window.addEventListener('contextmenu', (e) => {
 });
 
 const rootEl = document.getElementById('app');
+
+function getLocalRtcProfile(customName = '') {
+  const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+  const servantStacks = resolveSelectedServantStacks(
+    activeHeroes,
+    app.save.creatureReserve || createEmptyCreatureReserve(),
+    app.save.activeServants
+  );
+  const power = calcSquadPower(activeHeroes).total;
+  const name = String(customName || activeHeroes[0]?.name || 'Полководец').trim().slice(0, 24) || 'Полководец';
+  return {
+    name,
+    heroCount: activeHeroes.length,
+    power,
+    heroes: clone(activeHeroes),
+    supportUnits: clone(servantStacks),
+    castleFaction: app.selectedCastleFaction || DEFAULT_CASTLE_FACTION,
+  };
+}
+
+function buildRtcTournamentBracket(players, aiSlots, round = 1, diffId = 3) {
+  const diffSpec = EXPEDITION_DIFFICULTIES[diffId] || null;
+  const avgPower = Math.max(
+    120,
+    Math.round(players.reduce((s, p) => s + Number(p.power || 120), 0) / Math.max(1, players.length))
+  );
+  const usedArch = [];
+  const entries = [
+    ...players.map((p) => ({
+      id: p.peerId,
+      name: p.name,
+      color: p.color,
+      isAi: false,
+      power: p.power || 0,
+      heroes: clone(p.heroes || []),
+      supportUnits: clone(p.supportUnits || []),
+    })),
+    ...aiSlots.map((a, idx) => {
+      const rv = generateRaidRival(a.power || avgPower, diffSpec, Date.now() + idx * 9173, usedArch);
+      if (rv?.archetype) usedArch.push(rv.archetype);
+      return {
+        id: a.id,
+        name: a.name || rv?.name || `ИИ #${idx + 1}`,
+        color: a.color,
+        isAi: true,
+        power: a.power || rv?.power || avgPower,
+        rival: rv,
+      };
+    }),
+  ];
+
+  // Shuffle entries for fair pairings
+  for (let i = entries.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [entries[i], entries[j]] = [entries[j], entries[i]];
+  }
+
+  const matches = [];
+  for (let i = 0; i < entries.length; i += 2) {
+    const a = entries[i];
+    const b = entries[i + 1] || null;
+    const isAiVsAi = Boolean(a?.isAi && b?.isAi);
+    const match = {
+      id: `tm_r${round}_${Math.floor(i / 2)}_${Date.now().toString(36)}`,
+      a,
+      b,
+      winnerId: null,
+      winnerName: null,
+    };
+    if (!b) {
+      match.winnerId = a.id;
+      match.winnerName = a.name;
+    } else if (isAiVsAi) {
+      const pick = (a.power || 1) >= (b.power || 1) ? a : b;
+      match.winnerId = pick.id;
+      match.winnerName = pick.name;
+    }
+    matches.push(match);
+  }
+
+  return { round, matches, championName: null };
+}
+
+function recordRtcTournamentResult(matchId, winnerId, winnerName) {
+  if (!rtcClient.isHost || !rtcClient.state?.tournament) return;
+  const t = clone(rtcClient.state.tournament);
+  const match = (t.matches || []).find((m) => m.id === matchId);
+  if (!match || match.winnerId) return;
+  match.winnerId = winnerId;
+  match.winnerName = winnerName;
+
+  const allDone = t.matches.every((m) => Boolean(m.winnerId));
+  if (allDone) {
+    const winners = t.matches.map((m) => (m.a?.id === m.winnerId ? m.a : m.b)).filter(Boolean);
+    if (winners.length <= 1) {
+      t.championName = winners[0]?.name || winnerName;
+    } else {
+      const nextMatches = [];
+      for (let i = 0; i < winners.length; i += 2) {
+        const a = winners[i];
+        const b = winners[i + 1] || null;
+        const nm = {
+          id: `tm_r${(t.round || 1) + 1}_${Math.floor(i / 2)}_${Date.now().toString(36)}`,
+          a,
+          b,
+          winnerId: null,
+          winnerName: null,
+        };
+        if (!b) {
+          nm.winnerId = a.id;
+          nm.winnerName = a.name;
+        } else if (a.isAi && b.isAi) {
+          const pick = (a.power || 1) >= (b.power || 1) ? a : b;
+          nm.winnerId = pick.id;
+          nm.winnerName = pick.name;
+        }
+        nextMatches.push(nm);
+      }
+      t.round = (t.round || 1) + 1;
+      t.matches = nextMatches;
+    }
+  }
+  rtcClient.updateTournamentState(t);
+}
+
+function launchRtcExpeditionLocal(payload) {
+  if (!payload) return;
+  const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+  if (!activeHeroes.length) {
+    showToast('Нужен хотя бы один активный герой для входа в WebRTC вылазку.');
+    return;
+  }
+  if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
+  clampActiveServants(app.save);
+  const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+  const sizeId = MAP_SIZES[payload.sizeId] ? payload.sizeId : DEFAULT_MAP_SIZE_ID;
+  const diffId = EXPEDITION_DIFFICULTIES[payload.difficulty] ? Number(payload.difficulty) : DEFAULT_EXPEDITION_DIFFICULTY;
+  const castleFaction = CASTLE_FACTIONS[payload.castleFaction] ? payload.castleFaction : DEFAULT_CASTLE_FACTION;
+  const myPeerId = rtcClient.peerId;
+
+  const remotePlayers = (payload.players || []).filter((p) => p.peerId !== myPeerId);
+  const rivals = [
+    ...remotePlayers.map((p) => ({
+      name: p.name,
+      color: p.color,
+      power: p.power || 200,
+      heroes: clone(p.heroes || []),
+      supportUnits: clone(p.supportUnits || []),
+      rewardMetaGold: Math.max(80, Math.round((p.power || 200) * 0.35)),
+      isHumanPeer: true,
+    })),
+    ...(payload.aiRivals || []).map((rv) => clone(rv)),
+  ].slice(0, 11);
+
+  app.tavernZoneModal = null;
+  app.tavernZoneHistory = [];
+  app.rtcPanel = null;
+  app.expedition = createExpedition(activeHeroes, servantStacks, sizeId, {
+    mode: 'raid',
+    goal: 'rival',
+    difficulty: diffId,
+    castleFaction,
+    rivals,
+  });
+  app.mapPerkHeroId = null;
+  app.garrisonPickHeroId = null;
+  app.squadModalSquadId = null;
+  app.castleModalId = null;
+  const sq = getActiveSquad(app.expedition);
+  app.mapTravel = {
+    active: false,
+    renderX: sq?.x ?? 0,
+    renderY: sq?.y ?? 0,
+    hopLift: 0,
+    facing: 1,
+  };
+  showToast(`WebRTC вылазка (${MAP_SIZES[sizeId].label}): участников ${rivals.length + 1} (игроков: ${remotePlayers.length + 1}, ИИ: ${(payload.aiRivals || []).length}).`);
+  app.screen = 'MAP';
+  render();
+}
+
+const rtcClient = new RtcRoomClient({
+  onState(snap) {
+    app.rtcSnap = snap;
+    if (app.screen === 'TAVERN' && app.tavernZoneModal === 'board' && app.rtcPanel) {
+      const activeEl = document.activeElement;
+      const focusId = activeEl && /^rtc-/.test(activeEl.id || '') ? activeEl.id : null;
+      const focusVal = focusId ? activeEl.value : null;
+      const focusStart = focusId && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+      render();
+      if (focusId) {
+        const nextEl = document.getElementById(focusId);
+        if (nextEl) {
+          if (focusVal !== null && nextEl.value !== focusVal) nextEl.value = focusVal;
+          nextEl.focus();
+          if (focusStart !== null && typeof nextEl.setSelectionRange === 'function') {
+            try { nextEl.setSelectionRange(focusStart, focusStart); } catch { /* ignore */ }
+          }
+        }
+      }
+    }
+  },
+  onEvent(type, payload) {
+    if (type === 'tournament:result' && rtcClient.isHost && payload?.matchId) {
+      recordRtcTournamentResult(payload.matchId, payload.winnerId, payload.winnerName);
+      return;
+    }
+    if (type === 'tournament:start') {
+      sfx.buff();
+      showToast('WebRTC турнир начался! Откройте свой матч на доске объявлений.');
+      if (app.screen === 'TAVERN') render();
+      return;
+    }
+    if (type === 'expedition:start') {
+      launchRtcExpeditionLocal(payload);
+    }
+  },
+  onError(msg) {
+    showToast(msg || 'Ошибка WebRTC соединения.');
+    app.rtcSnap = rtcClient.getSnapshot();
+    if (app.screen === 'TAVERN' && app.tavernZoneModal === 'board') render();
+  },
+});
+
+async function refreshRtcRooms({ silent = false } = {}) {
+  if (app.rtcRoomsLoading) return;
+  app.rtcRoomsLoading = true;
+  if (!silent && app.screen === 'TAVERN' && app.tavernZoneModal === 'board') {
+    render();
+  }
+  try {
+    const rooms = await listRtcRooms();
+    app.rtcRooms = rooms;
+  } catch (err) {
+    if (!silent) showToast(err?.message || 'Не удалось обновить список комнат.');
+  } finally {
+    app.rtcRoomsLoading = false;
+    if (app.screen === 'TAVERN' && app.tavernZoneModal === 'board') {
+      const activeEl = document.activeElement;
+      const focusId = activeEl && /^rtc-/.test(activeEl.id || '') ? activeEl.id : null;
+      const focusVal = focusId ? activeEl.value : null;
+      const focusStart = focusId && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+      render();
+      if (focusId) {
+        const nextEl = document.getElementById(focusId);
+        if (nextEl) {
+          if (focusVal !== null && nextEl.value !== focusVal) nextEl.value = focusVal;
+          nextEl.focus();
+          if (focusStart !== null && typeof nextEl.setSelectionRange === 'function') {
+            try { nextEl.setSelectionRange(focusStart, focusStart); } catch { /* ignore */ }
+          }
+        }
+      }
+    }
+  }
+}
 
 function saveProgress() {
   persistSave(app.save);
@@ -250,6 +578,12 @@ function clearTimers() {
     app.travelRafId = null;
   }
   app.mapTravel.active = false;
+  if (app.rivalTravelRafId) {
+    cancelAnimationFrame(app.rivalTravelRafId);
+    app.rivalTravelRafId = null;
+  }
+  app.rivalTravel = { active: false, byFactionId: {}, activeFactionId: null };
+  app._rivalFinishCb = null;
 }
 
 function playEventSound(kind) {
@@ -337,6 +671,7 @@ function finalizeBattleNow() {
       const p1Won = summary.winnerTeam === 'ally' ? attackerIsP1 : !attackerIsP1;
       summary.winnerTeam = p1Won ? 'ally' : 'enemy';
       summary.title = `${p1Won ? 'Победа Игрока 1' : 'Победа Игрока 2'} в вылазке!`;
+      summary.expeditionStats = buildExpeditionStatsSummary(app.expedition, 'hotseat_rival');
     }
   } else if (summary.victory) {
     sfx.victory();
@@ -351,27 +686,33 @@ function finalizeBattleNow() {
       if (app.expedition.goal?.type === 'extract') {
         app.expedition.goal.defeated = Math.min(app.expedition.goal.total || 1, app.expedition.battlesWon);
       }
+      let rivalElimResult = { eliminated: false, castlesLeft: 0 };
       if (summary.mapTilePos) {
         const obj = app.expedition.tiles[summary.mapTilePos.y][summary.mapTilePos.x].object;
         if (obj && !obj.cleared) {
           const rfId = obj.rivalFactionId || null;
           obj.cleared = true;
           if (rfId) {
-            markRivalDefeated(app.expedition, rfId, summary.mapTilePos);
-          }
-          if (app.expedition.goal?.type === 'rival') {
-            app.expedition.goal.defeated = (app.expedition.goal.defeated || 0) + 1;
+            rivalElimResult = markRivalDefeated(app.expedition, rfId, summary.mapTilePos);
           }
         }
       }
+      const gStatus = syncRivalGoalStatus(app.expedition);
       const g = app.expedition.goal;
-      const allCleared = !g || g.type !== 'rival' || g.defeated >= g.total;
+      const allCleared = !g || g.type !== 'rival' || gStatus.allEliminated;
       summary.expeditionComplete = allCleared;
       if (allCleared) {
+        app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
         summary.title = `Все соперники повержены: ${app.battle.title}`;
+        summary.expeditionStats = buildExpeditionStatsSummary(app.expedition, 'rival');
+      } else if (rivalElimResult.eliminated) {
+        summary.title = `Соперник повержен (${gStatus.defeated}/${gStatus.total}): ${app.battle.title}`;
+        app.expedition.log.unshift(`Соперник полностью повержен! Осталось: ${gStatus.total - gStatus.defeated}.`);
       } else {
-        summary.title = `Соперник повержен (${g.defeated}/${g.total}): ${app.battle.title}`;
-        app.expedition.log.unshift(`Соперник побеждён! Осталось: ${g.total - g.defeated}.`);
+        summary.title = `Отряд соперника разбит (осталось замков: ${rivalElimResult.castlesLeft}): ${app.battle.title}`;
+        app.expedition.log.unshift(
+          `Отряд соперника разбит, но у него осталось замков: ${rivalElimResult.castlesLeft} — он может воскресить героев!`
+        );
       }
       saveProgress();
     } else if (app.expedition) {
@@ -397,6 +738,7 @@ function finalizeBattleNow() {
               summary.expeditionComplete = true;
               summary.title = `Охота завершена! Отряд чудищ 7+ ур. повержен`;
               summary.goldReward += metaBonus;
+              summary.expeditionStats = buildExpeditionStatsSummary(app.expedition, 'monsters');
               saveProgress();
             } else {
               app.expedition.log.unshift(`Чудище «${obj.label}» повержено! Осталось: ${g.total - g.defeated}.`);
@@ -405,7 +747,8 @@ function finalizeBattleNow() {
             app.expedition.log.unshift(`Отряд «${obj.label}» побеждён (+${summary.goldReward} зол.).`);
           }
         } else if (obj && obj.type === OBJECT_TYPES.CASTLE) {
-          const wasRivalOwned = obj.owner && obj.owner !== 'p1';
+          const prevOwner = obj.owner;
+          const wasRivalOwned = prevOwner && prevOwner !== 'p1';
           obj.owner = 'p1';
           obj.captured = true;
           ensureCastleState(obj, app.expedition);
@@ -419,6 +762,17 @@ function finalizeBattleNow() {
           app.expedition.gems = (app.expedition.gems || 0) + 1;
           recalcCastleBonuses(app.expedition);
           app.expedition.log.unshift(`Захвачен замок «${obj.label}» (+${summary.goldReward} зол., +4 дер., +2 мет., +1 к редким ресурсам).`);
+          if (wasRivalOwned && app.expedition.goal?.type === 'rival') {
+            checkRivalEliminationOnCastleLoss(app.expedition, prevOwner);
+            const gStatus = syncRivalGoalStatus(app.expedition);
+            if (gStatus.allEliminated) {
+              app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
+              summary.expeditionComplete = true;
+              summary.title = `Все соперники и их замки повержены: ${obj.label}`;
+              summary.expeditionStats = buildExpeditionStatsSummary(app.expedition, 'rival');
+              saveProgress();
+            }
+          }
         }
       }
     }
@@ -434,6 +788,20 @@ function finalizeBattleNow() {
     if (failed) {
       summary.title = 'Вылазка провалена: не осталось героев и замков';
       sfx.defeat();
+    }
+  }
+
+  if (app.activeRtcMatch && rtcClient.isConnected) {
+    const m = app.activeRtcMatch;
+    app.activeRtcMatch = null;
+    const winnerId = summary.victory ? rtcClient.peerId : m.opponentId;
+    const myName =
+      rtcClient.state?.players?.find((p) => p.peerId === rtcClient.peerId)?.name || 'Игрок';
+    const winnerName = summary.victory ? myName : m.opponentName;
+    if (rtcClient.isHost) {
+      recordRtcTournamentResult(m.matchId, winnerId, winnerName);
+    } else {
+      rtcClient.broadcast('tournament:result', { matchId: m.matchId, winnerId, winnerName });
     }
   }
 
@@ -513,7 +881,11 @@ function renderTopBar() {
       <div class="topbar-meta tabular">
         <span class="soft">${screenName}</span>
         <span class="topbar-sep">·</span>
-        <span class="stat-inline">Золото <strong class="gold">${app.save.metaGold}</strong></span>
+        <span class="stat-inline">Золото <strong class="gold">${app.save.metaGold}</strong>${
+          app.screen === 'TAVERN'
+            ? ` <button type="button" class="btn-xs btn-emerald" data-top="add-gold" style="margin-left:4px;vertical-align:middle;" title="Добавить +100 000 золота">+100000</button>`
+            : ''
+        }</span>
         <span class="topbar-sep">·</span>
         <span class="stat-inline">Рейтинг <strong class="soft">${power}</strong></span>
         ${
@@ -587,6 +959,13 @@ function render() {
   rootEl.innerHTML = `${renderTopBar()}<main id="view-root" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;"></main>`;
   const viewRoot = document.getElementById('view-root');
 
+  rootEl.querySelector('[data-top="add-gold"]')?.addEventListener('click', () => {
+    app.save.metaGold = (app.save.metaGold || 0) + 100000;
+    sfx.coin();
+    saveProgress();
+    render();
+    showToast('+100 000 золота.');
+  });
   rootEl.querySelector('[data-top="mute"]').addEventListener('click', () => {
     sfx.toggleMute();
     render();
@@ -755,6 +1134,8 @@ function resolveTileArrival(exp, step) {
   if (obj.type === OBJECT_TYPES.CASTLE && !obj.captured) {
     const hasGuard = Boolean(obj.enemy && Array.isArray(obj.enemy.units) && obj.enemy.units.length > 0);
     if (!hasGuard) {
+      const prevOwner = obj.owner;
+      const wasRivalOwned = prevOwner && prevOwner !== 'p1';
       obj.owner = 'p1';
       obj.captured = true;
       ensureCastleState(obj, exp);
@@ -762,6 +1143,41 @@ function resolveTileArrival(exp, step) {
       recalcCastleBonuses(exp);
       exp.log.unshift(`Замок «${obj.label}» перешёл под ваш контроль (без охраны).`);
       sfx.buff();
+      if (wasRivalOwned && exp.goal?.type === 'rival') {
+        checkRivalEliminationOnCastleLoss(exp, prevOwner);
+        const gStatus = syncRivalGoalStatus(exp);
+        if (gStatus.allEliminated) {
+          syncExpeditionHeroesToSave(exp);
+          syncExpeditionCreaturesToReserve(app.save, exp);
+          saveSquadPositionsFromExpedition(exp);
+          if (app.lootModal && Array.isArray(app.lootModal.items) && app.lootModal.items.length > 0) {
+            if (!Array.isArray(app.save.inventory)) app.save.inventory = [];
+            app.save.inventory.push(...app.lootModal.items.map((it) => clone(it)));
+          }
+          app.save.expeditionsWon = (app.save.expeditionsWon || 0) + 1;
+          saveProgress();
+          sfx.victory();
+          app.summary = {
+            type: 'battle',
+            mode: 'map_castle',
+            victory: true,
+            expeditionComplete: true,
+            stayOnMap: false,
+            title: `Все соперники и их замки повержены: ${obj.label}`,
+            rounds: exp.turn,
+            goldReward: 0,
+            expeditionStats: buildExpeditionStatsSummary(exp, 'rival'),
+            rows: [],
+            droppedItems: [],
+          };
+          app.expedition = null;
+          app.lootModal = null;
+          app.castleModalId = null;
+          app.squadModalSquadId = null;
+          app.screen = 'SUMMARY';
+          return 'battle';
+        }
+      }
       showToast(`Замок «${obj.label}» теперь ваш!`);
       return true;
     }
@@ -861,7 +1277,7 @@ function resolveTileArrival(exp, step) {
     return true;
   }
 
-  if (obj.type === OBJECT_TYPES.PORTAL) {
+  if (obj.type === OBJECT_TYPES.PORTAL && (!exp.goal?.type || exp.goal.type === 'extract')) {
     showToast('Вы у портала выхода — нажмите «Выйти через портал» справа.');
     return true;
   }
@@ -876,7 +1292,8 @@ function animateMapTravel(exp, steps, remainingSteps = [], afterArrival = null) 
   let fromX = squad.x;
   let fromY = squad.y;
   let stepStart = performance.now();
-  const stepDur = 115;
+  const heroSpeed = Math.max(0.25, Number(app.mapOptions?.heroSpeed || 1));
+  const stepDur = Math.max(18, Math.round(115 / heroSpeed));
 
   app.mapTravel.active = true;
   app.mapTravel.renderX = fromX;
@@ -968,6 +1385,160 @@ function animateMapTravel(exp, steps, remainingSteps = [], afterArrival = null) 
   };
 
   app.travelRafId = requestAnimationFrame(tick);
+}
+
+function finishRivalAnimation() {
+  if (app.rivalTravelRafId) {
+    cancelAnimationFrame(app.rivalTravelRafId);
+    app.rivalTravelRafId = null;
+  }
+  const cb = app._rivalFinishCb;
+  app._rivalFinishCb = null;
+  app.rivalTravel = { active: false, byFactionId: {}, activeFactionId: null };
+  if (typeof cb === 'function') cb();
+  else render();
+}
+
+function animateRivalMoves(exp, rivalMoves, onComplete) {
+  const moves = (rivalMoves || []).filter((m) => m && Array.isArray(m.steps) && m.steps.length > 1);
+  if (!moves.length || app.mapOptions?.rivalSpeed === 'instant') {
+    if (typeof onComplete === 'function') onComplete();
+    return;
+  }
+
+  if (app.rivalTravelRafId) {
+    cancelAnimationFrame(app.rivalTravelRafId);
+    app.rivalTravelRafId = null;
+  }
+
+  const byFactionId = {};
+  for (const m of moves) {
+    const start = m.steps[0];
+    const next = m.steps[1] || start;
+    byFactionId[m.factionId] = {
+      factionId: m.factionId,
+      name: m.name,
+      color: m.color,
+      steps: m.steps,
+      renderX: start.x,
+      renderY: start.y,
+      hopLift: 0,
+      facing: next.x < start.x ? -1 : 1,
+    };
+  }
+
+  app.rivalTravel = {
+    active: true,
+    byFactionId,
+    activeFactionId: moves[0].factionId,
+  };
+  app._rivalFinishCb = onComplete;
+  render();
+
+  let moveIdx = 0;
+  let stepIdx = 0;
+  let stepStart = performance.now();
+
+  const tick = (now) => {
+    if (!app.rivalTravel?.active || app.screen !== 'MAP' || !app.expedition) {
+      finishRivalAnimation();
+      return;
+    }
+
+    const curSpeed = app.mapOptions?.rivalSpeed;
+    if (curSpeed === 'instant') {
+      finishRivalAnimation();
+      return;
+    }
+    const stepDur = Math.max(24, Math.round(145 / Math.max(0.25, Number(curSpeed || 1))));
+
+    const m = moves[moveIdx];
+    const rt = app.rivalTravel.byFactionId[m.factionId];
+    const from = m.steps[stepIdx];
+    const to = m.steps[stepIdx + 1];
+    app.rivalTravel.activeFactionId = m.factionId;
+
+    if (from && to && rt) {
+      const dx = to.x - from.x;
+      if (dx !== 0) rt.facing = dx > 0 ? 1 : -1;
+
+      const p = Math.min(1, (now - stepStart) / stepDur);
+      const ease = 1 - Math.pow(1 - p, 2);
+      const rx = from.x + (to.x - from.x) * ease;
+      const ry = from.y + (to.y - from.y) * ease;
+      rt.renderX = rx;
+      rt.renderY = ry;
+      rt.hopLift = -Math.sin(p * Math.PI) * 5;
+
+      if (app.mapOptions?.followRival !== false && exp.camera) {
+        exp.camera.x += (rx - exp.camera.x) * 0.22;
+        exp.camera.y += (ry - exp.camera.y) * 0.22;
+      }
+
+      if (p >= 1) {
+        rt.renderX = to.x;
+        rt.renderY = to.y;
+        rt.hopLift = 0;
+        stepIdx += 1;
+        stepStart = now;
+        if (stepIdx >= m.steps.length - 1) {
+          moveIdx += 1;
+          stepIdx = 0;
+          if (moveIdx >= moves.length) {
+            finishRivalAnimation();
+            return;
+          }
+          app.rivalTravel.activeFactionId = moves[moveIdx].factionId;
+        }
+      }
+    } else {
+      moveIdx += 1;
+      stepIdx = 0;
+      stepStart = now;
+      if (moveIdx >= moves.length) {
+        finishRivalAnimation();
+        return;
+      }
+    }
+
+    app.rivalTravelRafId = requestAnimationFrame(tick);
+  };
+
+  app.rivalTravelRafId = requestAnimationFrame(tick);
+}
+
+function syncExpeditionHeroesToSave(exp) {
+  if (!exp || exp.hotseat || !app.save) return [];
+  const allHeroes = getAllExpeditionHeroes(exp);
+  const seen = new Set(allHeroes.map((h) => h.id));
+  for (const fe of exp.fallenHeroes || []) {
+    if (fe?.hero && !seen.has(fe.hero.id)) {
+      allHeroes.push(fe.hero);
+      seen.add(fe.hero.id);
+    }
+  }
+  for (const expHero of allHeroes) {
+    const realHero = app.save.heroes.find((h) => h.id === expHero.id);
+    if (!realHero) continue;
+    realHero.level = expHero.level;
+    realHero.xp = expHero.xp;
+    realHero.perkPoints = expHero.perkPoints;
+    delete realHero.statPoints;
+    realHero.bonusStats = clone(expHero.bonusStats || {});
+    realHero.perks = clone(expHero.perks);
+    realHero.mainHand = clone(expHero.mainHand);
+    realHero.offHand = clone(expHero.offHand);
+    realHero.armor = clone(expHero.armor);
+    realHero.helmet = clone(expHero.helmet);
+    realHero.boots = clone(expHero.boots);
+    realHero.gloves = clone(expHero.gloves);
+    realHero.belt = clone(expHero.belt);
+    realHero.backpack = clone(expHero.backpack);
+    if (Array.isArray(expHero.quickSpells)) {
+      realHero.quickSpells = clone(expHero.quickSpells);
+    }
+  }
+  return allHeroes;
 }
 
 function saveSquadPositionsFromExpedition(exp) {
@@ -1117,6 +1688,75 @@ const actions = {
     render();
   },
 
+  setRecruiterFilter(filter) {
+    sfx.click();
+    app.recruiterFilter = filter === 'available' ? 'available' : 'all';
+    render();
+  },
+
+  setAllActiveServants(checked) {
+    if (!app.save.creatureReserve) app.save.creatureReserve = createEmptyCreatureReserve();
+    if (!app.save.activeServants) app.save.activeServants = {};
+    if (!checked) {
+      app.save.activeServants = {};
+      app.inspectedTavernServant = null;
+      clampActiveServants(app.save);
+      sfx.click();
+      saveProgress();
+      render();
+      return;
+    }
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    const specCapByType = getHeroSpecSlots(activeHeroes).byType;
+    const reserve = app.save.creatureReserve;
+    const maxStacks = Math.max(0, MAX_ACTIVE_SQUAD - activeHeroes.length);
+    const next = {};
+    let stacksUsed = 0;
+
+    // Сначала заполняем уже выбранные в отряд стеки до максимума
+    for (const [typeId, rawCur] of Object.entries(app.save.activeServants)) {
+      if (stacksUsed >= maxStacks) break;
+      if (Number(rawCur || 0) <= 0) continue;
+      const owned = Math.max(0, Math.floor(Number(reserve[typeId] || 0)));
+      const cap = Math.max(0, Math.floor(Number(specCapByType[typeId] || 0)));
+      const maxTake = Math.min(owned, cap);
+      if (maxTake > 0) {
+        next[typeId] = maxTake;
+        stacksUsed += 1;
+      }
+    }
+
+    // Затем добавляем остальные доступные существа (сначала высшие уровни), пока есть места в отряде
+    const candidates = ALL_CREATURE_SPEC_IDS
+      .filter((typeId) => !next[typeId])
+      .map((typeId) => {
+        const owned = Math.max(0, Math.floor(Number(reserve[typeId] || 0)));
+        const cap = Math.max(0, Math.floor(Number(specCapByType[typeId] || 0)));
+        const maxTake = Math.min(owned, cap);
+        const tpl = getCreatureTemplate(typeId);
+        return { typeId, maxTake, tier: tpl?.tier || 1 };
+      })
+      .filter((c) => c.maxTake > 0)
+      .sort((a, b) => b.tier - a.tier);
+
+    for (const c of candidates) {
+      if (stacksUsed >= maxStacks) break;
+      next[c.typeId] = c.maxTake;
+      stacksUsed += 1;
+    }
+
+    if (stacksUsed === 0) {
+      showToast('Нет доступных существ для переноса в текущий отряд.');
+      render();
+      return;
+    }
+    app.save.activeServants = next;
+    clampActiveServants(app.save);
+    sfx.click();
+    saveProgress();
+    render();
+  },
+
   inspectTavernServant(typeId) {
     sfx.click();
     app.inspectedTavernServant = typeId || null;
@@ -1201,7 +1841,10 @@ const actions = {
       } else {
         app.tavernZoneModal = null;
       }
-      if (app.tavernZoneModal !== 'board') app.hotseatDraft = null;
+      if (app.tavernZoneModal !== 'board') {
+        app.hotseatDraft = null;
+        app.rtcPanel = null;
+      }
       render();
       return;
     }
@@ -1210,7 +1853,12 @@ const actions = {
       app.tavernZoneHistory.push(app.tavernZoneModal);
     }
     app.tavernZoneModal = zoneId;
-    if (zoneId !== 'board') app.hotseatDraft = null;
+    if (zoneId !== 'board') {
+      app.hotseatDraft = null;
+      app.rtcPanel = null;
+    } else {
+      refreshRtcRooms({ silent: true });
+    }
     app.inspectedTavernServant = null;
     render();
   },
@@ -1280,13 +1928,15 @@ const actions = {
   instantLevelUp(heroId) {
     const hero = app.save.heroes.find((h) => h.id === heroId);
     if (!hero) return;
-    const needed = Math.max(1, xpToNextLevel(hero.level) - (hero.xp || 0));
+    const need = xpToNextLevelBigInt(hero.level);
+    const cur = toXpBigInt(hero.xp);
+    const needed = need > cur ? need - cur : 1n;
     const res = applyHeroXp(hero, needed);
     sfx.buff();
     saveProgress();
     render();
     if (res.levelsGained > 0) {
-      showToast(`${hero.name}: уровень повышен до ${res.newLevel} (+${res.levelsGained * 4} оч. развития).`);
+      showToast(`${hero.name}: уровень повышен до ${res.newLevel} (+${res.levelsGained * 2} оч. развития).`);
     }
   },
 
@@ -1425,17 +2075,35 @@ const actions = {
     render();
   },
 
-  buyCreatureToReserve(unitTypeId) {
-    const res = buyReserveCreature(app.save, unitTypeId);
+  buyCreatureToReserve(unitTypeId, mode = 1) {
+    let wantCount = 1;
+    if (mode === 'max') {
+      const tpl = getCreatureTemplate(unitTypeId);
+      if (!tpl) return;
+      const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+      const activeCap = getHeroSpecSlots(activeHeroes).byType[unitTypeId] || 0;
+      const owned = Math.max(0, Math.floor(Number(app.save.creatureReserve?.[unitTypeId] || 0)));
+      const neededForSquad = Math.max(0, activeCap - owned);
+      if (activeCap <= 0) {
+        showToast('Добавьте в отряд героя со специализацией на этот вид существ.');
+        return;
+      }
+      if (neededForSquad <= 0) {
+        showToast(`В резерве уже достаточно существ для отряда (${owned}/${activeCap}).`);
+        return;
+      }
+      wantCount = neededForSquad;
+    } else {
+      wantCount = Math.max(1, Math.floor(Number(mode || 1)));
+    }
+    const res = buyReserveCreature(app.save, unitTypeId, wantCount);
     if (!res.ok) {
       showToast(res.reason);
       return;
     }
     sfx.coin();
-    showToast(`Нанят в резерв: ${res.name} (-${res.price} зол.).`);
-    if (Array.isArray(app.tavernZoneHistory) && app.tavernZoneHistory.length > 0) {
-      app.tavernZoneModal = app.tavernZoneHistory.pop() || null;
-    }
+    const qtyLabel = res.count > 1 ? ` ×${res.count}` : '';
+    showToast(`Нанят в резерв: ${res.name}${qtyLabel} (-${res.price} зол.).`);
     saveProgress();
     render();
   },
@@ -1565,7 +2233,7 @@ const actions = {
       return;
     }
     const power = calcSquadPower(activeHeroes).total;
-    const count = Math.max(1, Math.min(4, Number(app.expeditionGoal?.rivalCount || 1)));
+    const count = Math.max(1, Math.min(12, Number(app.expeditionGoal?.rivalCount || 1)));
     const pool = matchRivals(app.save.pvpRivals, power, 65);
     const freshPool = generatePvpRivals(Math.floor(Math.random() * 10000));
     const combined = [...pool, ...freshPool];
@@ -1616,7 +2284,7 @@ const actions = {
   },
 
   setExpeditionRivalCount(n) {
-    const clamped = Math.max(1, Math.min(4, Math.floor(Number(n || 1))));
+    const clamped = Math.max(1, Math.min(12, Math.floor(Number(n || 1))));
     app.expeditionGoal = {
       ...(app.expeditionGoal || { type: 'rival', monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 } }),
       type: 'rival',
@@ -1750,6 +2418,250 @@ const actions = {
       },
       lootLevel: 1,
       goldReward: 0,
+    });
+    app.screen = 'BATTLE';
+    render();
+  },
+
+  // ---------- WebRTC мультиплеер (до 12 участников + ИИ) ----------
+  openRtcPanel(mode = 'expedition') {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    app.hotseatDraft = null;
+    app.rtcPanel = {
+      mode: mode === 'tournament' ? 'tournament' : 'expedition',
+      playerName: app.rtcPanel?.playerName || activeHeroes[0]?.name || 'Полководец',
+      joinCode: app.rtcPanel?.joinCode || '',
+    };
+    sfx.click();
+    refreshRtcRooms({ silent: true });
+    render();
+  },
+
+  refreshRtcRooms() {
+    sfx.click();
+    refreshRtcRooms({ silent: false });
+  },
+
+  closeRtcPanel() {
+    app.rtcPanel = null;
+    sfx.click();
+    render();
+  },
+
+  async createRtcLobby(playerName = '') {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного активного героя.');
+      return;
+    }
+    const mode = app.rtcPanel?.mode === 'tournament' ? 'tournament' : 'expedition';
+    const profile = getLocalRtcProfile(playerName);
+    if (app.rtcPanel) app.rtcPanel.playerName = profile.name;
+    try {
+      await rtcClient.createRoom({
+        mode,
+        localProfile: profile,
+        settings: {
+          mapSizeId: MAP_SIZES[app.selectedMapSizeId] ? app.selectedMapSizeId : DEFAULT_MAP_SIZE_ID,
+          difficulty: EXPEDITION_DIFFICULTIES[app.selectedDifficulty] ? Number(app.selectedDifficulty) : DEFAULT_EXPEDITION_DIFFICULTY,
+          castleFaction: CASTLE_FACTIONS[app.selectedCastleFaction] ? app.selectedCastleFaction : DEFAULT_CASTLE_FACTION,
+        },
+      });
+      sfx.buff();
+      showToast(`WebRTC комната ${rtcClient.roomId} создана!`);
+    } catch (err) {
+      showToast(err?.message || 'Не удалось создать WebRTC комнату.');
+    }
+    render();
+  },
+
+  async joinRtcLobby(code = '', playerName = '') {
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) {
+      showToast('Выберите хотя бы одного активного героя.');
+      return;
+    }
+    const profile = getLocalRtcProfile(playerName);
+    const cleanCode = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    if (app.rtcPanel) {
+      app.rtcPanel.playerName = profile.name;
+      app.rtcPanel.joinCode = cleanCode;
+    }
+    try {
+      await rtcClient.joinRoom({ roomId: cleanCode, localProfile: profile });
+      if (!app.rtcPanel) {
+        app.rtcPanel = { mode: rtcClient.mode || 'expedition', playerName: profile.name, joinCode: cleanCode };
+      }
+      sfx.click();
+      showToast(`Подключаемся к комнате ${cleanCode}...`);
+    } catch (err) {
+      showToast(err?.message || 'Не удалось войти в WebRTC комнату.');
+      refreshRtcRooms({ silent: true });
+    }
+    render();
+  },
+
+  copyRtcCode() {
+    if (!rtcClient.roomId) return;
+    sfx.click();
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(rtcClient.roomId).then(
+        () => showToast(`Код комнаты ${rtcClient.roomId} скопирован.`),
+        () => showToast(`Код комнаты: ${rtcClient.roomId}`)
+      );
+    } else {
+      showToast(`Код комнаты: ${rtcClient.roomId}`);
+    }
+  },
+
+  leaveRtcLobby() {
+    sfx.click();
+    rtcClient.leave({ notify: true });
+    app.rtcSnap = null;
+    app.activeRtcMatch = null;
+    showToast('Вы покинули WebRTC комнату.');
+    refreshRtcRooms({ silent: true });
+    render();
+  },
+
+  toggleRtcReady() {
+    sfx.click();
+    rtcClient.toggleReady();
+  },
+
+  addRtcAi() {
+    if (!rtcClient.isHost || !rtcClient.state) return;
+    const players = rtcClient.state.players || [];
+    const avgPower =
+      players.length > 0
+        ? Math.max(120, Math.round(players.reduce((s, p) => s + Number(p.power || 120), 0) / players.length))
+        : 200;
+    const diffId = Number(rtcClient.state.settings?.difficulty || app.selectedDifficulty || DEFAULT_EXPEDITION_DIFFICULTY);
+    const diffSpec = EXPEDITION_DIFFICULTIES[diffId] || null;
+    const seed = Math.floor(Math.random() * 1000000);
+    const rival = generateRaidRival(avgPower, diffSpec, seed, []);
+    const ok = rtcClient.addAiSlot({
+      name: rival?.name || `ИИ-полководец #${(rtcClient.state.aiSlots?.length || 0) + 1}`,
+      power: rival?.power || avgPower,
+      difficulty: diffId,
+      rival,
+    });
+    if (ok) sfx.click();
+    else showToast('Достигнут лимит 12 участников.');
+  },
+
+  removeRtcAi(aiId) {
+    sfx.click();
+    rtcClient.removeAiSlot(aiId);
+  },
+
+  kickRtcPeer(peerId) {
+    sfx.click();
+    rtcClient.kickPeer(peerId);
+  },
+
+  setRtcSetting(patch) {
+    if (!rtcClient.isHost) return;
+    sfx.click();
+    rtcClient.updateSettings(patch);
+  },
+
+  sendRtcChat(text) {
+    rtcClient.sendChat(text);
+  },
+
+  launchRtcSession() {
+    if (!rtcClient.isHost || !rtcClient.state) return;
+    const st = rtcClient.state;
+    const players = st.players || [];
+    const aiSlots = st.aiSlots || [];
+    if (players.length + aiSlots.length < 2) {
+      showToast('Нужно минимум 2 участника (игроки + ИИ).');
+      return;
+    }
+    sfx.buff();
+    if (st.mode === 'tournament') {
+      const bracket = buildRtcTournamentBracket(players, aiSlots, 1, st.settings?.difficulty || 3);
+      rtcClient.launchTournament(bracket);
+      return;
+    }
+    const settings = st.settings || {};
+    const sizeId = MAP_SIZES[settings.mapSizeId] ? settings.mapSizeId : DEFAULT_MAP_SIZE_ID;
+    const diffId = EXPEDITION_DIFFICULTIES[settings.difficulty] ? Number(settings.difficulty) : DEFAULT_EXPEDITION_DIFFICULTY;
+    const diffSpec = EXPEDITION_DIFFICULTIES[diffId] || null;
+    const avgPower = Math.max(120, Math.round(players.reduce((s, p) => s + Number(p.power || 120), 0) / Math.max(1, players.length)));
+    const usedArchetypes = [];
+    const aiRivals = aiSlots.map((slot, idx) => {
+      const rv = generateRaidRival(slot.power || avgPower, diffSpec, Date.now() + idx * 7919, usedArchetypes);
+      if (rv?.archetype) usedArchetypes.push(rv.archetype);
+      return {
+        ...rv,
+        name: slot.name || rv?.name || `ИИ #${idx + 1}`,
+        color: slot.color,
+        isAi: true,
+      };
+    });
+    const launchPayload = {
+      sizeId,
+      difficulty: diffId,
+      castleFaction: settings.castleFaction || DEFAULT_CASTLE_FACTION,
+      seed: Math.floor(Math.random() * 1000000),
+      players: players.map((p) => ({
+        peerId: p.peerId,
+        name: p.name,
+        color: p.color,
+        power: p.power,
+        heroes: clone(p.heroes || []),
+        supportUnits: clone(p.supportUnits || []),
+        castleFaction: p.castleFaction || 'human',
+      })),
+      aiRivals,
+    };
+    rtcClient.launchExpedition(launchPayload);
+  },
+
+  playRtcTournamentMatch(matchId) {
+    const st = rtcClient.state;
+    const match = st?.tournament?.matches?.find((m) => m.id === matchId);
+    if (!match || match.winnerId) return;
+    const myPeerId = rtcClient.peerId;
+    const isA = match.a?.id === myPeerId;
+    const isB = match.b?.id === myPeerId;
+    if (!isA && !isB) return;
+    const opponent = isA ? match.b : match.a;
+    if (!opponent) return;
+    const activeHeroes = app.save.heroes.filter((h) => app.save.activeHeroIds.includes(h.id));
+    if (!activeHeroes.length) return;
+    const servantStacks = resolveSelectedServantStacks(activeHeroes, app.save.creatureReserve, app.save.activeServants);
+
+    let rivalObj = opponent.rival ? clone(opponent.rival) : null;
+    if (!rivalObj) {
+      rivalObj = {
+        name: opponent.name,
+        heroes: clone(opponent.heroes || []),
+        supportUnits: clone(opponent.supportUnits || []),
+        power: opponent.power || 200,
+      };
+    }
+
+    app.activeRtcMatch = {
+      matchId: match.id,
+      opponentId: opponent.id,
+      opponentName: opponent.name,
+    };
+    app.tavernZoneModal = null;
+    app.tavernZoneHistory = [];
+    app.rtcPanel = null;
+    sfx.click();
+    app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+    app.battle = createBattleState({
+      mode: 'pvp',
+      title: `WebRTC Турнир: ${opponent.name}`,
+      playerHeroes: activeHeroes,
+      supportUnits: servantStacks,
+      rival: rivalObj,
+      lootLevel: 1,
+      goldReward: 50,
     });
     app.screen = 'BATTLE';
     render();
@@ -2076,7 +2988,7 @@ const actions = {
 
   reorderSquadSlot(squadId, fromIdx, toIdx) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const sq = (exp.squads || []).find((s) => s.id === squadId) || getActiveSquad(exp);
     if (!sq) return;
     const res = moveSquadSlot(sq, fromIdx, toIdx);
@@ -2093,7 +3005,7 @@ const actions = {
 
   transferOrSplitUnitToTile(sourceSquadId, kind, unitId, targetX, targetY) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const source = (exp.squads || []).find((s) => s.id === sourceSquadId) || getActiveSquad(exp);
     if (!source) return;
     if (source.x === targetX && source.y === targetY) return;
@@ -2127,7 +3039,7 @@ const actions = {
 
   selectMapSquad(squadId) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const sq = selectSquad(exp, squadId);
     if (!sq) return;
     sfx.click();
@@ -2141,7 +3053,7 @@ const actions = {
 
   splitSquadHero(sourceSquadId, heroId, moveSupportTypeId = null, targetPos = null) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const res = splitHeroToNewSquad(exp, sourceSquadId, heroId, moveSupportTypeId || null, targetPos);
     if (!res.ok) {
       showToast(res.reason);
@@ -2158,7 +3070,7 @@ const actions = {
 
   mergeAdjacentSquad(fromId, intoId) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const res = mergeSquads(exp, fromId, intoId);
     if (!res.ok) {
       showToast(res.reason);
@@ -2182,7 +3094,7 @@ const actions = {
 
   continueQueuedPath() {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const squad = getActiveSquad(exp);
     if (!squad?.queuedPath?.length) return;
     const path = squad.queuedPath;
@@ -2233,12 +3145,18 @@ const actions = {
 
     if (extraConfig.goal === 'rival') {
       const power = calcSquadPower(activeHeroes).total;
-      const count = Math.max(1, Math.min(4, Number(goalCfg.rivalCount || 1)));
-      const pool = matchRivals(app.save.pvpRivals, power, 65);
-      const freshPool = generatePvpRivals(Math.floor(Math.random() * 10000));
-      const combined = [...pool, ...freshPool];
+      const count = Math.max(1, Math.min(12, Number(goalCfg.rivalCount || 1)));
+      const diffSpec = EXPEDITION_DIFFICULTIES[diffId] || null;
+      const usedArchetypes = [];
+      const rivals = [];
+      const baseSeed = Math.floor(Math.random() * 1000000);
+      for (let i = 0; i < count; i++) {
+        const rv = generateRaidRival(power, diffSpec, baseSeed + i * 7919, usedArchetypes);
+        if (rv?.archetype) usedArchetypes.push(rv.archetype);
+        rivals.push(rv);
+      }
       extraConfig.mode = 'raid';
-      extraConfig.rivals = Array.from({ length: count }, (_, i) => combined[i % combined.length]).filter(Boolean);
+      extraConfig.rivals = rivals.filter(Boolean);
       showToast(`Вылазка (${MAP_SIZES[sizeId].label}): победите соперников (${extraConfig.rivals.length}).`);
     } else if (extraConfig.goal === 'monsters') {
       const counts = {};
@@ -2283,7 +3201,7 @@ const actions = {
 
   clickMapTile(x, y) {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
     const activeSquad = getActiveSquad(exp);
     if (!activeSquad) return;
 
@@ -2459,7 +3377,7 @@ const actions = {
   },
 
   endMapTurn() {
-    if (!app.expedition || app.mapTravel.active) return;
+    if (!app.expedition || app.mapTravel.active || app.rivalTravel?.active) return;
     sfx.click();
     const {
       income,
@@ -2484,73 +3402,84 @@ const actions = {
     const incText = incParts.join(', ');
     if (!hotseatNextPlayer && app.expedition.goal?.type === 'rival' && (app.expedition.rivalFactions || []).some((f) => f && f.alive && !f.defeated)) {
       const aiRes = runAllRivalTurns(app.expedition, newWeek);
-      if (aiRes.pendingAttack) {
-        const { faction, squad, pos } = aiRes.pendingAttack;
-        app.chestModal = null;
-        app.castleModalId = null;
-        app.squadModalSquadId = null;
-        app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
-        const defendingTileObj = app.expedition.tiles?.[pos?.y]?.[pos?.x]?.object;
-        const defendingCastle =
-          defendingTileObj && defendingTileObj.type === OBJECT_TYPES.CASTLE && defendingTileObj.owner === 'p1'
-            ? defendingTileObj
-            : null;
-        app.battle = createBattleState({
-          mode: 'raid_duel',
-          title: defendingCastle ? `Оборона замка: ${defendingCastle.label}` : `Атака соперника: ${faction.name}`,
-          playerHeroes: squad.heroes,
-          supportUnits: squad.supportUnits,
-          slotOrder: squad.slotOrder,
-          rival: faction.rival,
-          castleAtkPct: app.expedition.capturedCastleBonusAtk,
-          castleDefPct: app.expedition.capturedCastleBonusDef,
-          castleRegenPct: app.expedition.capturedCastleRegenPct || 0,
-          siegeLevel: defendingCastle ? Math.max(1, Number(defendingCastle.level || 1)) : 0,
-          siegeDefenderTeam: defendingCastle ? 'ally' : null,
-          siegeCastleName: defendingCastle ? defendingCastle.label : null,
-          lootLevel: Math.max(app.expedition.lootLevel || 1, 2),
-          goldReward: Math.max(80, faction.rival?.rewardMetaGold || 100),
-          mapTilePos: pos,
-        });
-        showToast(`Соперник «${faction.name}» атакует ваш отряд!`);
-        app.screen = 'BATTLE';
+      const finishEndTurn = () => {
+        if (!app.expedition || app.screen !== 'MAP') return;
+        if (aiRes.pendingAttack) {
+          const { faction, squad, pos } = aiRes.pendingAttack;
+          app.chestModal = null;
+          app.castleModalId = null;
+          app.squadModalSquadId = null;
+          app.combatAnimator = createCombatAnimator(app.battleOptions.speed || 1);
+          const defendingTileObj = app.expedition.tiles?.[pos?.y]?.[pos?.x]?.object;
+          const defendingCastle =
+            defendingTileObj && defendingTileObj.type === OBJECT_TYPES.CASTLE && defendingTileObj.owner === 'p1'
+              ? defendingTileObj
+              : null;
+          app.battle = createBattleState({
+            mode: 'raid_duel',
+            title: defendingCastle ? `Оборона замка: ${defendingCastle.label}` : `Атака соперника: ${faction.name}`,
+            playerHeroes: squad.heroes,
+            supportUnits: squad.supportUnits,
+            slotOrder: squad.slotOrder,
+            rival: faction.rival,
+            castleAtkPct: app.expedition.capturedCastleBonusAtk,
+            castleDefPct: app.expedition.capturedCastleBonusDef,
+            castleRegenPct: app.expedition.capturedCastleRegenPct || 0,
+            siegeLevel: defendingCastle ? Math.max(1, Number(defendingCastle.level || 1)) : 0,
+            siegeDefenderTeam: defendingCastle ? 'ally' : null,
+            siegeCastleName: defendingCastle ? defendingCastle.label : null,
+            lootLevel: Math.max(app.expedition.lootLevel || 1, 2),
+            goldReward: Math.max(80, faction.rival?.rewardMetaGold || 100),
+            mapTilePos: pos,
+          });
+          showToast(`Соперник «${faction.name}» атакует ваш отряд!`);
+          app.screen = 'BATTLE';
+          render();
+          scheduleAiIfNeeded();
+          return;
+        }
+        if (isExpeditionFailed(app.expedition)) {
+          const exp = app.expedition;
+          syncExpeditionCreaturesToReserve(app.save, exp);
+          saveSquadPositionsFromExpedition(exp);
+          saveProgress();
+          sfx.defeat();
+          app.summary = {
+            type: 'battle',
+            mode: 'map_enemy',
+            victory: false,
+            expeditionFailed: true,
+            stayOnMap: false,
+            title: 'Вылазка провалена: не осталось героев и замков',
+            rounds: exp.turn,
+            goldReward: 0,
+            rows: [],
+            droppedItems: [],
+          };
+          app.expedition = null;
+          app.battle = null;
+          app.lootModal = null;
+          app.castleModalId = null;
+          app.squadModalSquadId = null;
+          app.screen = 'SUMMARY';
+          render();
+          return;
+        }
+        const rivalNote = aiRes.events.length > 0 ? ` Соперники: ${aiRes.events[0]}` : '';
+        if (newWeek) {
+          showToast(`Неделя ${date.week}, День ${date.day}: прирост в жилищах!${incText ? ` (${incText})` : ''}${rivalNote}`);
+        } else {
+          showToast(`День ${date.day}.${incText ? ` Доход: ${incText}.` : ''}${rivalNote}`);
+        }
         render();
+      };
+
+      const moves = (aiRes.rivalMoves || []).filter((m) => m && Array.isArray(m.steps) && m.steps.length > 1);
+      if (moves.length > 0 && app.mapOptions?.rivalSpeed !== 'instant') {
+        animateRivalMoves(app.expedition, moves, finishEndTurn);
         return;
       }
-      if (isExpeditionFailed(app.expedition)) {
-        const exp = app.expedition;
-        syncExpeditionCreaturesToReserve(app.save, exp);
-        saveSquadPositionsFromExpedition(exp);
-        saveProgress();
-        sfx.defeat();
-        app.summary = {
-          type: 'battle',
-          mode: 'map_enemy',
-          victory: false,
-          expeditionFailed: true,
-          stayOnMap: false,
-          title: 'Вылазка провалена: не осталось героев и замков',
-          rounds: exp.turn,
-          goldReward: 0,
-          rows: [],
-          droppedItems: [],
-        };
-        app.expedition = null;
-        app.battle = null;
-        app.lootModal = null;
-        app.castleModalId = null;
-        app.squadModalSquadId = null;
-        app.screen = 'SUMMARY';
-        render();
-        return;
-      }
-      const rivalNote = aiRes.events.length > 0 ? ` Соперники: ${aiRes.events[0]}` : '';
-      if (newWeek) {
-        showToast(`Неделя ${date.week}, День ${date.day}: прирост в жилищах!${incText ? ` (${incText})` : ''}${rivalNote}`);
-      } else {
-        showToast(`День ${date.day}.${incText ? ` Доход: ${incText}.` : ''}${rivalNote}`);
-      }
-      render();
+      finishEndTurn();
       return;
     }
     if (hotseatNextPlayer) {
@@ -3476,34 +4405,12 @@ const actions = {
 
   extractViaPortal() {
     const exp = app.expedition;
-    if (!exp || app.mapTravel.active) return;
+    if (!exp || app.mapTravel.active || app.rivalTravel?.active) return;
+    if (exp.goal?.type && exp.goal.type !== 'extract') return;
 
     const garrisoned = getGarrisonedHeroes(exp);
     const returnedGarrisonNames = garrisoned.map((g) => g.hero.name);
-    const allExpeditionHeroes = getAllExpeditionHeroes(exp);
-
-    for (const expHero of allExpeditionHeroes) {
-      const realHero = app.save.heroes.find((h) => h.id === expHero.id);
-      if (realHero) {
-        realHero.level = expHero.level;
-        realHero.xp = expHero.xp;
-        realHero.perkPoints = expHero.perkPoints;
-        delete realHero.statPoints;
-        realHero.bonusStats = clone(expHero.bonusStats || {});
-        realHero.perks = clone(expHero.perks);
-        realHero.mainHand = clone(expHero.mainHand);
-        realHero.offHand = clone(expHero.offHand);
-        realHero.armor = clone(expHero.armor);
-        realHero.helmet = clone(expHero.helmet);
-        realHero.boots = clone(expHero.boots);
-        realHero.gloves = clone(expHero.gloves);
-        realHero.belt = clone(expHero.belt);
-        realHero.backpack = clone(expHero.backpack);
-        if (Array.isArray(expHero.quickSpells)) {
-          realHero.quickSpells = clone(expHero.quickSpells);
-        }
-      }
-    }
+    const allExpeditionHeroes = syncExpeditionHeroesToSave(exp);
 
     const carriedItems = [];
     for (const h of allExpeditionHeroes) {
@@ -3546,6 +4453,7 @@ const actions = {
       extractedItems,
       battlesWon: exp.battlesWon,
       castlesCaptured: exp.castlesCaptured,
+      expeditionStats: buildExpeditionStatsSummary(exp, 'extract'),
       castlePostBonus,
       creatureSync,
       returnedGarrisonNames,
@@ -3621,6 +4529,48 @@ const actions = {
     };
     setCombatAnimatorSpeed(app.combatAnimator, valid);
     render();
+  },
+
+  setHeroMapSpeed(speed) {
+    const valid = [0.5, 1, 2, 4].includes(Number(speed)) ? Number(speed) : 1;
+    sfx.click();
+    app.mapOptions = {
+      ...app.mapOptions,
+      heroSpeed: valid,
+    };
+    persistMapOptions(app.mapOptions);
+    render();
+  },
+
+  setRivalMapSpeed(speed) {
+    const valid = speed === 'instant' ? 'instant' : [0.5, 1, 2, 4].includes(Number(speed)) ? Number(speed) : 1;
+    sfx.click();
+    app.mapOptions = {
+      ...app.mapOptions,
+      rivalSpeed: valid,
+    };
+    persistMapOptions(app.mapOptions);
+    if (valid === 'instant' && app.rivalTravel?.active) {
+      finishRivalAnimation();
+      return;
+    }
+    render();
+  },
+
+  toggleFollowRival() {
+    sfx.click();
+    app.mapOptions = {
+      ...app.mapOptions,
+      followRival: !(app.mapOptions?.followRival !== false),
+    };
+    persistMapOptions(app.mapOptions);
+    render();
+  },
+
+  skipRivalAnimation() {
+    if (!app.rivalTravel?.active) return;
+    sfx.click();
+    finishRivalAnimation();
   },
 
   toggleBattleOption(key) {
@@ -3912,6 +4862,16 @@ const actions = {
         render();
         return;
       }
+      if (app.summary.expeditionComplete && app.summary.victory) {
+        if (!Array.isArray(app.save.inventory)) app.save.inventory = [];
+        app.save.inventory.push(entry.item);
+        entry.decision = 'extract';
+        saveProgress();
+        sfx.click();
+        showToast('Предмет сохранён в склад таверны.');
+        render();
+        return;
+      }
       showToast('Рюкзаки героев заполнены.');
     }
   },
@@ -4003,6 +4963,35 @@ const actions = {
       }
     } else {
       if (app.expedition) {
+        if (sum.expeditionComplete && sum.victory) {
+          let savedToBagCount = 0;
+          if (!Array.isArray(app.save.inventory)) app.save.inventory = [];
+          const undecided = (sum.droppedItems || []).filter((d) => d && !d.decision && d.item);
+          for (const d of undecided) {
+            const sq = getActiveSquad(app.expedition);
+            const heroWithSpace = (sq?.heroes || []).find((h) => Array.isArray(h.backpack) && h.backpack.some((x) => !x));
+            if (heroWithSpace) {
+              heroWithSpace.backpack[heroWithSpace.backpack.findIndex((x) => !x)] = d.item;
+            } else {
+              app.save.inventory.push(clone(d.item));
+            }
+            d.decision = 'extract';
+            savedToBagCount += 1;
+          }
+          if (app.lootModal && Array.isArray(app.lootModal.items) && app.lootModal.items.length > 0) {
+            for (const it of app.lootModal.items) {
+              if (!it) continue;
+              app.save.inventory.push(clone(it));
+              savedToBagCount += 1;
+            }
+          }
+          syncExpeditionHeroesToSave(app.expedition);
+          if (savedToBagCount > 0) {
+            showToast(`Предметы вылазки сохранены (получено новых: ${savedToBagCount}).`);
+          } else {
+            showToast('Добыча и прогресс героев с вылазки сохранены.');
+          }
+        }
         syncExpeditionCreaturesToReserve(app.save, app.expedition);
         saveSquadPositionsFromExpedition(app.expedition);
         saveProgress();

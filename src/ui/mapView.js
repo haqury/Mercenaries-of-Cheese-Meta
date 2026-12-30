@@ -18,7 +18,7 @@ import {
   getCreatureTypeMeta,
   getStackSizeLabel,
 } from '../logic/constants.js';
-import { calcHeroPower, calcSquadPower, getHeroCreatureType, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevel } from '../logic/formulas.js';
+import { calcHeroPower, calcSquadPower, calcXpPercent, formatXp, getHeroCreatureType, getHeroCurrentHp, getHeroCurrentMp, getHeroTotalStats, xpToNextLevelBigInt } from '../logic/formulas.js';
 import { formatItemStats } from '../logic/items.js';
 import { formatEnemyGroupComposition, getCalendarDate, getEnemyThreatInfo } from '../logic/mapGen.js';
 import {
@@ -170,7 +170,7 @@ function describeTile(tile, exp) {
       text += ` · Портал выхода в таверну`;
     }
   }
-  const aggro = getAggroEnemyAt(exp, x, y);
+  const aggro = getAggroEnemyAt(exp, tile.x, tile.y);
   if (aggro && !aggro.direct && !(obj?.type === OBJECT_TYPES.ENEMY && !obj.cleared && obj.isRivalHeroSquad)) {
     const comp = formatEnemyGroupComposition(aggro.obj.enemy);
     const threat = getEnemyThreatInfo(aggro.obj.enemy, exp?.entryPower);
@@ -274,8 +274,9 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
   const role = ROLES[selHero.role] || ROLES.warrior;
   const stats = getHeroTotalStats(selHero);
   const hPower = calcHeroPower(selHero);
-  const needXp = xpToNextLevel(selHero.level);
-  const xpPct = Math.min(100, Math.round(((selHero.xp || 0) / needXp) * 100));
+  const needXp = xpToNextLevelBigInt(selHero.level);
+  const xpPct = calcXpPercent(selHero.xp, needXp);
+  const xpLabel = `${formatXp(selHero.xp)} / ${formatXp(needXp)} XP`;
   const hpPct = Math.round(Math.max(0, Math.min(1, selHero.currentHpRatio ?? 1)) * 100);
   const hpNow = getHeroCurrentHp(selHero, stats.hp);
   const mpNow = getHeroCurrentMp(selHero, stats.mp);
@@ -316,7 +317,10 @@ function renderHeroEquipmentPaneHtml(selHero, { showActions = true } = {}) {
       </div>
       <span class="tabular soft" style="font-size:11.5px;">ОЗ ${hpNow}/${stats.hp} · MP ${mpNow}/${stats.mp}</span>
     </div>
-    <div class="xp-bar" style="margin-bottom:4px;flex-shrink:0;"><div style="width:${xpPct}%;"></div></div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-shrink:0;">
+      <div class="xp-bar" style="flex:1;margin-top:0;" title="${esc(xpLabel)}"><div style="width:${xpPct}%;"></div></div>
+      <span class="muted tabular" style="font-size:10.5px;white-space:nowrap;">${xpPct.toFixed(1).replace(/\.0$/, '')}% · ${esc(xpLabel)}</span>
+    </div>
     <div style="margin-bottom:5px;padding:3px 7px;border-radius:4px;background:rgba(16,18,16,0.5);border:1px solid rgba(212,184,122,0.16);flex-shrink:0;">
       ${renderResistsRowHtml(stats.resists, { showLabel: false, compact: true })}
     </div>
@@ -2020,7 +2024,7 @@ export function renderMapView(container, app, actions) {
         ${garrisonHtml}
       </div>
     `;
-  } else if (currentObj && currentObj.type === OBJECT_TYPES.PORTAL) {
+  } else if (currentObj && currentObj.type === OBJECT_TYPES.PORTAL && (!exp.goal?.type || exp.goal.type === 'extract')) {
     contextualHtml = `
       <div class="action-card">
         <div class="sapphire" style="font-weight:700;">Портал выхода</div>
@@ -2155,6 +2159,37 @@ export function renderMapView(container, app, actions) {
                  </div>`
               : ''
           }
+          <div class="map-speed-controls" style="display:flex;flex-direction:column;gap:4px;margin-top:6px;padding-top:5px;border-top:1px solid rgba(212,184,122,0.18);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:10.5px;">
+              <span class="muted">Скорость героя</span>
+              <div style="display:flex;gap:2px;">
+                ${[0.5, 1, 2, 4]
+                  .map(
+                    (sp) =>
+                      `<button type="button" class="btn-xs ${Number(app.mapOptions?.heroSpeed ?? 1) === sp ? 'btn-active' : 'btn-ghost'}" data-hero-speed="${sp}" style="padding:1px 5px;font-size:10px;">${sp}×</button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:10.5px;">
+              <span class="muted">Ход врагов</span>
+              <div style="display:flex;gap:2px;align-items:center;">
+                ${[0.5, 1, 2, 4, 'instant']
+                  .map((sp) => {
+                    const label = sp === 'instant' ? 'Мгн' : `${sp}×`;
+                    const isAct = (app.mapOptions?.rivalSpeed ?? 1) === sp;
+                    return `<button type="button" class="btn-xs ${isAct ? 'btn-active' : 'btn-ghost'}" data-rival-speed="${sp}" style="padding:1px 4px;font-size:10px;" title="${sp === 'instant' ? 'Мгновенный ход соперников' : `Скорость хода соперников ${sp}×`}">${label}</button>`;
+                  })
+                  .join('')}
+                <button type="button" class="btn-xs ${app.mapOptions?.followRival !== false ? 'btn-active' : 'btn-ghost'}" data-action="toggle-follow-rival" style="padding:1px 4px;font-size:10px;" title="Камера следит за бегущим соперником">👁</button>
+              </div>
+            </div>
+            ${
+              app.rivalTravel?.active
+                ? `<button type="button" class="btn-xs btn-emerald" data-action="skip-rival-anim" style="width:100%;margin-top:2px;">Пропустить ход врагов</button>`
+                : ''
+            }
+          </div>
         </div>
 
         <div class="homm3-kingdom-panel">
@@ -2251,12 +2286,18 @@ export function renderMapView(container, app, actions) {
                           }
                         }
                         const dead = !rf.alive || rf.defeated;
+                        const recovering = !dead && Boolean(rf.heroesDefeated);
+                        const statusText = dead
+                          ? 'Повержен'
+                          : recovering
+                            ? `Восстановление · Замков: ${rCastles} · Шахт: ${rMines}`
+                            : `Замков: ${rCastles} · Шахт: ${rMines}`;
                         return `
                           <div class="homm3-rival-item ${dead ? 'dead' : ''}" title="${esc(rf.lastAction || '')}">
                             <span class="homm3-rival-dot" style="background:${esc(rf.color || '#cf4a44')};"></span>
                             <div class="homm3-rival-info">
                               <strong>${esc(rf.name)}</strong>
-                              <span class="muted tabular" style="font-size:9.5px;">${dead ? 'Повержен' : `Замков: ${rCastles} · Шахт: ${rMines}`}</span>
+                              <span class="muted tabular" style="font-size:9.5px;">${statusText}</span>
                             </div>
                           </div>
                         `;
@@ -2426,6 +2467,17 @@ export function renderMapView(container, app, actions) {
   container.querySelectorAll('[data-action="center-camera"]').forEach((btn) => {
     btn.addEventListener('click', () => actions.centerCameraOnSquad());
   });
+  container.querySelectorAll('[data-hero-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setHeroMapSpeed(Number(btn.getAttribute('data-hero-speed'))));
+  });
+  container.querySelectorAll('[data-rival-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.getAttribute('data-rival-speed');
+      actions.setRivalMapSpeed(raw === 'instant' ? 'instant' : Number(raw));
+    });
+  });
+  container.querySelector('[data-action="toggle-follow-rival"]')?.addEventListener('click', () => actions.toggleFollowRival());
+  container.querySelector('[data-action="skip-rival-anim"]')?.addEventListener('click', () => actions.skipRivalAnimation());
   container.querySelectorAll('[data-select-squad]').forEach((btn) => {
     btn.addEventListener('click', () => actions.selectMapSquad(btn.getAttribute('data-select-squad')));
     btn.addEventListener('contextmenu', (e) => {
@@ -3192,10 +3244,11 @@ export function renderMapView(container, app, actions) {
       hoverTile,
       ts / 1000,
       app.mapTravel,
-      dragState?.scope === 'bar' ? dragState : null
+      dragState?.scope === 'bar' ? dragState : null,
+      app.rivalTravel
     );
     if (minimapCtx && minimapCanvas) {
-      renderMapMinimap(minimapCtx, minimapCanvas.width, minimapCanvas.height, exp, rect.width, rect.height);
+      renderMapMinimap(minimapCtx, minimapCanvas.width, minimapCanvas.height, exp, rect.width, rect.height, app.rivalTravel);
     }
     if (castleSceneCanvas && modalCastleForScene) {
       renderCastleSceneCanvas(

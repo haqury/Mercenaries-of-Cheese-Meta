@@ -3,6 +3,10 @@ export const MAP_SIZES = {
   M: { id: 'M', label: 'M (72×72)', name: 'Средняя', cols: 72, rows: 72, castles: 5, mines: 7, dwellings: 6, shrines: 6, chests: 20, goldPiles: 18, enemies: 30 },
   L: { id: 'L', label: 'L (108×108)', name: 'Большая', cols: 108, rows: 108, castles: 7, mines: 10, dwellings: 9, shrines: 9, chests: 32, goldPiles: 28, enemies: 46 },
   XL: { id: 'XL', label: 'XL (144×144)', name: 'Очень большая', cols: 144, rows: 144, castles: 9, mines: 14, dwellings: 12, shrines: 12, chests: 45, goldPiles: 40, enemies: 64 },
+  XL2: { id: 'XL2', label: 'XL×2 (204×204)', name: 'Гигантская ×2', cols: 204, rows: 204, castles: 12, mines: 20, dwellings: 16, shrines: 16, chests: 64, goldPiles: 56, enemies: 88 },
+  XL3: { id: 'XL3', label: 'XL×3 (250×250)', name: 'Колоссальная ×3', cols: 250, rows: 250, castles: 15, mines: 24, dwellings: 20, shrines: 20, chests: 80, goldPiles: 70, enemies: 112 },
+  XL4: { id: 'XL4', label: 'XL×4 (288×288)', name: 'Титан ×4', cols: 288, rows: 288, castles: 18, mines: 28, dwellings: 24, shrines: 24, chests: 96, goldPiles: 84, enemies: 136 },
+  XL5: { id: 'XL5', label: 'XL×5 (322×322)', name: 'Мировая ×5', cols: 322, rows: 322, castles: 21, mines: 32, dwellings: 28, shrines: 28, chests: 112, goldPiles: 98, enemies: 160 },
 };
 export const MAP_SIZE_IDS = Object.keys(MAP_SIZES);
 export const DEFAULT_MAP_SIZE_ID = 'M';
@@ -1752,7 +1756,20 @@ export const DWELLING_DEFS = {
   el_earth: { label: 'Монолит земли', weeklyGrowth: 2, startStock: 2 },
 };
 
-export const RIVAL_FACTION_COLORS = ['#cf4a44', '#9b59d6', '#d98c2b', '#2ea399'];
+export const RIVAL_FACTION_COLORS = [
+  '#cf4a44', // алый
+  '#9b59d6', // пурпурный
+  '#d98c2b', // янтарный
+  '#2ea399', // бирюзовый
+  '#4fa84b', // изумрудный
+  '#d45d9b', // розовый
+  '#5d89cf', // стальной синий
+  '#c9b13a', // золотистый
+  '#e06e3f', // медно-оранжевый
+  '#7e6ee0', // индиго
+  '#3fa8c9', // небесный
+  '#9ab53a', // лаймовый
+];
 
 export function getStackSizeLabel(count) {
   const n = Math.max(0, Math.floor(Number(count || 0)));

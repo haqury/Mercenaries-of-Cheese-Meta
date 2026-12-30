@@ -25,6 +25,8 @@ import {
 import {
   calcHeroPower,
   calcSquadPower,
+  calcXpPercent,
+  xpToNextLevelBigInt,
 } from '../logic/formulas.js';
 import { formatItemStats, getItemFilterCategory, getRarityOrder } from '../logic/items.js';
 import { calcTavernCastlePostYield } from '../perks.js';
@@ -82,7 +84,7 @@ function renderZoneModalContent(zoneId, app) {
       monsterCounts: { elder_dragon: 1, lich_archon: 0, void_behemoth: 0 },
     };
     const goalType = goalCfg.type || 'extract';
-    const rivalCount = Math.max(1, Math.min(4, Number(goalCfg.rivalCount || 1)));
+    const rivalCount = Math.max(1, Math.min(12, Number(goalCfg.rivalCount || 1)));
     const monsterCounts = goalCfg.monsterCounts || {};
     const totalMonsters = MONSTER_TARGET_IDS.reduce((acc, id) => acc + Math.max(0, Number(monsterCounts[id] || 0)), 0);
     const canLaunch = activeHeroes.length >= 1 && (goalType !== 'monsters' || totalMonsters > 0);
@@ -193,8 +195,13 @@ function renderZoneModalContent(zoneId, app) {
             goalType === 'rival'
               ? `
                 <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
-                  <span class="soft" style="font-size:12px;">Количество соперников:</span>
-                  ${[1, 2, 3, 4]
+                  <span class="soft" style="font-size:12px;">Количество соперников (1–12):</span>
+                  <div class="qty-stepper tabular">
+                    <button type="button" class="btn-xs" data-exp-rival-count="${Math.max(1, rivalCount - 1)}" ${rivalCount <= 1 ? 'disabled' : ''}>−</button>
+                    <strong class="gold" style="min-width:22px;text-align:center;">${rivalCount}</strong>
+                    <button type="button" class="btn-xs" data-exp-rival-count="${Math.min(12, rivalCount + 1)}" ${rivalCount >= 12 ? 'disabled' : ''}>+</button>
+                  </div>
+                  ${[1, 2, 4, 6, 8, 12]
                     .map(
                       (n) => `
                         <button type="button" class="btn-xs ${rivalCount === n ? 'btn-active' : 'btn-ghost'}" data-exp-rival-count="${n}">
@@ -291,7 +298,7 @@ function renderZoneModalContent(zoneId, app) {
             <div class="inn-slot-info">
               <div class="inn-slot-top">
                 <strong>${esc(h.name)}</strong>
-                <span class="mono gold">ур.${h.level}</span>
+                <span class="mono gold">ур.${h.level} <span class="muted" style="font-size:10px;">${calcXpPercent(h.xp, xpToNextLevelBigInt(h.level)).toFixed(1).replace(/\.0$/, '')}%</span></span>
               </div>
               <div class="inn-slot-sub">
                 <span style="color:${esc(role.color)};">${esc(role.name)}</span>
@@ -380,7 +387,27 @@ function renderZoneModalContent(zoneId, app) {
             </button>
           </div>
         `
-        : `
+        : (() => {
+          const eligibleList = ALL_CREATURE_SPEC_IDS.map((typeId) => {
+            const owned = save.creatureReserve?.[typeId] || 0;
+            const cap = specSlots.byType[typeId] || 0;
+            const maxTake = Math.min(owned, cap);
+            const chosen = Math.min(save.activeServants?.[typeId] || 0, maxTake);
+            return { typeId, maxTake, chosen };
+          }).filter((e) => e.maxTake > 0);
+          const maxServantStacks = Math.max(0, MAX_ACTIVE_SQUAD - activeHeroes.length);
+          const chosenStacks = eligibleList.filter((e) => e.chosen > 0);
+          const canToggleAll = eligibleList.length > 0 && (maxServantStacks > 0 || chosenStacks.length > 0);
+          const allPossibleTaken =
+            eligibleList.length > 0 &&
+            (eligibleList.every((e) => e.chosen >= e.maxTake) ||
+              (chosenStacks.length >= maxServantStacks &&
+                chosenStacks.every((e) => e.chosen >= e.maxTake)));
+          return `
+          <div class="compact-row" style="padding:4px 6px;margin-bottom:4px;background:rgba(24,29,24,0.55);border:1px solid var(--border-subtle);border-radius:4px;font-size:11.5px;gap:8px;justify-content:space-between;align-items:center;">
+            <span class="muted tabular" style="font-size:11px;">Свободно слотов: <strong class="soft">${Math.max(0, maxServantStacks - chosenStacks.length)}</strong>/${maxServantStacks}</span>
+            <button type="button" class="btn-xs ${canToggleAll && !allPossibleTaken ? 'btn-emerald' : ''}" data-inn-toggle-all-servants ${canToggleAll && !allPossibleTaken ? '' : 'disabled'} title="${allPossibleTaken ? 'В отряд уже перенесены все доступные существа' : canToggleAll ? 'Перенести всех доступных существ в отряд (в пределах лимита)' : 'Нет доступных существ для переноса'}">max</button>
+          </div>
           <div class="inn-list scroll-y">
             ${ALL_CREATURE_SPEC_IDS.map((typeId) => {
               const tpl = getCreatureTemplate(typeId);
@@ -422,6 +449,7 @@ function renderZoneModalContent(zoneId, app) {
             </button>
           </div>
         `;
+        })();
 
     return {
       title: 'Трактирщик — Отряд и найм',
@@ -459,6 +487,7 @@ function renderZoneModalContent(zoneId, app) {
   }
 
   if (zoneId === 'recruiter') {
+    const recruiterFilter = app.recruiterFilter === 'available' ? 'available' : 'all';
     const orderedIds = [...ALL_CREATURE_SPEC_IDS].sort((a, b) => {
       const ta = getCreatureTemplate(a);
       const tb = getCreatureTemplate(b);
@@ -466,62 +495,88 @@ function renderZoneModalContent(zoneId, app) {
       if (tierDiff !== 0) return tierDiff;
       return (ta?.name || a).localeCompare(tb?.name || b, 'ru');
     });
+    const availableCount = orderedIds.filter((id) => (allSpecSlots.unlockedBy[id] || []).length > 0).length;
+    const filteredIds = recruiterFilter === 'available'
+      ? orderedIds.filter((id) => (allSpecSlots.unlockedBy[id] || []).length > 0)
+      : orderedIds;
 
-    const creatureRowsHtml = orderedIds
-      .map((typeId) => {
-        const tpl = getCreatureTemplate(typeId);
-        if (!tpl) return '';
-        const meta = CREATURE_SPEC_CATALOG[typeId];
-        const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
-        const unlocked = unlockedList.length > 0;
-        const totalSlots = specSlots.byType[typeId] || 0;
-        const owned = save.creatureReserve?.[typeId] || 0;
-        const price = Math.round(tpl.cost * 1.15);
-        const canBuy = unlocked && save.metaGold >= price;
-        const reqHeroLv = tpl.requiredHeroLevel || meta?.requiredHeroLevel || 1;
-        const roleNote = tpl.isBossMonster ? 'Чудище 7+ ур.' : tpl.role;
-        return `
-          <div class="zone-item-row ${unlocked ? '' : 'locked'}">
-            <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
-            <div style="min-width:0;flex:1;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
-                <span class="gold tabular" style="font-size:11px;">Ур. ${tpl.tier}</span>
-                <span class="muted" style="font-size:11px;">${esc(roleNote)}</span>
-                <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит: ${totalSlots}</span>
+    const creatureRowsHtml = filteredIds.length === 0
+      ? `<div class="empty-state">Нет доступных для найма существ. Изучите «Специализацию по существам» у любого героя.</div>`
+      : filteredIds
+          .map((typeId) => {
+            const tpl = getCreatureTemplate(typeId);
+            if (!tpl) return '';
+            const meta = CREATURE_SPEC_CATALOG[typeId];
+            const unlockedList = allSpecSlots.unlockedBy[typeId] || [];
+            const unlocked = unlockedList.length > 0;
+            const totalSlots = specSlots.byType[typeId] || 0;
+            const owned = save.creatureReserve?.[typeId] || 0;
+            const price = Math.round(tpl.cost * 1.15);
+            const canBuy = unlocked && save.metaGold >= price;
+            const neededForSquad = Math.max(0, totalSlots - owned);
+            const maxAffordable = price > 0 ? Math.floor(save.metaGold / price) : 0;
+            const maxHireQty = unlocked ? Math.min(neededForSquad, maxAffordable) : 0;
+            const canBuyMax = maxHireQty > 0;
+            const maxTitle = !unlocked
+              ? 'Сначала изучите специализацию по этому существу'
+              : totalSlots <= 0
+                ? 'Добавьте в отряд героя со специализацией на этот вид'
+                : neededForSquad <= 0
+                  ? `В резерве уже достаточно для отряда (${owned}/${totalSlots})`
+                  : maxAffordable <= 0
+                    ? `Недостаточно золота (нужно ${price})`
+                    : `Нанять ${maxHireQty} ед. за ${maxHireQty * price} зол. (до лимита отряда ${totalSlots})`;
+            const reqHeroLv = tpl.requiredHeroLevel || meta?.requiredHeroLevel || 1;
+            const roleNote = tpl.isBossMonster ? 'Чудище 7+ ур.' : tpl.role;
+            return `
+              <div class="zone-item-row ${unlocked ? '' : 'locked'}">
+                <canvas class="inn-slot-canvas" width="44" height="52" data-inn-servant-canvas="${esc(typeId)}" data-inspect-servant="${esc(typeId)}" title="Посмотреть характеристики" style="cursor:pointer;flex:none;"></canvas>
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong style="color:${esc(tpl.color)};">${esc(tpl.name)}</strong>
+                    <span class="gold tabular" style="font-size:11px;">Ур. ${tpl.tier}</span>
+                    <span class="muted" style="font-size:11px;">${esc(roleNote)}</span>
+                    <span class="muted tabular" style="font-size:11.5px;">В резерве: <strong class="emerald">${owned}</strong> · Лимит: ${totalSlots}</span>
+                  </div>
+                  <div class="soft tabular" style="font-size:11px;margin-top:2px;">
+                    ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def}${tpl.mag > 0 ? ` · МАГ ${tpl.mag}` : ''} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
+                  </div>
+                  ${
+                    tpl.skillName
+                      ? `<div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>`
+                      : ''
+                  }
+                  <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
+                    ${
+                      unlocked
+                        ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
+                        : `Закрыто: прокачайте «Специализацию» (ранг ${tpl.tier} · ${tpl.tier} оч./ур.${reqHeroLv > 1 ? ` · с ${reqHeroLv} ур. героя` : ''})`
+                    }
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;flex:none;">
+                  <button type="button" class="btn-sm" data-inspect-servant="${esc(typeId)}">Статы</button>
+                  <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
+                    Нанять (${price} зол.)
+                  </button>
+                  <button type="button" class="btn-sm ${canBuyMax ? 'btn-emerald' : ''}" data-buy-creature-max="${esc(typeId)}" ${canBuyMax ? '' : 'disabled'} title="${esc(maxTitle)}">
+                    max
+                  </button>
+                </div>
               </div>
-              <div class="soft tabular" style="font-size:11px;margin-top:2px;">
-                ОЗ ${tpl.hp} · АТК ${tpl.atk} · ЗАЩ ${tpl.def}${tpl.mag > 0 ? ` · МАГ ${tpl.mag}` : ''} · СКР ${tpl.spd} · ХОД ${tpl.moveRange} · ДАЛЬН ${tpl.range}
-              </div>
-              ${
-                tpl.skillName
-                  ? `<div class="muted" style="font-size:11.5px;">${esc(tpl.skillName)}: ${esc(tpl.skillDesc)}</div>`
-                  : ''
-              }
-              <div style="font-size:11px;margin-top:2px;" class="${unlocked ? 'soft' : 'crimson'}">
-                ${
-                  unlocked
-                    ? `Открывает: ${unlockedList.map((u) => `${esc(u.name)} (ур. ${u.rank})`).join(', ')}`
-                    : `Закрыто: прокачайте «Специализацию» (ранг ${tpl.tier} · ${tpl.tier} оч./ур.${reqHeroLv > 1 ? ` · с ${reqHeroLv} ур. героя` : ''})`
-                }
-              </div>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:6px;flex:none;">
-              <button type="button" class="btn-sm" data-inspect-servant="${esc(typeId)}">Статы</button>
-              <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
-                Нанять (${price} зол.)
-              </button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+            `;
+          })
+          .join('');
 
     return {
       title: 'Вербовщик существ (справочник и резерв)',
       body: `
         <div class="muted" style="font-size:12px;">
           Покупка любого существа открывается только после изучения перка <strong>«Специализация по существам»</strong> (цена ранга = уровень существа + текущий ранг). Посмотреть характеристики можно у всех юнитов.
+        </div>
+        <div class="filter-row" style="margin:6px 0;flex-wrap:wrap;">
+          <button type="button" class="filter-tab ${recruiterFilter === 'all' ? 'active' : ''}" data-recruiter-filter="all">Все (${orderedIds.length})</button>
+          <button type="button" class="filter-tab ${recruiterFilter === 'available' ? 'active' : ''}" data-recruiter-filter="available">Доступные (${availableCount})</button>
         </div>
         <div class="zone-list scroll-y">
           ${creatureRowsHtml}
@@ -590,8 +645,307 @@ function renderZoneModalContent(zoneId, app) {
       .map((id) => save.heroes.find((h) => h.id === id)?.name)
       .filter(Boolean);
     const draft = app.hotseatDraft;
+    const rtcPanel = app.rtcPanel;
+    const rtcSnap = app.rtcSnap;
     const totalHeroes = save.heroes.length;
     const canHotseat = totalHeroes >= 2;
+    const canRtcPlay = activeHeroes.length >= 1;
+
+    if (rtcPanel) {
+      const mode = rtcSnap?.roomId ? rtcSnap.mode : rtcPanel.mode;
+      const isTourney = mode === 'tournament';
+      const st = rtcSnap?.state;
+      const inRoom = Boolean(rtcSnap?.roomId && st);
+      const isHost = Boolean(rtcSnap?.role === 'host');
+      const players = st?.players || [];
+      const aiSlots = st?.aiSlots || [];
+      const totalOccupied = players.length + aiSlots.length;
+      const maxTotal = st?.maxParticipants || 12;
+      const canAddAi = isHost && st?.status === 'lobby' && totalOccupied < maxTotal;
+      const me = players.find((p) => p.peerId === rtcSnap?.peerId);
+      const settings = st?.settings || { mapSizeId: app.selectedMapSizeId || DEFAULT_MAP_SIZE_ID, difficulty: app.selectedDifficulty || DEFAULT_EXPEDITION_DIFFICULTY, castleFaction: app.selectedCastleFaction || DEFAULT_CASTLE_FACTION };
+      const allReady = players.every((p) => p.ready || p.isHost);
+      const canLaunch = isHost && st?.status === 'lobby' && totalOccupied >= 2 && allReady;
+
+      if (!inRoom) {
+        return {
+          title: isTourney ? 'WebRTC Турнир — сетевая комната' : 'WebRTC Вылазка — сетевая комната (до 12)',
+          body: `
+            <div class="soft" style="font-size:12px;line-height:1.45;">
+              Прямое P2P-подключение между браузерами по <strong>WebRTC DataChannel</strong>.
+              ${isTourney ? 'До 12 участников (игроки и ИИ-соперники) сражаются в общей турнирной сетке.' : 'До 12 участников в сумме: реальные игроки + ИИ-соперники на одной карте (включая гигантские XL×2..XL×5).'}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+              <label style="font-size:12px;color:#d8c494;">
+                Ваше имя в комнате:
+                <input
+                  type="text"
+                  id="rtc-player-name"
+                  maxlength="24"
+                  value="${esc(rtcPanel.playerName || activeHeroes[0]?.name || 'Игрок')}"
+                  placeholder="Имя полководца"
+                  style="display:block;width:100%;margin-top:4px;padding:7px 10px;border-radius:4px;border:1px solid rgba(212,184,122,0.35);background:#151815;color:#efe7d2;"
+                />
+              </label>
+              <button type="button" class="btn-primary" data-action="rtc-create" ${canRtcPlay ? '' : 'disabled'}>
+                Создать ${isTourney ? 'WebRTC турнир' : 'WebRTC вылазку'} (код комнаты)
+              </button>
+              <div class="divider" style="margin:4px 0;"></div>
+              <div style="display:flex;gap:6px;align-items:flex-end;">
+                <label style="flex:1;font-size:12px;color:#d8c494;">
+                  Или войти по коду комнаты:
+                  <input
+                    type="text"
+                    id="rtc-join-code"
+                    maxlength="8"
+                    value="${esc(rtcPanel.joinCode || '')}"
+                    placeholder="Например: AB34CD"
+                    style="display:block;width:100%;margin-top:4px;padding:7px 10px;border-radius:4px;border:1px solid rgba(212,184,122,0.35);background:#151815;color:#efe7d2;text-transform:uppercase;letter-spacing:0.12em;"
+                  />
+                </label>
+                <button type="button" class="btn-emerald" data-action="rtc-join" ${canRtcPlay ? '' : 'disabled'} style="height:34px;">
+                  Войти
+                </button>
+              </div>
+              ${!canRtcPlay ? `<div class="crimson" style="font-size:11.5px;">Выберите хотя бы одного активного героя у стойки трактирщика.</div>` : ''}
+            </div>
+
+            <div style="margin-top:10px;background:rgba(16,19,16,0.58);border:1px solid rgba(212,184,122,0.24);border-radius:6px;padding:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+                <strong style="font-size:12px;">Открытые комнаты (${(app.rtcRooms || []).length})</strong>
+                <button type="button" class="btn-xs btn-ghost" data-action="rtc-refresh-rooms" ${app.rtcRoomsLoading ? 'disabled' : ''}>
+                  ${app.rtcRoomsLoading ? 'Обновление...' : 'Обновить'}
+                </button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;">
+                ${
+                  (app.rtcRooms || []).length === 0
+                    ? `<div class="muted" style="font-size:11.5px;padding:4px 0;">Сейчас нет созданных комнат. Создайте свою — она появится здесь у остальных игроков.</div>`
+                    : (app.rtcRooms || [])
+                        .map((rm) => {
+                          const canJoin = canRtcPlay && rm.status === 'lobby' && rm.totalOccupied < rm.maxTotal;
+                          const mapMeta = rm.mode === 'expedition' ? MAP_SIZES[rm.mapSizeId] : null;
+                          return `
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;border-radius:4px;background:rgba(255,255,255,0.035);border:1px solid rgba(212,184,122,0.16);font-size:11.5px;">
+                              <div style="min-width:0;">
+                                <div>
+                                  <strong class="mono gold">${esc(rm.roomId)}</strong>
+                                  <span style="margin-left:5px;color:${rm.mode === 'tournament' ? '#74b2fa' : '#7ee39b'};font-size:10.5px;">
+                                    ${rm.mode === 'tournament' ? 'Турнир' : 'Вылазка'}
+                                  </span>
+                                  ${mapMeta ? `<span class="muted" style="font-size:10.5px;"> · ${esc(mapMeta.id)}</span>` : ''}
+                                </div>
+                                <div class="muted tabular" style="font-size:10.5px;">
+                                  Хост: ${esc(rm.hostName || 'Хост')} · ${rm.totalOccupied}/${rm.maxTotal} уч. · ${rm.status === 'lobby' ? 'лобби' : 'идёт матч'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                class="btn-xs ${canJoin ? 'btn-emerald' : 'btn-ghost'}"
+                                data-rtc-join-room="${esc(rm.roomId)}"
+                                ${canJoin ? '' : 'disabled'}
+                              >
+                                ${rm.status !== 'lobby' ? 'В игре' : rm.totalOccupied >= rm.maxTotal ? 'Полная' : 'Войти'}
+                              </button>
+                            </div>
+                          `;
+                        })
+                        .join('')
+                }
+              </div>
+            </div>
+
+            <div class="modal-actions" style="margin-top:10px;">
+              <button type="button" class="btn-sm" data-action="rtc-close-panel">Назад</button>
+            </div>
+          `,
+        };
+      }
+
+      const tourneyData = st.tournament;
+      const tourneyHtml =
+        tourneyData && Array.isArray(tourneyData.matches)
+          ? `
+            <div style="background:rgba(16,19,16,0.68);border:1px solid rgba(223,179,80,0.42);border-radius:6px;padding:8px;margin-top:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <strong class="gold" style="font-size:12.5px;">Сетка турнира · Раунд ${tourneyData.round || 1}</strong>
+                <span class="muted tabular" style="font-size:11px;">Завершено: ${tourneyData.matches.filter((m) => m.winnerId).length}/${tourneyData.matches.length}</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;">
+                ${tourneyData.matches
+                  .map((m) => {
+                    const isMyMatch = !m.winnerId && (m.a?.id === rtcSnap.peerId || m.b?.id === rtcSnap.peerId);
+                    const isBye = !m.b;
+                    return `
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;border-radius:4px;background:rgba(255,255,255,0.04);border:1px solid rgba(212,184,122,0.16);font-size:12px;">
+                        <span>
+                          <strong style="color:${esc(m.a?.color || '#d8c494')};">${esc(m.a?.name || '—')}</strong>
+                          ${m.a?.isAi ? '<span class="muted" style="font-size:10px;"> [ИИ]</span>' : ''}
+                          <span class="muted"> vs </span>
+                          ${isBye ? '<span class="emerald">проходит без боя</span>' : `<strong style="color:${esc(m.b?.color || '#d8c494')};">${esc(m.b?.name || '—')}</strong>${m.b?.isAi ? '<span class="muted" style="font-size:10px;"> [ИИ]</span>' : ''}`}
+                        </span>
+                        ${
+                          m.winnerId
+                            ? `<span class="emerald" style="font-size:11px;">Победа: ${esc(m.winnerName || '')}</span>`
+                            : isMyMatch
+                              ? `<button type="button" class="btn-xs btn-primary" data-rtc-play-match="${esc(m.id)}">В бой</button>`
+                              : `<span class="muted" style="font-size:11px;">ожидание</span>`
+                        }
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+              ${
+                tourneyData.championName
+                  ? `<div class="emerald" style="font-weight:700;margin-top:6px;font-size:12.5px;">Чемпион турнира: ${esc(tourneyData.championName)}!</div>`
+                  : ''
+              }
+            </div>
+          `
+          : '';
+
+      return {
+        title: `${isTourney ? 'WebRTC Турнир' : 'WebRTC Вылазка'} · Комната ${esc(rtcSnap.roomId)}`,
+        body: `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(16,19,16,0.65);border:1px solid rgba(212,184,122,0.3);border-radius:6px;padding:7px 10px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="muted" style="font-size:11.5px;">Код:</span>
+              <strong class="mono gold" style="font-size:15px;letter-spacing:0.14em;">${esc(rtcSnap.roomId)}</strong>
+              <button type="button" class="btn-xs btn-ghost" data-action="rtc-copy-code">Копировать</button>
+            </div>
+            <div class="tabular" style="font-size:11.5px;">
+              <span class="emerald">● WebRTC</span> ·
+              <strong class="gold">${totalOccupied}/${maxTotal}</strong> уч.
+              ${isHost ? `· пиры: ${rtcSnap.openChannels}` : ''}
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+            <div style="background:rgba(16,19,16,0.55);border:1px solid rgba(212,184,122,0.2);border-radius:6px;padding:7px;max-height:190px;overflow-y:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <strong style="font-size:12px;">Игроки (${players.length})</strong>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                ${players
+                  .map(
+                    (p) => `
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:4px;background:rgba(255,255,255,0.03);font-size:11.5px;">
+                        <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                          <span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${esc(p.color || '#d8c494')};margin-right:5px;vertical-align:middle;"></span>
+                          <strong>${esc(p.name)}</strong>
+                          ${p.isHost ? '<span class="gold" style="font-size:10px;"> ★</span>' : ''}
+                          <span class="muted tabular"> · ${p.power || 0}</span>
+                        </span>
+                        <span style="display:flex;align-items:center;gap:4px;">
+                          <span class="${p.ready || p.isHost ? 'emerald' : 'muted'}" style="font-size:10.5px;">${p.ready || p.isHost ? 'готов' : 'ждёт'}</span>
+                          ${isHost && !p.isHost ? `<button type="button" class="btn-xs btn-danger" data-rtc-kick="${esc(p.peerId)}" title="Исключить">×</button>` : ''}
+                        </span>
+                      </div>
+                    `
+                  )
+                  .join('')}
+              </div>
+            </div>
+
+            <div style="background:rgba(16,19,16,0.55);border:1px solid rgba(212,184,122,0.2);border-radius:6px;padding:7px;max-height:190px;overflow-y:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:6px;">
+                <strong style="font-size:12px;">ИИ-соперники (${aiSlots.length})</strong>
+                ${
+                  isHost && st.status === 'lobby'
+                    ? `<button type="button" class="btn-xs btn-emerald" data-action="rtc-add-ai" ${canAddAi ? '' : 'disabled'}>+ ИИ</button>`
+                    : ''
+                }
+              </div>
+              <div style="display:flex;flex-direction:column;gap:4px;">
+                ${
+                  aiSlots.length === 0
+                    ? `<div class="muted" style="font-size:11px;">Нет ботов. Хост может добавить ИИ (до ${maxTotal} в сумме).</div>`
+                    : aiSlots
+                        .map(
+                          (a) => `
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:4px;background:rgba(255,255,255,0.03);font-size:11.5px;">
+                              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                                <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(a.color || '#cf4a44')};margin-right:5px;vertical-align:middle;"></span>
+                                <strong>${esc(a.name)}</strong>
+                                <span class="muted tabular"> · ${a.power || 0}</span>
+                              </span>
+                              ${isHost && st.status === 'lobby' ? `<button type="button" class="btn-xs btn-danger" data-rtc-remove-ai="${esc(a.id)}" title="Убрать">×</button>` : ''}
+                            </div>
+                          `
+                        )
+                        .join('')
+                }
+              </div>
+            </div>
+          </div>
+
+          ${
+            !isTourney && st.status === 'lobby'
+              ? `
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;background:rgba(16,19,16,0.5);border:1px solid rgba(212,184,122,0.18);border-radius:6px;padding:6px 8px;font-size:11.5px;">
+                  <label>Карта:
+                    <select id="rtc-map-size" ${isHost ? '' : 'disabled'} style="margin-left:4px;background:#151815;color:#efe7d2;border:1px solid rgba(212,184,122,0.3);border-radius:4px;padding:2px 6px;">
+                      ${MAP_SIZE_IDS.map((id) => `<option value="${esc(id)}" ${settings.mapSizeId === id ? 'selected' : ''}>${esc(MAP_SIZES[id].label)}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label>Сложность:
+                    <select id="rtc-difficulty" ${isHost ? '' : 'disabled'} style="margin-left:4px;background:#151815;color:#efe7d2;border:1px solid rgba(212,184,122,0.3);border-radius:4px;padding:2px 6px;">
+                      ${EXPEDITION_DIFFICULTY_IDS.map((id) => `<option value="${id}" ${Number(settings.difficulty) === id ? 'selected' : ''}>${id} · ${esc(EXPEDITION_DIFFICULTIES[id].label)}</option>`).join('')}
+                    </select>
+                  </label>
+                  <label>Замок:
+                    <select id="rtc-castle-faction" ${isHost ? '' : 'disabled'} style="margin-left:4px;background:#151815;color:#efe7d2;border:1px solid rgba(212,184,122,0.3);border-radius:4px;padding:2px 6px;">
+                      ${CASTLE_FACTION_IDS.map((fid) => `<option value="${esc(fid)}" ${settings.castleFaction === fid ? 'selected' : ''}>${esc(CASTLE_FACTIONS[fid].name)}</option>`).join('')}
+                    </select>
+                  </label>
+                </div>
+              `
+              : ''
+          }
+
+          ${tourneyHtml}
+
+          <div style="margin-top:8px;background:rgba(16,19,16,0.52);border:1px solid rgba(212,184,122,0.18);border-radius:6px;padding:6px 8px;">
+            <div style="max-height:80px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;font-size:11px;margin-bottom:5px;">
+              ${(st.chat || [])
+                .slice(-12)
+                .map((m) =>
+                  m.system
+                    ? `<div class="muted">• ${esc(m.text)}</div>`
+                    : `<div><strong style="color:${esc(m.color || '#d8c494')};">${esc(m.author)}:</strong> ${esc(m.text)}</div>`
+                )
+                .join('')}
+            </div>
+            <div style="display:flex;gap:5px;">
+              <input
+                type="text"
+                id="rtc-chat-input"
+                maxlength="180"
+                placeholder="Сообщение в комнату (WebRTC)..."
+                style="flex:1;padding:4px 8px;border-radius:4px;border:1px solid rgba(212,184,122,0.28);background:#151815;color:#efe7d2;font-size:11.5px;"
+              />
+              <button type="button" class="btn-xs btn-ghost" data-action="rtc-send-chat">Отпр.</button>
+            </div>
+          </div>
+
+          <div class="modal-actions" style="margin-top:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm btn-danger" data-action="rtc-leave">Покинуть</button>
+            ${
+              !isHost && st.status === 'lobby'
+                ? `<button type="button" class="btn-sm ${me?.ready ? 'btn-active' : 'btn-emerald'}" data-action="rtc-toggle-ready">${me?.ready ? 'Снять готовность' : 'Готов'}</button>`
+                : ''
+            }
+            ${
+              isHost && st.status === 'lobby'
+                ? `<button type="button" class="btn-primary" data-action="rtc-launch" ${canLaunch ? '' : 'disabled'}>${isTourney ? 'Начать WebRTC турнир' : 'Начать WebRTC вылазку'}</button>`
+                : ''
+            }
+            <button type="button" class="btn-sm" data-action="close-zone">Свернуть</button>
+          </div>
+        `,
+      };
+    }
 
     if (draft) {
       const p1Ids = Array.isArray(draft.p1HeroIds) ? draft.p1HeroIds : [];
@@ -634,9 +988,6 @@ function renderZoneModalContent(zoneId, app) {
           <div class="soft" style="font-size:12px;">
             Выберите героев с этого аккаунта для каждого игрока.
             ${isRaid ? 'Оба отряда выйдут на карту вылазки — побеждает тот, кто одолеет героев соперника.' : 'Оба игрока ходят вручную по очереди за одним экраном.'}
-          </div>
-          <div class="muted" style="font-size:11px;">
-            Приглашение другого игрока по сети запланировано на будущее.
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
             ${renderDraftColumn('p1', 'Игрок 1 (синее знамя)', '#74b2fa', p1Ids, p2Ids)}
@@ -681,6 +1032,9 @@ function renderZoneModalContent(zoneId, app) {
           <button type="button" class="btn-sm" data-action="hotseat-open-tournament" ${canHotseat ? '' : 'disabled title="Нужно минимум 2 героя на аккаунте"'}>
             Турнир «Горячий стул»
           </button>
+          <button type="button" class="btn-primary btn-sm" data-action="rtc-open-tournament" ${canRtcPlay ? '' : 'disabled'}>
+            WebRTC Турнир (до 12)
+          </button>
         </div>
 
         <div class="divider" style="margin:8px 0;"></div>
@@ -711,13 +1065,53 @@ function renderZoneModalContent(zoneId, app) {
           <button type="button" class="btn-sm" data-action="hotseat-open-raid" ${canHotseat ? '' : 'disabled title="Нужно минимум 2 героя на аккаунте"'}>
             Вылазка «Горячий стул»
           </button>
+          <button type="button" class="btn-primary btn-sm" data-action="rtc-open-expedition" ${canRtcPlay ? '' : 'disabled'}>
+            WebRTC Вылазка (до 12 + ИИ)
+          </button>
+        </div>
+
+        <div class="divider" style="margin:8px 0;"></div>
+        <div style="background:rgba(16,19,16,0.52);border:1px solid rgba(212,184,122,0.2);border-radius:6px;padding:7px 9px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
+            <strong style="font-size:12px;">Открытые WebRTC-комнаты (${(app.rtcRooms || []).length})</strong>
+            <button type="button" class="btn-xs btn-ghost" data-action="rtc-refresh-rooms" ${app.rtcRoomsLoading ? 'disabled' : ''}>
+              ${app.rtcRoomsLoading ? '...' : 'Обновить'}
+            </button>
+          </div>
+          ${
+            (app.rtcRooms || []).length === 0
+              ? `<div class="muted" style="font-size:11px;">Пока нет активных комнат — создайте турнир или вылазку выше.</div>`
+              : `<div style="display:flex;flex-direction:column;gap:4px;max-height:110px;overflow-y:auto;">
+                  ${(app.rtcRooms || [])
+                    .map((rm) => {
+                      const canJoin = canRtcPlay && rm.status === 'lobby' && rm.totalOccupied < rm.maxTotal;
+                      const mapMeta = rm.mode === 'expedition' ? MAP_SIZES[rm.mapSizeId] : null;
+                      return `
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 7px;border-radius:4px;background:rgba(255,255,255,0.03);font-size:11.5px;">
+                          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                            <strong class="mono gold">${esc(rm.roomId)}</strong>
+                            <span style="color:${rm.mode === 'tournament' ? '#74b2fa' : '#7ee39b'};"> ${rm.mode === 'tournament' ? 'Турнир' : 'Вылазка'}</span>
+                            ${mapMeta ? `<span class="muted"> (${esc(mapMeta.id)})</span>` : ''}
+                            <span class="muted tabular"> · ${esc(rm.hostName)} · ${rm.totalOccupied}/${rm.maxTotal}</span>
+                          </span>
+                          <button type="button" class="btn-xs ${canJoin ? 'btn-emerald' : 'btn-ghost'}" data-rtc-join-room="${esc(rm.roomId)}" ${canJoin ? '' : 'disabled'}>
+                            ${rm.status !== 'lobby' ? 'В игре' : rm.totalOccupied >= rm.maxTotal ? 'Полная' : 'Войти'}
+                          </button>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
         </div>
 
         <div class="muted" style="font-size:11.5px;margin-top:6px;">
           ${
-            canHotseat
-              ? 'В режиме «Горячий стул» два игрока набирают армии из героев этого аккаунта. Приглашение другого игрока по сети появится позже.'
-              : 'Для режима «Горячий стул» наймите минимум второго героя в таверне.'
+            rtcSnap?.roomId
+              ? `Активна WebRTC-комната <strong class="gold">${esc(rtcSnap.roomId)}</strong> (${(rtcSnap.state?.players?.length || 0) + (rtcSnap.state?.aiSlots?.length || 0)}/12). Нажмите кнопку WebRTC, чтобы вернуться в лобби.`
+              : canHotseat
+                ? 'В WebRTC-режиме до 12 участников (игроки по сети и ИИ-соперники) подключаются напрямую по коду или из списка выше.'
+                : 'Для «Горячего стула» наймите второго героя. Для WebRTC-комнаты достаточно 1 героя.'
           }
         </div>
         <div class="modal-actions">
@@ -901,6 +1295,26 @@ export function renderTavernView(container, app, actions) {
                   <button type="button" class="btn-sm ${canBuy ? 'btn-primary' : ''}" data-buy-creature="${esc(typeId)}" ${canBuy ? '' : 'disabled'}>
                     ${unlocked ? `Нанять (${price} зол.)` : reqHeroLv > 1 ? `Нужна спец. (${reqHeroLv}+ ур.)` : 'Нужна специализация'}
                   </button>
+                  ${
+                    unlocked
+                      ? (() => {
+                          const neededForSquad = Math.max(0, specCap - owned);
+                          const maxAffordable = price > 0 ? Math.floor(save.metaGold / price) : 0;
+                          const maxHireQty = Math.min(neededForSquad, maxAffordable);
+                          const canBuyMax = maxHireQty > 0;
+                          const maxTitle = specCap <= 0
+                            ? 'Добавьте в отряд героя со специализацией на этот вид'
+                            : neededForSquad <= 0
+                              ? `В резерве уже достаточно для отряда (${owned}/${specCap})`
+                              : maxAffordable <= 0
+                                ? `Недостаточно золота (нужно ${price})`
+                                : `Нанять ${maxHireQty} ед. за ${maxHireQty * price} зол.`;
+                          return `<button type="button" class="btn-sm ${canBuyMax ? 'btn-emerald' : ''}" data-buy-creature-max="${esc(typeId)}" ${canBuyMax ? '' : 'disabled'} title="${esc(maxTitle)}">
+                            max
+                          </button>`;
+                        })()
+                      : ''
+                  }
                 </div>
                 <button type="button" data-action="close-servant">Закрыть</button>
               </div>
@@ -1053,6 +1467,58 @@ export function renderTavernView(container, app, actions) {
     });
   });
 
+  // WebRTC lobby handlers
+  container.querySelector('[data-action="rtc-open-tournament"]')?.addEventListener('click', () => actions.openRtcPanel('tournament'));
+  container.querySelector('[data-action="rtc-open-expedition"]')?.addEventListener('click', () => actions.openRtcPanel('expedition'));
+  container.querySelector('[data-action="rtc-close-panel"]')?.addEventListener('click', () => actions.closeRtcPanel());
+  container.querySelector('[data-action="rtc-create"]')?.addEventListener('click', () => {
+    const nameEl = container.querySelector('#rtc-player-name');
+    actions.createRtcLobby(nameEl?.value || '');
+  });
+  container.querySelector('[data-action="rtc-join"]')?.addEventListener('click', () => {
+    const nameEl = container.querySelector('#rtc-player-name');
+    const codeEl = container.querySelector('#rtc-join-code');
+    actions.joinRtcLobby(codeEl?.value || '', nameEl?.value || '');
+  });
+  container.querySelector('[data-action="rtc-refresh-rooms"]')?.addEventListener('click', () => actions.refreshRtcRooms());
+  container.querySelectorAll('[data-rtc-join-room]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nameEl = container.querySelector('#rtc-player-name');
+      actions.joinRtcLobby(btn.getAttribute('data-rtc-join-room') || '', nameEl?.value || '');
+    });
+  });
+  container.querySelector('[data-action="rtc-copy-code"]')?.addEventListener('click', () => actions.copyRtcCode());
+  container.querySelector('[data-action="rtc-leave"]')?.addEventListener('click', () => actions.leaveRtcLobby());
+  container.querySelector('[data-action="rtc-toggle-ready"]')?.addEventListener('click', () => actions.toggleRtcReady());
+  container.querySelector('[data-action="rtc-add-ai"]')?.addEventListener('click', () => actions.addRtcAi());
+  container.querySelectorAll('[data-rtc-remove-ai]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.removeRtcAi(btn.getAttribute('data-rtc-remove-ai')));
+  });
+  container.querySelectorAll('[data-rtc-kick]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.kickRtcPeer(btn.getAttribute('data-rtc-kick')));
+  });
+  container.querySelector('#rtc-map-size')?.addEventListener('change', (e) => actions.setRtcSetting({ mapSizeId: e.target.value }));
+  container.querySelector('#rtc-difficulty')?.addEventListener('change', (e) => actions.setRtcSetting({ difficulty: Number(e.target.value) }));
+  container.querySelector('#rtc-castle-faction')?.addEventListener('change', (e) => actions.setRtcSetting({ castleFaction: e.target.value }));
+  const sendRtcChatFromInput = () => {
+    const input = container.querySelector('#rtc-chat-input');
+    if (input && input.value.trim()) {
+      actions.sendRtcChat(input.value);
+      input.value = '';
+    }
+  };
+  container.querySelector('[data-action="rtc-send-chat"]')?.addEventListener('click', sendRtcChatFromInput);
+  container.querySelector('#rtc-chat-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendRtcChatFromInput();
+    }
+  });
+  container.querySelector('[data-action="rtc-launch"]')?.addEventListener('click', () => actions.launchRtcSession());
+  container.querySelectorAll('[data-rtc-play-match]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.playRtcTournamentMatch(btn.getAttribute('data-rtc-play-match')));
+  });
+
   container.querySelectorAll('[data-squad-toggle-hero]').forEach((btn) => {
     btn.addEventListener('click', () => actions.toggleActiveHero(btn.getAttribute('data-squad-toggle-hero')));
   });
@@ -1120,7 +1586,16 @@ export function renderTavernView(container, app, actions) {
     });
   });
   container.querySelectorAll('[data-buy-creature]').forEach((btn) => {
-    btn.addEventListener('click', () => actions.buyCreatureToReserve(btn.getAttribute('data-buy-creature')));
+    btn.addEventListener('click', () => actions.buyCreatureToReserve(btn.getAttribute('data-buy-creature'), 1));
+  });
+  container.querySelectorAll('[data-buy-creature-max]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.buyCreatureToReserve(btn.getAttribute('data-buy-creature-max'), 'max'));
+  });
+  container.querySelectorAll('[data-recruiter-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => actions.setRecruiterFilter(btn.getAttribute('data-recruiter-filter')));
+  });
+  container.querySelector('[data-inn-toggle-all-servants]')?.addEventListener('click', () => {
+    actions.setAllActiveServants(true);
   });
   container.querySelectorAll('[data-buy-shop]').forEach((btn) => {
     btn.addEventListener('click', () => actions.buyShopItem(btn.getAttribute('data-buy-shop')));
@@ -1185,7 +1660,7 @@ export function renderTavernView(container, app, actions) {
           >
             <div class="thb-top">
               <strong>${esc(h.name)}</strong>
-              <span class="mono gold">ур.${h.level}${freePts > 0 ? ` <span class="emerald">+${freePts}</span>` : ''}</span>
+              <span class="mono gold">ур.${h.level}${freePts > 0 ? ` <span class="emerald">+${freePts}</span>` : ''} <span class="muted" style="font-size:9.5px;">${calcXpPercent(h.xp, xpToNextLevelBigInt(h.level)).toFixed(0)}%</span></span>
             </div>
             <div class="thb-meta tabular">
               <span>Сила ${power}</span>

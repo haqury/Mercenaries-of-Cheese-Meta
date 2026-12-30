@@ -741,7 +741,7 @@ function drawFogOfWarLayer(ctx, expedition, m, seed, timeSec) {
 }
 
 // ---------- Миникарта ----------
-export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, viewH = 560) {
+export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, viewH = 560, rivalTravel = null) {
   if (!expedition) return;
   const cols = expedition.cols;
   const rows = expedition.rows;
@@ -788,7 +788,20 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
         const obj = tile.object;
         if (obj) {
           if (obj.type === OBJECT_TYPES.CASTLE) {
-            if (obj.faction === 'undead') {
+            const rivalOwner =
+              obj.owner && obj.owner !== 'p1'
+                ? (expedition.rivalFactions || []).find((f) => f.id === obj.owner) || null
+                : null;
+            if (rivalOwner) {
+              const hx = (rivalOwner.color || '#cf4a44').replace('#', '');
+              if (hx.length === 6) {
+                r = parseInt(hx.slice(0, 2), 16);
+                g = parseInt(hx.slice(2, 4), 16);
+                b = parseInt(hx.slice(4, 6), 16);
+              } else {
+                r = 224; g = 92; b = 82;
+              }
+            } else if (obj.faction === 'undead') {
               r = obj.captured ? 72 : 106;
               g = obj.captured ? 236 : 217;
               b = obj.captured ? 222 : 207;
@@ -802,11 +815,24 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
               b = obj.captured ? 255 : 210;
             }
           } else if (obj.type === OBJECT_TYPES.MINE) {
-            r = obj.captured ? 86 : 226;
-            g = obj.captured ? 168 : 182;
-            b = obj.captured ? 255 : 68;
-          } else if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) {
-            r = 242; g = 92; b = 82;
+            if (obj.captured) {
+              r = 86; g = 168; b = 255;
+            } else {
+              const mineColors = {
+                gold: [242, 202, 107],
+                wood: [196, 154, 108],
+                metal: [165, 182, 201],
+                sulfur: [230, 211, 77],
+                crystals: [229, 116, 156],
+                mercury: [157, 224, 240],
+                gems: [155, 126, 245],
+              };
+              [r, g, b] = mineColors[obj.resource] || [226, 182, 68];
+            }
+          } else if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared && !obj.isRivalHeroSquad) {
+            r = obj.isMonsterTarget ? 255 : 196;
+            g = obj.isMonsterTarget ? 78 : 78;
+            b = obj.isMonsterTarget ? 68 : 72;
           } else if (obj.type === OBJECT_TYPES.PORTAL) {
             r = 118; g = 224; b = 255;
           }
@@ -836,6 +862,71 @@ export function renderMapMinimap(ctx, width, height, expedition, viewW = 900, vi
     ctx.arc((sq.x + 0.5) * sx, (sq.y + 0.5) * sy, isAct ? 3.5 : 2.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+
+  // Отличительные значки героев противника на мини-карте (ромбовидный штандарт с тёмным ореолом и золотым центром)
+  const pulse = 0.78 + Math.sin(now * 0.006) * 0.22;
+  for (const rf of expedition.rivalFactions || []) {
+    if (!rf || !rf.alive || rf.defeated) continue;
+    const anim = rivalTravel?.byFactionId?.[rf.id] || null;
+    if (rf.heroesDefeated && !anim) {
+      // Если герои соперника пали, но замки остались — отмечаем его замки контурным квадратом
+      for (let yy = 0; yy < rows; yy++) {
+        for (let xx = 0; xx < cols; xx++) {
+          const oo = expedition.tiles[yy]?.[xx]?.object;
+          if (!oo || oo.type !== OBJECT_TYPES.CASTLE || oo.owner !== rf.id) continue;
+          const cx = (xx + 0.5) * sx;
+          const cy = (yy + 0.5) * sy;
+          ctx.save();
+          ctx.strokeStyle = '#140c0a';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+          ctx.strokeStyle = rf.color || '#cf4a44';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+          ctx.restore();
+        }
+      }
+      continue;
+    }
+    const rx = anim ? anim.renderX : rf.x;
+    const ry = anim ? anim.renderY : rf.y;
+    if (typeof rx !== 'number' || typeof ry !== 'number') continue;
+    const mx = (rx + 0.5) * sx;
+    const my = (ry + 0.5) * sy;
+    const sz = anim ? 6.2 : 5.0;
+
+    ctx.save();
+    // Пульсирующее кольцо для активного соперника или при его ходе
+    if (anim) {
+      ctx.strokeStyle = `rgba(255, 224, 130, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(mx, my, sz + 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Внешний тёмный контур и ромбовидный щит фракции соперника
+    ctx.beginPath();
+    ctx.moveTo(mx, my - sz - 0.8);
+    ctx.lineTo(mx + sz, my);
+    ctx.lineTo(mx, my + sz + 0.8);
+    ctx.lineTo(mx - sz, my);
+    ctx.closePath();
+    ctx.fillStyle = rf.color || '#cf4a44';
+    ctx.strokeStyle = '#110a08';
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+    ctx.fill();
+    // Внутренний золотой знак (быстро отличает героя от замка и монстров)
+    ctx.beginPath();
+    ctx.moveTo(mx, my - sz * 0.42);
+    ctx.lineTo(mx + sz * 0.42, my);
+    ctx.lineTo(mx, my + sz * 0.42);
+    ctx.lineTo(mx - sz * 0.42, my);
+    ctx.closePath();
+    ctx.fillStyle = '#fff0b8';
+    ctx.fill();
+    ctx.restore();
   }
 
   const cam = clampCamera(expedition, viewW, viewH);
@@ -1110,7 +1201,7 @@ function drawPathArrows(ctx, expedition, activeSquad, path, m) {
 }
 
 // ---------- Главный 2.5D-рендер глобальной карты приключений ----------
-export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeSec, travelState = null, dragState = null) {
+export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeSec, travelState = null, dragState = null, rivalTravel = null) {
   prebakeMapSprites();
   loadOptionalMapSprites();
 
@@ -1530,8 +1621,65 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
         drawList.push({
           sortY: y + 0.48,
           draw: () => {
-            const spr = getMapSprite('mine');
+            const sprKey = obj.resource ? `mine_${obj.resource}` : 'mine';
+            const spr = getMapSprite(sprKey) || getMapSprite('mine');
             const placed = drawSpriteAnchored(ctx, spr, cx, cy + m.size * 0.2, m.size * 1.6);
+            if (placed && spr?.ambient) {
+              const ax = placed.dx + spr.ambient.x * placed.scale;
+              const ay = placed.dy + spr.ambient.y * placed.scale;
+              const phase = x * 1.7 + y * 2.3;
+              if (spr.ambient.type === 'sulfur') {
+                // Поднимающийся жёлтый серный пар
+                for (let i = 0; i < 3; i++) {
+                  const p = (timeSec * 0.45 + i * 0.33 + phase * 0.1) % 1;
+                  const wy = ay - p * m.size * 0.42;
+                  const wx = ax + Math.sin(timeSec * 1.9 + i * 2.2 + phase) * m.size * 0.12;
+                  ctx.fillStyle = `rgba(246, 226, 98, ${(1 - p) * 0.32})`;
+                  ctx.beginPath();
+                  ctx.arc(wx, wy, m.size * (0.04 + p * 0.08), 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              } else if (spr.ambient.type === 'mercury') {
+                // Мягкий бирюзово-серебряный пар из трубы лаборатории
+                for (let i = 0; i < 3; i++) {
+                  const p = (timeSec * 0.4 + i * 0.33 + phase * 0.1) % 1;
+                  const wy = ay - p * m.size * 0.46;
+                  const wx = ax + Math.sin(timeSec * 1.6 + i * 2.0 + phase) * m.size * 0.09 + p * m.size * 0.08;
+                  ctx.fillStyle = `rgba(182, 238, 248, ${(1 - p) * 0.34})`;
+                  ctx.beginPath();
+                  ctx.arc(wx, wy, m.size * (0.035 + p * 0.07), 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              } else if (spr.ambient.type === 'crystals' || spr.ambient.type === 'gems') {
+                // Мерцающие блики на кристаллах / самоцветах
+                const colors = spr.ambient.type === 'crystals'
+                  ? ['#ffd6ea', '#ff8ac0', '#fff2f8']
+                  : ['#c6b6ff', '#8be6ff', '#8df7bd'];
+                for (let i = 0; i < 3; i++) {
+                  const twinkle = Math.max(0, Math.sin(timeSec * 3.1 + i * 2.1 + phase));
+                  if (twinkle < 0.35) continue;
+                  const ox = (i - 1) * m.size * 0.24 + Math.sin(phase + i * 4.1) * m.size * 0.08;
+                  const oy = (i === 1 ? -0.18 : 0.04) * m.size;
+                  const rad = m.size * 0.055 * twinkle;
+                  ctx.save();
+                  ctx.globalAlpha = (twinkle - 0.35) * 1.2;
+                  ctx.fillStyle = colors[i % colors.length];
+                  ctx.translate(ax + ox, ay + oy);
+                  ctx.beginPath();
+                  ctx.moveTo(0, -rad);
+                  ctx.lineTo(rad * 0.32, -rad * 0.32);
+                  ctx.lineTo(rad, 0);
+                  ctx.lineTo(rad * 0.32, rad * 0.32);
+                  ctx.lineTo(0, rad);
+                  ctx.lineTo(-rad * 0.32, rad * 0.32);
+                  ctx.lineTo(-rad, 0);
+                  ctx.lineTo(-rad * 0.32, -rad * 0.32);
+                  ctx.closePath();
+                  ctx.fill();
+                  ctx.restore();
+                }
+              }
+            }
             if (placed && spr?.flag) {
               drawFlagWave(
                 ctx,
@@ -1602,6 +1750,10 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
           },
         });
       } else if (obj.type === OBJECT_TYPES.ENEMY && !obj.cleared) {
+        if (obj.isRivalHeroSquad && rivalTravel?.byFactionId?.[obj.rivalFactionId]) {
+          // Анимированный соперник рисуется отдельно ниже по плавным координатам
+          continue;
+        }
         drawList.push({
           sortY: y + 0.62,
           draw: () => {
@@ -1646,6 +1798,72 @@ export function renderMapCanvas(ctx, width, height, expedition, hoverTile, timeS
             ctx.fillStyle = ringColor;
             ctx.textAlign = 'center';
             ctx.fillText(badgeText, cx, by + 10);
+          },
+        });
+      }
+    }
+  }
+
+  // Анимированные передвигающиеся герои соперников (с видимым следом маршрута)
+  if (rivalTravel?.byFactionId) {
+    for (const [rfId, rt] of Object.entries(rivalTravel.byFactionId)) {
+      if (!rt) continue;
+      const rf = (expedition.rivalFactions || []).find((f) => f.id === rfId);
+      const rColor = rt.color || rf?.color || '#cf4a44';
+      const rx = m.offsetX + (rt.renderX + 0.5) * m.size;
+      const ry = m.offsetY + (rt.renderY + 0.5) * m.size;
+
+      // Пунктирная линия следа, чтобы было видно откуда и куда бежит соперник
+      if (Array.isArray(rt.steps) && rt.steps.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = rColor;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = Math.max(2, m.size * 0.075);
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        rt.steps.forEach((st, idx) => {
+          const px = m.offsetX + (st.x + 0.5) * m.size;
+          const py = m.offsetY + (st.y + 0.5) * m.size;
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (rt.renderX >= m.startX - 2 && rt.renderX <= m.endX + 2 && rt.renderY >= m.startY - 2 && rt.renderY <= m.endY + 2) {
+        drawList.push({
+          sortY: rt.renderY + 0.65,
+          draw: () => {
+            const hop = rt.hopLift || 0;
+            const totalCount =
+              Math.max(1, (rf?.heroes?.length || 0) + (rf?.supportUnits || []).reduce((s, u) => s + Math.max(1, u.count || 1), 0));
+            drawSoftHalo(ctx, rx, ry + m.size * 0.26, m.size * 0.48, m.size * 0.22, 'rgba(255, 210, 110, 0.45)', 'rgba(0,0,0,0)');
+            drawFlagWave(ctx, rx + m.size * 0.26, ry + m.size * 0.16 + hop, m.size, rColor, '#f7d694', timeSec, 1.18);
+            drawUnitSprite(
+              ctx,
+              { id: `rival_anim_${rfId}`, unitKind: 'enemy', enemyTypeId: 'captain', team: 'enemy' },
+              rx,
+              ry + m.size * 0.3 + hop,
+              m.size * 1.2,
+              timeSec,
+              { facing: rt.facing || -1, anchorFeet: true }
+            );
+            const badgeText = `⚔ ${rf?.name || rt.name || 'Соперник'} ×${totalCount}`;
+            ctx.font = 'bold 10px system-ui, sans-serif';
+            const bw = Math.max(32, ctx.measureText(badgeText).width + 10);
+            const bx = Math.round(rx - bw / 2);
+            const by = Math.round(ry - m.size * 0.72 + hop);
+            ctx.fillStyle = 'rgba(18, 14, 12, 0.92)';
+            ctx.strokeStyle = rColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.roundRect(bx, by, bw, 14, 3);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#fff0b8';
+            ctx.textAlign = 'center';
+            ctx.fillText(badgeText, rx, by + 10.5);
           },
         });
       }
